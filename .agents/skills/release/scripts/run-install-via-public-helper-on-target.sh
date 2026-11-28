@@ -57,8 +57,9 @@ install.bundle_download_dir so the copied, downloaded, and extracted files
 are removed together after finalization.
 
 Export APPLIANCE_TARGET_SUDO_PASSWORD on the Mac (same as other install paths).
-When install.image_pull_registry is set, also export the named DEV_REGISTRY*
-credential env vars.
+When install.image_pull_registry is set for a fresh stage, also export the
+named DEV_REGISTRY* credential env vars. Coordinated upgrades preserve the
+target's existing registry and do not use this setting.
 EOF
 }
 
@@ -162,7 +163,18 @@ fi
 
 resolve_install_extra_tls_sans "${INSTALL_CONFIG}"
 append_cluster_alias_tls_sans
-resolve_install_image_pull_registry "${INSTALL_CONFIG}"
+
+# Image-pull registry settings are resolved after the target receipt selects
+# the lifecycle operation. An upgrade must not require fresh registry
+# credentials because it preserves the target's existing K3s configuration.
+IMAGE_PULL_REGISTRY=""
+IMAGE_PULL_USERNAME_ENV=""
+IMAGE_PULL_TOKEN_ENV=""
+IMAGE_PULL_TLS_VERIFY_ENV=""
+IMAGE_PULL_USERNAME=""
+IMAGE_PULL_TOKEN=""
+IMAGE_PULL_TLS_VERIFY=""
+IMAGE_PULL_PRESERVE_ENV=""
 
 OUT_DIR="$(config_get_optional "${INSTALL_CONFIG}" "install.bundle_download_dir" || true)"
 OUT_DIR="$(printf '%s' "${OUT_DIR}" | tr -d '[:space:]')"
@@ -262,9 +274,6 @@ log "target-host=${TARGET_HOST} cluster-kind=${TARGET_CLUSTER_KIND} advertised-n
 log "bundle-transport=${BUNDLE_TRANSPORT}"
 log "helper-url=${HELPER_URL} (bundle artifacts); lab uses local helper ${LOCAL_HELPER}"
 log "appliance-name=${APPLIANCE_NAME} profile=${APPLIANCE_PROFILE} dns-zone=${DNS_ZONE}"
-if [[ -n "${IMAGE_PULL_REGISTRY}" ]]; then
-  log "image-pull-registry=${IMAGE_PULL_REGISTRY}"
-fi
 if [[ -n "${EXTRA_TLS_SANS}" ]]; then
   log "extra-tls-sans=${EXTRA_TLS_SANS}"
 fi
@@ -323,6 +332,28 @@ PY
   fi
 else
   EMBEDDED_ETCD_OPERATION="stage"
+fi
+
+# A coordinated embedded-etcd upgrade must preserve the registry configuration
+# already owned by K3s on the target. zonctl rejects an incoming registry
+# override for this lifecycle operation, so do not export or patch one into
+# the helper even when the install config is shared with a fresh install.
+if [[ "${EMBEDDED_ETCD_OPERATION}" == "upgrade" ]]; then
+  reject_removed_install_image_pull_literal_registry "${INSTALL_CONFIG}"
+  log "embedded-etcd upgrade preserves the target image-pull registry; configured overrides are not applied"
+  IMAGE_PULL_REGISTRY=""
+  IMAGE_PULL_USERNAME_ENV=""
+  IMAGE_PULL_TOKEN_ENV=""
+  IMAGE_PULL_TLS_VERIFY_ENV=""
+  IMAGE_PULL_USERNAME=""
+  IMAGE_PULL_TOKEN=""
+  IMAGE_PULL_TLS_VERIFY=""
+  IMAGE_PULL_PRESERVE_ENV=""
+else
+  resolve_install_image_pull_registry "${INSTALL_CONFIG}"
+  if [[ -n "${IMAGE_PULL_REGISTRY}" ]]; then
+    log "image-pull-registry=${IMAGE_PULL_REGISTRY}"
+  fi
 fi
 
 bundle_staged="0"

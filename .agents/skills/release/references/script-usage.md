@@ -112,6 +112,9 @@ Notes:
   `install.image_pull_registry.registry` (rejected). Also applied from install
   YAML: `dns_zone`, `additional_tls_sans_csv`, `tls_cert_file`,
   `tls_key_file`, `tls_secret_name`, and `bundle_download_dir`.
+  For a coordinated embedded-etcd upgrade, the target's existing K3s registry
+  is preserved; any configured `install.image_pull_registry` override is
+  ignored for that operation.
 - For a cloud target that cannot reach the LAN Artifact Server, set
   `install.bundle_transport: devhost_scp`. The release runner copies the
   collected, signed export to a run-specific `/tmp` directory on the target,

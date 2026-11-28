@@ -209,6 +209,19 @@ if [[ "${EMBEDDED_ETCD_OPERATION}" != "stage" && "${EMBEDDED_ETCD_OPERATION}" !=
   exit 2
 fi
 
+# Coordinated embedded-etcd upgrades preserve the K3s/containerd registry
+# already configured on the target. Never pass a registry override to zonctl
+# for this operation, even when a shared install config supplies one for a
+# fresh stage. This is also a final guard for callers other than the release
+# runner.
+if [[ "${EMBEDDED_ETCD_OPERATION}" == "upgrade" && -n "${IMAGE_PULL_REGISTRY}" ]]; then
+  echo "install-release: embedded-etcd upgrade preserves the existing image-pull registry; ignoring the configured override" >&2
+  IMAGE_PULL_REGISTRY=""
+  IMAGE_PULL_USERNAME_ENV=""
+  IMAGE_PULL_TOKEN_ENV=""
+  IMAGE_PULL_TLS_VERIFY_ENV=""
+fi
+
 # Optional soft env only when SETTINGS left empty (private store automation
 # on a machine that already has DEV_REGISTRY_*). Public static installs leave
 # both empty and need neither env nor bearer.

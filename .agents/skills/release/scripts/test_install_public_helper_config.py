@@ -167,6 +167,8 @@ def test_install_release_wires_image_pull_flags() -> None:
     assert "--image-pull-registry" in text
     assert "--preserve-env=" in text
     assert "image-pull-registry:" in text
+    assert "embedded-etcd upgrade preserves the existing image-pull registry" in text
+    assert 'IMAGE_PULL_REGISTRY=""' in text
 
 
 def test_install_release_has_explicit_embedded_etcd_lifecycle_modes() -> None:
@@ -220,6 +222,8 @@ def test_run_install_patches_image_pull_and_dns() -> None:
     assert "scp -q" in text
     assert "require_embedded_etcd_product_targets" in text
     assert 'EMBEDDED_ETCD_OPERATION="stage"' in text
+    assert "embedded-etcd upgrade preserves the target image-pull registry" in text
+    assert 'IMAGE_PULL_USERNAME_ENV=""' in text
     assert "installedReleaseId" in text
     assert "CANDIDATE_RELEASE_ID" in text
     assert "same-version refresh" in text
