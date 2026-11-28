@@ -237,6 +237,17 @@ def test_run_install_patches_image_pull_and_dns() -> None:
         assert f'set_assign(text, \\\"{setting}\\\"' in text
     assert "uploading protected channel integration runtime" in text
     assert "uploading protected Cloudflare tunnel token" in text
+    for env_name in (
+        "PATCH_PUBLIC_ORIGIN",
+        "PATCH_CHANNEL_INTEGRATION_ORIGIN",
+        "PATCH_TLS_TERMINATION",
+        "PATCH_TLS_SECRET_NAME",
+        "PATCH_CHANNEL_INTEGRATION_RUNTIME_FILE",
+        "PATCH_CLOUDFLARE_TUNNEL_TOKEN_FILE",
+        "PATCH_TLS_CERT_FILE",
+        "PATCH_TLS_KEY_FILE",
+    ):
+        assert f'os.environ[\\\"{env_name}\\\"]' in text
     assert "installedReleaseId" in text
     assert "CANDIDATE_RELEASE_ID" in text
     assert "same-version refresh" in text

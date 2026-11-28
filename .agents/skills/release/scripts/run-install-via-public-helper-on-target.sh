@@ -581,14 +581,14 @@ import sys
     embedded_etcd_operation,
     cluster_inventory_file,
 ) = sys.argv[1:22]
-public_origin = os.environ["PATCH_PUBLIC_ORIGIN"]
-channel_integration_origin = os.environ["PATCH_CHANNEL_INTEGRATION_ORIGIN"]
-tls_termination = os.environ["PATCH_TLS_TERMINATION"]
-tls_secret_name = os.environ["PATCH_TLS_SECRET_NAME"]
-channel_integration_runtime_file = os.environ["PATCH_CHANNEL_INTEGRATION_RUNTIME_FILE"]
-cloudflare_tunnel_token_file = os.environ["PATCH_CLOUDFLARE_TUNNEL_TOKEN_FILE"]
-tls_cert_file = os.environ["PATCH_TLS_CERT_FILE"]
-tls_key_file = os.environ["PATCH_TLS_KEY_FILE"]
+public_origin = os.environ[\"PATCH_PUBLIC_ORIGIN\"]
+channel_integration_origin = os.environ[\"PATCH_CHANNEL_INTEGRATION_ORIGIN\"]
+tls_termination = os.environ[\"PATCH_TLS_TERMINATION\"]
+tls_secret_name = os.environ[\"PATCH_TLS_SECRET_NAME\"]
+channel_integration_runtime_file = os.environ[\"PATCH_CHANNEL_INTEGRATION_RUNTIME_FILE\"]
+cloudflare_tunnel_token_file = os.environ[\"PATCH_CLOUDFLARE_TUNNEL_TOKEN_FILE\"]
+tls_cert_file = os.environ[\"PATCH_TLS_CERT_FILE\"]
+tls_key_file = os.environ[\"PATCH_TLS_KEY_FILE\"]
 text = Path(path).read_text(encoding=\"utf-8\")
 
 def set_assign(text, name, value):
