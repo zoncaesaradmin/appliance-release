@@ -13,8 +13,8 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 REPAIR = SCRIPT_DIR / "repair-release-failure.sh"
 LOOP = SCRIPT_DIR / "run-release-loop.sh"
 
-BAD_LINE = "  POSTGIS_ARCHIVE_ARG_LINES+=$'\\n  --extra-oci-image-reference \"${POSTGIS_IMAGE_REF}\" \\\\'"
-GOOD_LINE = "  POSTGIS_ARCHIVE_ARG_LINES+=$'\\n  --extra-oci-image-reference \"\\${POSTGIS_IMAGE_REF}\" \\\\'"
+BAD_LINE = "  POSTGIS_ARCHIVE_ARG_LINES+=$'\\n  --extra-oci-image-reference \"\\${POSTGIS_IMAGE_REF}\" \\\\'"
+GOOD_LINE = "  POSTGIS_ARCHIVE_ARG_LINES+=$'\\n  --extra-oci-image-reference \"${POSTGIS_IMAGE_REF}\" \\\\'"
 
 
 def write_executable(path: Path, text: str) -> None:

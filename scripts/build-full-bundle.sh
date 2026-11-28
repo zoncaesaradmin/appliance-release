@@ -2595,10 +2595,17 @@ PRODUCT_EOF
 fi
 
 ARCHIVE_RELEASE_INPUT_LINES=""
-POSTGIS_ARCHIVE_ARG_LINES=""
+# Keep this expansion block non-empty even when PostGIS is not selected.  The
+# generated dev script uses backslash-continued shell arguments; an empty
+# expansion between two continued lines leaves a blank physical line and
+# terminates the command.  When PostGIS is selected, append its two arguments
+# before the always-present host-package arguments so every variant remains a
+# single command.
+POSTGIS_ARCHIVE_ARG_LINES='  "${HOST_PACKAGES_ARGS[@]}" \'
 if [[ "${NEED_POSTGIS_IMAGE:-0}" == "1" ]]; then
-  POSTGIS_ARCHIVE_ARG_LINES="  --extra-oci-image \"\${POSTGIS_IMAGE_OUT}\" \\"
-  POSTGIS_ARCHIVE_ARG_LINES+=$'\n  --extra-oci-image-reference "\${POSTGIS_IMAGE_REF}" \\'
+  POSTGIS_ARCHIVE_ARG_LINES='  --extra-oci-image "${POSTGIS_IMAGE_OUT}" \'
+  POSTGIS_ARCHIVE_ARG_LINES+=$'\n  --extra-oci-image-reference "${POSTGIS_IMAGE_REF}" \'
+  POSTGIS_ARCHIVE_ARG_LINES+=$'\n  "${HOST_PACKAGES_ARGS[@]}" \'
 fi
 if ! bool_true "${FREEZE_THIRD_PARTY_ONLY}"; then
   # Local assemble prefers the durable release-input directory (hardlinked OCI
@@ -2631,7 +2638,7 @@ ${HOST_AGENT_IMAGE_ARCHIVE_ARG_LINES}  --blob-storage-image "\${BLOB_STORAGE_IMA
   --message-broker-image-reference "\${MESSAGE_BROKER_IMAGE_REF}" \\
   --postgres-image "\${POSTGRES_IMAGE_OUT}" \\
   --postgres-image-reference "\${POSTGRES_IMAGE_REF}" \\
-${POSTGIS_ARCHIVE_ARG_LINES}  "\${HOST_PACKAGES_ARGS[@]}" \\
+${POSTGIS_ARCHIVE_ARG_LINES}
   --k3s-version $(shell_quote "${K3S_VERSION}") \\
   --deployment-topology $(shell_quote "${DEPLOYMENT_TOPOLOGY}") \\
   --cloudflared-binary "/workspace/.run/cloudflared" \\

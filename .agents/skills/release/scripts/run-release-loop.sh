@@ -29,8 +29,9 @@ The three paths are the existing role configs. The wrapper derives the local
 repository, commit helper, commit message, build host, remote checkout path,
 architecture, and dependency seed command itself. In offline mode, a failed
 build that looks like a missing build input automatically seeds dependencies on
-the build host before retrying. A known archive-release-input argument-
-generation failure is repaired locally before the next commit/release attempt.
+the build host before retrying. A known archive-release-input
+argument-generation failure is repaired locally before the next
+commit/release attempt.
 
 This command never edits a remote host except through the existing release
 runner and the automatic dependency seed. Other failures stop with preserved

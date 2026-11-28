@@ -90,20 +90,20 @@ def main() -> None:
         raise AssertionError("offline CoreDNS must remain mapped to the LAN cache")
 
     # Optional PostGIS arguments must share the same continued shell command
-    # as host-packages and deployment topology. An empty PostGIS block must
-    # not leave a blank line that terminates archive-release-input early.
-    joined_optional_args = (
-        '${POSTGIS_ARCHIVE_ARG_LINES}  "\\${HOST_PACKAGES_ARGS[@]}" '
-        + ("\\" * 2)
-        + "\n"
-    )
-    if joined_optional_args not in text:
-        raise AssertionError("archive-release-input optional arguments are not shell-contiguous")
+    # as host-packages and deployment topology. Keep host-packages inside the
+    # generated argument block so an empty PostGIS selection cannot leave a
+    # blank physical line that terminates archive-release-input early.
+    if "POSTGIS_ARCHIVE_ARG_LINES='  " + '"${HOST_PACKAGES_ARGS[@]}"' + " " + chr(92) not in text:
+        raise AssertionError("host-packages must anchor the archive argument block")
+    if "POSTGIS_ARCHIVE_ARG_LINES+=$'\\n  " + '"${HOST_PACKAGES_ARGS[@]}"' + " " + chr(92) not in text:
+        raise AssertionError("PostGIS arguments must append host-packages contiguously")
+    if '${POSTGIS_ARCHIVE_ARG_LINES}  "\\${HOST_PACKAGES_ARGS[@]}"' in text:
+        raise AssertionError("archive arguments still append host-packages after a trailing backslash")
     if '${POSTGIS_ARCHIVE_ARG_LINES}\n  "\\${HOST_PACKAGES_ARGS[@]}"' in text:
         raise AssertionError("empty PostGIS argument block can terminate archive-release-input")
-    if 'POSTGIS_ARCHIVE_ARG_LINES+=$\'\\n  --extra-oci-image-reference "${POSTGIS_IMAGE_REF}"' in text:
-        raise AssertionError("POSTGIS image reference is expanded while generating the archive command")
-    if 'POSTGIS_ARCHIVE_ARG_LINES+=$\'\\n  --extra-oci-image-reference "\\${POSTGIS_IMAGE_REF}"' not in text:
+    if 'POSTGIS_ARCHIVE_ARG_LINES+=$\'\\n  --extra-oci-image-reference "\\${POSTGIS_IMAGE_REF}"' in text:
+        raise AssertionError("POSTGIS image reference is escaped in the generated archive command")
+    if 'POSTGIS_ARCHIVE_ARG_LINES+=$\'\\n  --extra-oci-image-reference "${POSTGIS_IMAGE_REF}"' not in text:
         raise AssertionError("POSTGIS image reference must expand inside the generated archive command")
 
     dns_pins = DNS_PINS.read_text(encoding="utf-8")

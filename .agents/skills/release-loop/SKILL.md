@@ -45,8 +45,8 @@ directory containing the commit, dependency, release, and repair logs. If an
 offline build fails with a dependency/build-input signature, the wrapper
 automatically runs `TARGET_ARCH=<configured-arch> make seed-build-deps` on the
 configured build host and retries. The wrapper also recognizes the known
-`archive-release-input: unknown argument` failure caused by early
-`POSTGIS_IMAGE_REF` expansion, applies the narrow local source repair, and
+`archive-release-input: unknown argument` failure caused by malformed
+continued optional arguments, applies the narrow local source repair, and
 retries through the normal commit step. Other failures stop with their logs;
 the agent/operator fixes the source and reruns this same command.
 
