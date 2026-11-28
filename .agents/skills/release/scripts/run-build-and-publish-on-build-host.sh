@@ -211,6 +211,19 @@ if ! run_ssh_logged "${BUILD_HOST}" "${worker_log}" "${remote_cmd}"; then
   fail "build/publish on ${BUILD_HOST} failed; see ${worker_log}"
 fi
 
+# The worker writes authoritative bundle metadata on the build host. Bring
+# that small receipt back so install can distinguish a same-version rebuild
+# from an idempotent stage retry.
+remote_build_metadata="$(ssh -q -T "${BUILD_HOST}" "find $(shell_quote "${remote_run_root}") -maxdepth 3 -type f -path '*/metadata/build-publish.json' -printf '%T@ %p\\n' | sort -n | tail -1 | cut -d' ' -f2-" || true)"
+if [[ -z "${remote_build_metadata}" ]]; then
+  fail "build/publish metadata was not produced under ${remote_run_root}"
+fi
+mkdir -p "${RUN_DIR}/metadata"
+if ! scp -q "${BUILD_HOST}:${remote_build_metadata}" "${RUN_DIR}/metadata/build-publish.json"; then
+  fail "could not collect build/publish metadata from ${BUILD_HOST}:${remote_build_metadata}"
+fi
+log "build/publish metadata collected to ${RUN_DIR}/metadata/build-publish.json"
+
 if bool_true "${COLLECT_BUNDLE_EXPORT}"; then
   # The worker publishes from this exact signed export on the build host. Keep
   # a devhost copy for install.bundle_transport=devhost_scp so the target need

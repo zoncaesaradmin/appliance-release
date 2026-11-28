@@ -582,6 +582,9 @@ payload = {
     "buildHost": build_host,
     "remoteWorkingDirectory": remote_cwd,
     "releaseVersion": release_version or None,
+    # Rebuilds may retain the platform version while minting a new signed
+    # bundle. Keep that identity for the install coordinator's comparison.
+    "releaseId": (release_manifest or {}).get("releaseId") if release_manifest else None,
     "remoteReleaseCommit": remote_release_commit or None,
     "remoteRepoSource": remote_repo_source or None,
     "effectiveRemoteRepoSource": effective_remote_repo_source or None,

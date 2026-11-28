@@ -220,15 +220,16 @@ def test_run_install_patches_image_pull_and_dns() -> None:
     assert "scp -q" in text
     assert "require_embedded_etcd_product_targets" in text
     assert 'EMBEDDED_ETCD_OPERATION="stage"' in text
+    assert "installedReleaseId" in text
+    assert "CANDIDATE_RELEASE_ID" in text
+    assert "same-version refresh" in text
     # Patched into the downloaded helper on the target (escaped inside remote_cmd).
     assert 'set_assign(text, \\"IMAGE_PULL_REGISTRY\\"' in text
     assert 'set_assign(text, \\"DNS_ZONE\\"' in text
     assert 'set_assign(text, \\"EXTRA_TLS_SANS\\"' in text
     assert 'set_assign(text, \\"OUT_DIR\\"' in text
-    # The install metadata writer receives 21 values after the script path;
-    # the operation is recorded so the outer driver can skip peer staging on
-    # a coordinated upgrade.
-    assert ") = sys.argv[1:22]" in text
+    # The install metadata writer records the operation and both release IDs.
+    assert ") = sys.argv[1:25]" in text
 
 
 def test_existing_install_requires_qualified_migration() -> None:

@@ -45,6 +45,7 @@ def summarize_build(build: Optional[dict], run_dir: Path, skipped: bool) -> dict
     out.update(
         {
             "releaseVersion": build.get("releaseVersion"),
+            "releaseId": build.get("releaseId"),
             "remoteReleaseCommit": build.get("remoteReleaseCommit"),
             "artifactChecksumCount": len(build.get("artifactChecksums") or []),
             "releaseInputArtifactKeys": sorted((build.get("releaseInputArtifacts") or {}).keys()),

@@ -175,6 +175,20 @@ if [[ -z "${RUN_DIR}" ]]; then
 fi
 ensure_release_run_dirs "${RUN_DIR}"
 install_log="${RUN_DIR}/logs/target-public-install.log"
+CANDIDATE_RELEASE_ID=""
+if [[ -f "${RUN_DIR}/metadata/build-publish.json" ]]; then
+  CANDIDATE_RELEASE_ID="$(python3 - "${RUN_DIR}/metadata/build-publish.json" <<'PY'
+import json
+import sys
+from pathlib import Path
+try:
+    value = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8")).get("releaseId", "")
+except (OSError, ValueError):
+    value = ""
+print(str(value or "").strip())
+PY
+)"
+fi
 BUNDLE_EXPORT_DIR=""
 REMOTE_BUNDLE_ROOT=""
 if [[ "${BUNDLE_TRANSPORT}" == "devhost_scp" ]]; then
@@ -264,18 +278,47 @@ quoted_sudo_password="$(shell_quote "${target_sudo_password}")"
 # Read only the durable receipt to select the lifecycle path. The signed
 # zonctl bundle remains authoritative for ownership and compatibility checks.
 target_upgrade_probe_log="${RUN_DIR}/logs/target-upgrade-probe.log"
+TARGET_INSTALLED_VERSION=""
+TARGET_INSTALLED_RELEASE_ID=""
 target_upgrade_probe_cmd="set -euo pipefail
-printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' python3 -c 'import json, pathlib; p=pathlib.Path(\"$(default_appliance_state_dir)/installed-state.json\"); print(json.loads(p.read_text()).get(\"installedVersion\", \"\") if p.is_file() else \"\")'
+printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' python3 -c 'import json, pathlib; p=pathlib.Path(\"$(default_appliance_state_dir)/installed-state.json\"); print(json.dumps({\"installedVersion\": json.loads(p.read_text()).get(\"installedVersion\", \"\"), \"installedReleaseId\": json.loads(p.read_text()).get(\"installedReleaseId\", \"\")} if p.is_file() else {}))'
 "
 if run_ssh_captured "${TARGET_HOST}" "${target_upgrade_probe_log}" "${target_upgrade_probe_cmd}"; then
-  target_installed_version="$(tr -d '[:space:]' <"${target_upgrade_probe_log}")"
-  if [[ -n "${target_installed_version}" && "${target_installed_version}" != "${RELEASE_VERSION}" ]]; then
+  target_installed_version="$(python3 - "${target_upgrade_probe_log}" <<'PY'
+import json
+import sys
+from pathlib import Path
+try:
+    data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+except (OSError, ValueError):
+    data = {}
+print(str(data.get("installedVersion", "") or "").strip())
+PY
+)"
+  target_installed_release_id="$(python3 - "${target_upgrade_probe_log}" <<'PY'
+import json
+import sys
+from pathlib import Path
+try:
+    data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+except (OSError, ValueError):
+    data = {}
+print(str(data.get("installedReleaseId", "") or "").strip())
+PY
+)"
+  TARGET_INSTALLED_VERSION="${target_installed_version}"
+  TARGET_INSTALLED_RELEASE_ID="${target_installed_release_id}"
+  if [[ -n "${target_installed_version}" && ( "${target_installed_version}" != "${RELEASE_VERSION}" || ( -n "${CANDIDATE_RELEASE_ID}" && "${target_installed_release_id}" != "${CANDIDATE_RELEASE_ID}" ) ) ]]; then
     EMBEDDED_ETCD_OPERATION="upgrade"
-    log "target has release ${target_installed_version}; selecting coordinated upgrade to ${RELEASE_VERSION}"
+    if [[ "${target_installed_version}" != "${RELEASE_VERSION}" ]]; then
+      log "target has release ${target_installed_version}; selecting coordinated upgrade to ${RELEASE_VERSION}"
+    else
+      log "target has release ${target_installed_version}/${target_installed_release_id}; incoming bundle is ${RELEASE_VERSION}/${CANDIDATE_RELEASE_ID}; selecting same-version refresh"
+    fi
   else
     EMBEDDED_ETCD_OPERATION="stage"
     if [[ -n "${target_installed_version}" ]]; then
-      log "target already has release ${target_installed_version}; resuming idempotent stage/finalize"
+      log "target already has release ${target_installed_version}/${target_installed_release_id}; resuming idempotent stage/finalize"
     fi
   fi
 else
@@ -465,6 +508,9 @@ python3 - "${RUN_DIR}/metadata/install.json" \
   "${IMAGE_PULL_REGISTRY}" \
   "${EXTRA_TLS_SANS}" \
   "${EMBEDDED_ETCD_OPERATION}" \
+  "${CANDIDATE_RELEASE_ID}" \
+  "${TARGET_INSTALLED_VERSION}" \
+  "${TARGET_INSTALLED_RELEASE_ID}" \
   "${install_log}" <<'PY'
 import json
 import sys
@@ -491,8 +537,11 @@ from pathlib import Path
     image_pull_registry,
     extra_tls_sans,
     install_operation,
+    candidate_release_id,
+    target_installed_version,
+    target_installed_release_id,
     install_log,
-) = sys.argv[1:22]
+) = sys.argv[1:25]
 
 payload = {
     "configPath": config_path,
@@ -516,6 +565,9 @@ payload = {
     "extraTlsSans": extra_tls_sans or None,
     "installMode": "public-helper",
     "operation": install_operation,
+    "candidateReleaseId": candidate_release_id or None,
+    "targetInstalledVersion": target_installed_version or None,
+    "targetInstalledReleaseId": target_installed_release_id or None,
     "log": install_log,
     "status": "passed",
     "exitCode": 0,
