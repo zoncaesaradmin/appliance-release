@@ -224,6 +224,19 @@ def test_run_install_patches_image_pull_and_dns() -> None:
     assert 'EMBEDDED_ETCD_OPERATION="stage"' in text
     assert "embedded-etcd upgrade preserves the target image-pull registry" in text
     assert 'IMAGE_PULL_USERNAME_ENV=""' in text
+    for setting in (
+        "PUBLIC_ORIGIN",
+        "CHANNEL_INTEGRATION_ORIGIN",
+        "TLS_TERMINATION",
+        "TLS_SECRET_NAME",
+        "CHANNEL_INTEGRATION_RUNTIME_FILE",
+        "CLOUDFLARE_TUNNEL_TOKEN_FILE",
+        "TLS_CERT_FILE",
+        "TLS_KEY_FILE",
+    ):
+        assert f'set_assign(text, \\\"{setting}\\\"' in text
+    assert "uploading protected channel integration runtime" in text
+    assert "uploading protected Cloudflare tunnel token" in text
     assert "installedReleaseId" in text
     assert "CANDIDATE_RELEASE_ID" in text
     assert "same-version refresh" in text

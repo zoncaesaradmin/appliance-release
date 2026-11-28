@@ -154,12 +154,53 @@ AUTH_SERVICE_OTP_DELIVERY_MODE="$(printf '%s' "${AUTH_SERVICE_OTP_DELIVERY_MODE}
 if [[ -n "${AUTH_SERVICE_OTP_DELIVERY_MODE}" && "${AUTH_SERVICE_OTP_DELIVERY_MODE}" != "local" && "${AUTH_SERVICE_OTP_DELIVERY_MODE}" != "event" ]]; then
   fail "install.auth_service_otp_delivery_mode must be local or event"
 fi
+TLS_CERT_FILE="$(config_get_optional "${INSTALL_CONFIG}" "install.tls_cert_file" || true)"
+TLS_KEY_FILE="$(config_get_optional "${INSTALL_CONFIG}" "install.tls_key_file" || true)"
+TLS_SECRET_NAME="$(config_get_optional "${INSTALL_CONFIG}" "install.tls_secret_name" || true)"
+CHANNEL_INTEGRATION_RUNTIME_FILE="$(config_get_optional "${INSTALL_CONFIG}" "install.channel_integration_runtime_file" || true)"
+CLOUDFLARE_TUNNEL_TOKEN_FILE="$(config_get_optional "${INSTALL_CONFIG}" "install.cloudflare_tunnel_token_file" || true)"
 if [[ -n "${PUBLIC_ORIGIN}" && ! "${PUBLIC_ORIGIN}" =~ ^https://[A-Za-z0-9][A-Za-z0-9.-]*$ ]]; then
   fail "install.public_origin must be an HTTPS origin without a port or path"
 fi
 if [[ -n "${CHANNEL_INTEGRATION_ORIGIN}" && ! "${CHANNEL_INTEGRATION_ORIGIN}" =~ ^https://[A-Za-z0-9][A-Za-z0-9.-]*$ ]]; then
   fail "install.channel_integration_origin must be an HTTPS origin without a port or path"
 fi
+if [[ -n "${TLS_TERMINATION}" && "${TLS_TERMINATION}" != "traefik" && "${TLS_TERMINATION}" != "cloudflare" ]]; then
+  fail "install.tls_termination must be traefik or cloudflare"
+fi
+if [[ -n "${TLS_CERT_FILE}" || -n "${TLS_KEY_FILE}" ]]; then
+  [[ -n "${TLS_CERT_FILE}" && -n "${TLS_KEY_FILE}" ]] || fail "install.tls_cert_file and install.tls_key_file must be supplied together"
+  [[ "${TLS_CERT_FILE}" == /* ]] || fail "install.tls_cert_file must be an absolute path on this devhost"
+  [[ "${TLS_KEY_FILE}" == /* ]] || fail "install.tls_key_file must be an absolute path on this devhost"
+  [[ "${TLS_TERMINATION}" != "cloudflare" ]] || fail "install.tls_cert_file/install.tls_key_file are for direct Traefik TLS; omit them with cloudflare termination"
+  [[ -f "${TLS_CERT_FILE}" ]] || fail "install.tls_cert_file not found: ${TLS_CERT_FILE}"
+  [[ -f "${TLS_KEY_FILE}" ]] || fail "install.tls_key_file not found: ${TLS_KEY_FILE}"
+  python3 - "${TLS_KEY_FILE}" <<'PY'
+import os
+import stat
+import sys
+
+path = sys.argv[1]
+mode = stat.S_IMODE(os.stat(path).st_mode)
+if mode & 0o077:
+    raise SystemExit(f"install.tls_key_file must not be group/world accessible (mode {mode:04o})")
+PY
+fi
+for protected_file in "${CHANNEL_INTEGRATION_RUNTIME_FILE}" "${CLOUDFLARE_TUNNEL_TOKEN_FILE}"; do
+  [[ -z "${protected_file}" ]] && continue
+  [[ "${protected_file}" == /* ]] || fail "protected install files must use absolute devhost paths"
+  [[ -f "${protected_file}" ]] || fail "protected install file not found: ${protected_file}"
+  python3 - "${protected_file}" <<'PY'
+import os
+import stat
+import sys
+
+path = sys.argv[1]
+mode = stat.S_IMODE(os.stat(path).st_mode)
+if mode & 0o077:
+    raise SystemExit(f"protected install file must not be group/world accessible (mode {mode:04o})")
+PY
+done
 
 resolve_install_extra_tls_sans "${INSTALL_CONFIG}"
 append_cluster_alias_tls_sans
@@ -261,6 +302,10 @@ fi
 SCRIPT_PATH="/tmp/install-release-${RELEASE_VERSION}.sh"
 LOCAL_HELPER="$(skill_release_repo_root "${SCRIPT_DIR}")/scripts/install-release.sh"
 [[ -f "${LOCAL_HELPER}" ]] || fail "local install helper missing: ${LOCAL_HELPER}"
+CHANNEL_INTEGRATION_RUNTIME_REMOTE="/tmp/zon-channel-integration-runtime-${RELEASE_VERSION}.json"
+CLOUDFLARE_TUNNEL_TOKEN_REMOTE="/tmp/zon-cloudflared-tunnel-token-${RELEASE_VERSION}"
+TLS_CERT_REMOTE="/tmp/zon-tls-cert-${RELEASE_VERSION}.pem"
+TLS_KEY_REMOTE="/tmp/zon-tls-key-${RELEASE_VERSION}.pem"
 
 EMBEDDED_ETCD_OPERATION=""
 CLUSTER_INVENTORY_LOCAL=""
@@ -279,6 +324,15 @@ if [[ -n "${EXTRA_TLS_SANS}" ]]; then
 fi
 if [[ -n "${AUTH_SERVICE_OTP_DELIVERY_MODE}" ]]; then
   log "auth-service-otp-delivery-mode=${AUTH_SERVICE_OTP_DELIVERY_MODE}"
+fi
+if [[ -n "${PUBLIC_ORIGIN}" ]]; then
+  log "public-origin=${PUBLIC_ORIGIN}"
+fi
+if [[ -n "${CHANNEL_INTEGRATION_ORIGIN}" ]]; then
+  log "channel-integration-origin=${CHANNEL_INTEGRATION_ORIGIN}"
+fi
+if [[ -n "${TLS_TERMINATION}" ]]; then
+  log "tls-termination=${TLS_TERMINATION}"
 fi
 
 target_sudo_password="$(resolve_secret "APPLIANCE_TARGET_SUDO_PASSWORD" "Target host sudo password")"
@@ -382,7 +436,32 @@ fi
 
 bundle_failure_cleanup=""
 if [[ "${BUNDLE_TRANSPORT}" == "devhost_scp" ]]; then
-  bundle_failure_cleanup="bundle_root=$(shell_quote "${REMOTE_BUNDLE_ROOT}"); bundle_sudo_password=$(shell_quote "${target_sudo_password}"); bundle_cleanup() { printf '%s\\n' \"\$bundle_sudo_password\" | sudo -S -p '' rm -rf -- \"\$bundle_root\"; }; trap 'status=\$?; if [[ \"\$status\" -ne 0 ]]; then bundle_cleanup; fi; exit \"\$status\"' EXIT"
+  bundle_failure_cleanup="bundle_root=$(shell_quote "${REMOTE_BUNDLE_ROOT}"); bundle_sudo_password=$(shell_quote "${target_sudo_password}"); bundle_cleanup() { printf '%s\\n' \"\$bundle_sudo_password\" | sudo -S -p '' rm -rf -- \"\$bundle_root\"; };"
+fi
+
+CHANNEL_INTEGRATION_RUNTIME_PATCH=""
+CLOUDFLARE_TUNNEL_TOKEN_PATCH=""
+TLS_CERT_PATCH=""
+TLS_KEY_PATCH=""
+if [[ -n "${CHANNEL_INTEGRATION_RUNTIME_FILE}" ]]; then
+  CHANNEL_INTEGRATION_RUNTIME_PATCH="${CHANNEL_INTEGRATION_RUNTIME_REMOTE}"
+fi
+if [[ -n "${CLOUDFLARE_TUNNEL_TOKEN_FILE}" ]]; then
+  CLOUDFLARE_TUNNEL_TOKEN_PATCH="${CLOUDFLARE_TUNNEL_TOKEN_REMOTE}"
+fi
+if [[ -n "${TLS_CERT_FILE}" ]]; then
+  TLS_CERT_PATCH="${TLS_CERT_REMOTE}"
+  TLS_KEY_PATCH="${TLS_KEY_REMOTE}"
+fi
+protected_cleanup_command=""
+for remote_secret in "${CHANNEL_INTEGRATION_RUNTIME_PATCH}" "${CLOUDFLARE_TUNNEL_TOKEN_PATCH}" "${TLS_CERT_PATCH}" "${TLS_KEY_PATCH}"; do
+  [[ -z "${remote_secret}" ]] && continue
+  protected_cleanup_command+="rm -f -- $(shell_quote "${remote_secret}") >/dev/null 2>&1 || true; "
+done
+if [[ -n "${protected_cleanup_command}" ]]; then
+  bundle_failure_cleanup+=" protected_cleanup() { ${protected_cleanup_command} }; trap 'status=\$?; if [[ \"\$status\" -ne 0 ]] && declare -F bundle_cleanup >/dev/null; then bundle_cleanup; fi; protected_cleanup; exit \"\$status\"' EXIT"
+elif [[ "${BUNDLE_TRANSPORT}" == "devhost_scp" ]]; then
+  bundle_failure_cleanup+=" trap 'status=\$?; if [[ \"\$status\" -ne 0 ]]; then bundle_cleanup; fi; exit \"\$status\"' EXIT"
 fi
 
 log "uploading local install helper to ${TARGET_HOST}:${SCRIPT_PATH}"
@@ -390,6 +469,22 @@ scp -q "${LOCAL_HELPER}" "${TARGET_HOST}:${SCRIPT_PATH}"
 if [[ -n "${CLUSTER_INVENTORY_LOCAL}" ]]; then
   log "uploading embedded-etcd inventory to ${TARGET_HOST}:${CLUSTER_INVENTORY_REMOTE}"
   scp -q "${CLUSTER_INVENTORY_LOCAL}" "${TARGET_HOST}:${CLUSTER_INVENTORY_REMOTE}"
+fi
+if [[ -n "${CHANNEL_INTEGRATION_RUNTIME_FILE}" ]]; then
+  log "uploading protected channel integration runtime to ${TARGET_HOST}:${CHANNEL_INTEGRATION_RUNTIME_REMOTE}"
+  scp -q "${CHANNEL_INTEGRATION_RUNTIME_FILE}" "${TARGET_HOST}:${CHANNEL_INTEGRATION_RUNTIME_REMOTE}"
+  ssh -q -T "${TARGET_HOST}" "chmod 0600 $(shell_quote "${CHANNEL_INTEGRATION_RUNTIME_REMOTE}")"
+fi
+if [[ -n "${CLOUDFLARE_TUNNEL_TOKEN_FILE}" ]]; then
+  log "uploading protected Cloudflare tunnel token to ${TARGET_HOST}:${CLOUDFLARE_TUNNEL_TOKEN_REMOTE}"
+  scp -q "${CLOUDFLARE_TUNNEL_TOKEN_FILE}" "${TARGET_HOST}:${CLOUDFLARE_TUNNEL_TOKEN_REMOTE}"
+  ssh -q -T "${TARGET_HOST}" "chmod 0600 $(shell_quote "${CLOUDFLARE_TUNNEL_TOKEN_REMOTE}")"
+fi
+if [[ -n "${TLS_CERT_FILE}" ]]; then
+  log "uploading TLS certificate and key to ${TARGET_HOST}"
+  scp -q "${TLS_CERT_FILE}" "${TARGET_HOST}:${TLS_CERT_REMOTE}"
+  scp -q "${TLS_KEY_FILE}" "${TARGET_HOST}:${TLS_KEY_REMOTE}"
+  ssh -q -T "${TARGET_HOST}" "chmod 0600 $(shell_quote "${TLS_CERT_REMOTE}") $(shell_quote "${TLS_KEY_REMOTE}")"
 fi
 
 # This coordinator starts only a fresh bootstrap or resumes its own recorded
@@ -422,6 +517,14 @@ image_pull_username_env=$(shell_quote "${IMAGE_PULL_USERNAME_ENV}")
 image_pull_token_env=$(shell_quote "${IMAGE_PULL_TOKEN_ENV}")
 image_pull_tls_verify_env=$(shell_quote "${IMAGE_PULL_TLS_VERIFY_ENV}")
 auth_service_otp_delivery_mode=$(shell_quote "${AUTH_SERVICE_OTP_DELIVERY_MODE}")
+public_origin=$(shell_quote "${PUBLIC_ORIGIN}")
+channel_integration_origin=$(shell_quote "${CHANNEL_INTEGRATION_ORIGIN}")
+tls_termination=$(shell_quote "${TLS_TERMINATION}")
+tls_secret_name=$(shell_quote "${TLS_SECRET_NAME}")
+channel_integration_runtime_file=$(shell_quote "${CHANNEL_INTEGRATION_RUNTIME_PATCH}")
+cloudflare_tunnel_token_file=$(shell_quote "${CLOUDFLARE_TUNNEL_TOKEN_PATCH}")
+tls_cert_file=$(shell_quote "${TLS_CERT_PATCH}")
+tls_key_file=$(shell_quote "${TLS_KEY_PATCH}")
 embedded_etcd_operation=$(shell_quote "${EMBEDDED_ETCD_OPERATION}")
 cluster_inventory_file=$(shell_quote "${CLUSTER_INVENTORY_REMOTE}")
 ${image_pull_exports}
@@ -441,10 +544,19 @@ elif command -v zonctl >/dev/null 2>&1 || [[ -x /usr/local/bin/zonctl ]]; then
 fi
 
 chmod +x \"\${script_path}\"
+export PATCH_PUBLIC_ORIGIN=\"\${public_origin}\"
+export PATCH_CHANNEL_INTEGRATION_ORIGIN=\"\${channel_integration_origin}\"
+export PATCH_TLS_TERMINATION=\"\${tls_termination}\"
+export PATCH_TLS_SECRET_NAME=\"\${tls_secret_name}\"
+export PATCH_CHANNEL_INTEGRATION_RUNTIME_FILE=\"\${channel_integration_runtime_file}\"
+export PATCH_CLOUDFLARE_TUNNEL_TOKEN_FILE=\"\${cloudflare_tunnel_token_file}\"
+export PATCH_TLS_CERT_FILE=\"\${tls_cert_file}\"
+export PATCH_TLS_KEY_FILE=\"\${tls_key_file}\"
 
 python3 - \"\${script_path}\" \"\${base_url}\" \"\${bearer}\" \"\${tls_insecure}\" \"\${version}\" \"\${prefix}\" \"\${dns_zone}\" \"\${extra_tls_sans}\" \"\${out_dir}\" \"\${image_pull_registry}\" \"\${image_pull_username_env}\" \"\${image_pull_token_env}\" \"\${image_pull_tls_verify_env}\" \"\${node_name}\" \"\${cluster_init}\" \"\${force_adopt}\" \"\${auth_service_otp_delivery_mode}\" \"\${embedded_etcd_operation}\" \"\${cluster_inventory_file}\" <<'PY'
 from pathlib import Path
 import json
+import os
 import re
 import sys
 
@@ -469,6 +581,14 @@ import sys
     embedded_etcd_operation,
     cluster_inventory_file,
 ) = sys.argv[1:22]
+public_origin = os.environ["PATCH_PUBLIC_ORIGIN"]
+channel_integration_origin = os.environ["PATCH_CHANNEL_INTEGRATION_ORIGIN"]
+tls_termination = os.environ["PATCH_TLS_TERMINATION"]
+tls_secret_name = os.environ["PATCH_TLS_SECRET_NAME"]
+channel_integration_runtime_file = os.environ["PATCH_CHANNEL_INTEGRATION_RUNTIME_FILE"]
+cloudflare_tunnel_token_file = os.environ["PATCH_CLOUDFLARE_TUNNEL_TOKEN_FILE"]
+tls_cert_file = os.environ["PATCH_TLS_CERT_FILE"]
+tls_key_file = os.environ["PATCH_TLS_KEY_FILE"]
 text = Path(path).read_text(encoding=\"utf-8\")
 
 def set_assign(text, name, value):
@@ -497,6 +617,14 @@ text = set_assign(text, \"NODE_NAME\", node_name)
 text = set_assign(text, \"CLUSTER_INIT\", cluster_init)
 text = set_assign(text, \"FORCE_ADOPT\", force_adopt)
 text = set_assign(text, \"AUTH_SERVICE_OTP_DELIVERY_MODE\", auth_service_otp_delivery_mode)
+text = set_assign(text, \"PUBLIC_ORIGIN\", public_origin)
+text = set_assign(text, \"CHANNEL_INTEGRATION_ORIGIN\", channel_integration_origin)
+text = set_assign(text, \"TLS_TERMINATION\", tls_termination)
+text = set_assign(text, \"TLS_SECRET_NAME\", tls_secret_name)
+text = set_assign(text, \"CHANNEL_INTEGRATION_RUNTIME_FILE\", channel_integration_runtime_file)
+text = set_assign(text, \"CLOUDFLARE_TUNNEL_TOKEN_FILE\", cloudflare_tunnel_token_file)
+text = set_assign(text, \"TLS_CERT_FILE\", tls_cert_file)
+text = set_assign(text, \"TLS_KEY_FILE\", tls_key_file)
 text = set_assign(text, \"EMBEDDED_ETCD_OPERATION\", embedded_etcd_operation)
 text = set_assign(text, \"CLUSTER_INVENTORY_FILE\", cluster_inventory_file)
 Path(path).write_text(text, encoding=\"utf-8\")
@@ -511,6 +639,7 @@ set +e
 printf '%s\\n' ${quoted_sudo_password} | sudo -S -p ''${sudo_preserve} bash \"\${script_path}\" --appliance-name \"\${name}\" --appliance-profile \"\${profile}\"
 helper_status=\$?
 set -e
+${protected_cleanup_command}
 exit \"\${helper_status}\"
 "
 
