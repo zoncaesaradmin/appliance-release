@@ -516,6 +516,7 @@ require_embedded_etcd_product_targets() {
 target_cluster_address() {
   local alias="$1"
   local host=""
+  local quoted_host=""
   local detected=""
   if bool_true "${TARGET_REMOTE_ADDRESS_DISCOVERY:-false}"; then
     # Prefer the source selected by the target's routing table. Once K3s
@@ -525,7 +526,8 @@ target_cluster_address() {
     # startup and avoids changing the inventory fingerprint during finalize.
     host="${alias##*@}"
     if [[ "${host}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
-      detected="$(ssh -q -T -n "${alias}" "ip -4 route get ${host} 2>/dev/null" </dev/null 2>/dev/null | awk '{for (i = 1; i <= NF; i++) if (\$i == \"src\") {print \$(i + 1); exit}}')"
+      quoted_host="$(printf '%q' "${host}")"
+      detected="$(ssh -q -T -n "${alias}" "ip -4 route get ${quoted_host} 2>/dev/null | sed -n 's/.* src \\([0-9.]*\\).*/\\1/p' | head -n1" </dev/null 2>/dev/null)"
     fi
     if [[ ! "${detected}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
       detected="$(ssh -q -T -n "${alias}" 'ip -4 route get 1.1.1.1 2>/dev/null' </dev/null 2>/dev/null | awk '{for (i = 1; i <= NF; i++) if ($i == "src") {print $(i + 1); exit}}')"
