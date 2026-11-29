@@ -60,6 +60,7 @@ The same command supports the currently deployed code-backed services:
 
 ```bash
 /home/zonsys/.local/bin/appliance-run image-refresh --service controlplane
+/home/zonsys/.local/bin/appliance-run image-refresh --service geo-data-api
 /home/zonsys/.local/bin/appliance-run image-refresh --service host-agent
 /home/zonsys/.local/bin/appliance-run image-refresh --service channel-integration
 /home/zonsys/.local/bin/appliance-run image-refresh --service identity
@@ -80,6 +81,13 @@ does not become ready. Normal signed bundles preload images and use
 deployment to `IfNotPresent` so the registry digest can be pulled, while
 restoring the previous policy if the rollout fails.
 
+Geo-Zone has two code-backed refresh targets: use `ui` for the Geo editor and
+registry pages, and use `geo-data-api` for the Geo API. The API target builds
+the `services/controlplane` image because it contains the `/geo-data-api`
+binary, then rolls only the `geo-data-api` deployment in `ace-app-geo`; it
+does not restart the `controlplane` deployment. The pinned Geo PostGIS image
+is intentionally not part of this day-2 refresh.
+
 The same operation can be requested through the Hermes agent, for example:
 
 ```bash
@@ -90,6 +98,11 @@ Hermes should be instructed to use this allowlisted command, not to invent a
 new `ssh`, `sudo`, or Kubernetes command. The runner writes logs on Hermes at
 `~/.local/state/zon-appliance-automation/logs/` and serializes runs with a
 lock, so overlapping refreshes are rejected.
+
+Before streaming the deployment script, the runner probes non-interactive
+`sudo`. It sends the protected password only when the target actually requires
+one; passwordless or cached sudo therefore cannot accidentally interpret the
+password as a shell command.
 
 ## Configuration overrides
 

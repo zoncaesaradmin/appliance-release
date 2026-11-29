@@ -25,7 +25,7 @@ target commands are streamed over SSH using the protected Hermes-host sudo
 password file; no helper is installed on the target.
 
 Allowlisted services currently include:
-  ui, controlplane, host-agent, channel-integration, identity, ordering,
+  ui, controlplane, geo-data-api, host-agent, channel-integration, identity, ordering,
   artifact-server, dns-server, inference-manager,
   open-webui-gateway
 
@@ -90,6 +90,18 @@ service_config() {
       DEPLOY_NAMESPACE=ace-system
       DEPLOYMENT_NAME=controlplane
       CONTAINER_NAME=appliance-server
+      ;;
+    geo-data-api|geo)
+      # Geo's API binary is built in the control-plane image, but it runs as
+      # an independent deployment in the Geo namespace. Keep this target
+      # separate so operators can refresh Geo without restarting controlplane.
+      SERVICE_KEY=geo-data-api
+      SERVICE_DIR=services/controlplane
+      SERVICE_IMAGE_NAME=appliance-control-plane
+      RUNTIME_IMAGE_NAME=appliance-control-plane
+      DEPLOY_NAMESPACE=ace-app-geo
+      DEPLOYMENT_NAME=geo-data-api
+      CONTAINER_NAME=geo-data-api
       ;;
     host-agent|hostagent)
       SERVICE_KEY=host-agent
@@ -411,17 +423,32 @@ run_deploy() {
   local payload quoted_image password
   payload="$(deploy_payload)"
   printf -v quoted_image '%q' "$IMAGE_REF"
-  password="$(<"$SUDO_PASSWORD_FILE")"
   echo "image-refresh: service=$SERVICE_KEY deploying immutable digest on $TARGET_HOST"
-  if ! {
-    printf '%s\n' "$password"
-    printf 'export IMAGE_REF=%s\n' "$quoted_image"
-    printf 'export DEPLOY_NAMESPACE=%q\n' "$DEPLOY_NAMESPACE"
-    printf 'export DEPLOYMENT_NAME=%q\n' "$DEPLOYMENT_NAME"
-    printf 'export CONTAINER_NAME=%q\n' "$CONTAINER_NAME"
-    printf '%s\n' "$payload"
-  } | ssh -T -o BatchMode=yes "$TARGET_HOST" "sudo -S -p '' bash -s"; then
-    die "remote UI deployment failed"
+  # Do not prepend the password unless sudo actually needs one. With
+  # passwordless or cached sudo, sudo -S leaves stdin untouched and the old
+  # transport would execute the password as the first line of bash -s.
+  if ssh -T -o BatchMode=yes "$TARGET_HOST" "sudo -n -p '' true" >/dev/null 2>&1; then
+    if ! {
+      printf 'export IMAGE_REF=%s\n' "$quoted_image"
+      printf 'export DEPLOY_NAMESPACE=%q\n' "$DEPLOY_NAMESPACE"
+      printf 'export DEPLOYMENT_NAME=%q\n' "$DEPLOYMENT_NAME"
+      printf 'export CONTAINER_NAME=%q\n' "$CONTAINER_NAME"
+      printf '%s\n' "$payload"
+    } | ssh -T -o BatchMode=yes "$TARGET_HOST" "sudo -n -p '' bash -s"; then
+      die "remote $SERVICE_KEY deployment failed"
+    fi
+  else
+    password="$(<"$SUDO_PASSWORD_FILE")"
+    if ! {
+      printf '%s\n' "$password"
+      printf 'export IMAGE_REF=%s\n' "$quoted_image"
+      printf 'export DEPLOY_NAMESPACE=%q\n' "$DEPLOY_NAMESPACE"
+      printf 'export DEPLOYMENT_NAME=%q\n' "$DEPLOYMENT_NAME"
+      printf 'export CONTAINER_NAME=%q\n' "$CONTAINER_NAME"
+      printf '%s\n' "$payload"
+    } | ssh -T -o BatchMode=yes "$TARGET_HOST" "sudo -S -p '' bash -s"; then
+      die "remote $SERVICE_KEY deployment failed"
+    fi
   fi
 }
 
