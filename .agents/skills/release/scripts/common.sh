@@ -515,9 +515,24 @@ require_embedded_etcd_product_targets() {
 # an SSH destination, not an address assigned to the instance itself.
 target_cluster_address() {
   local alias="$1"
+  local host=""
   local detected=""
   if bool_true "${TARGET_REMOTE_ADDRESS_DISCOVERY:-false}"; then
-    detected="$(ssh -q -T -n "${alias}" 'ip -4 -o addr show scope global 2>/dev/null' </dev/null 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n1)"
+    # Prefer the source selected by the target's routing table. Once K3s
+    # starts, its CNI bridge can become the first `scope global` address (for
+    # example 10.44.0.0), even though it is not the host address used to reach
+    # the SSH target. Route selection remains stable before and after K3s
+    # startup and avoids changing the inventory fingerprint during finalize.
+    host="${alias##*@}"
+    if [[ "${host}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+      detected="$(ssh -q -T -n "${alias}" "ip -4 route get ${host} 2>/dev/null" </dev/null 2>/dev/null | awk '{for (i = 1; i <= NF; i++) if (\$i == \"src\") {print \$(i + 1); exit}}')"
+    fi
+    if [[ ! "${detected}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+      detected="$(ssh -q -T -n "${alias}" 'ip -4 route get 1.1.1.1 2>/dev/null' </dev/null 2>/dev/null | awk '{for (i = 1; i <= NF; i++) if ($i == "src") {print $(i + 1); exit}}')"
+    fi
+    if [[ ! "${detected}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+      detected="$(ssh -q -T -n "${alias}" 'ip -4 -o addr show scope global 2>/dev/null' </dev/null 2>/dev/null | awk '$2 !~ /^(cni|flannel|docker|br-|veth|tun|virbr|podman)/ {print $4}' | cut -d/ -f1 | head -n1)"
+    fi
     if [[ "${detected}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
       printf '%s\n' "${detected}"
       return 0

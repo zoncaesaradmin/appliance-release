@@ -177,6 +177,40 @@ def test_cloud_inventory_uses_target_local_address_for_identity() -> None:
         }
 
 
+def test_inventory_ignores_cni_address_after_k3s_start() -> None:
+    """K3s CNI addresses must not replace the host route source."""
+
+    import json
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="target-cni-inventory-") as tmp:
+        root = Path(tmp)
+        fake_bin = root / "bin"
+        fake_bin.mkdir()
+        fake_ssh = fake_bin / "ssh"
+        fake_ssh.write_text(
+            "#!/usr/bin/env bash\n"
+            "case \"$*\" in\n"
+            "  *'ip -4 route get 192.168.1.155'*) printf '%s\\n' 'local 192.168.1.155 dev lo src 192.168.1.155' ;;\n"
+            "  *'ip -4 route get 1.1.1.1'*) printf '%s\\n' '1.1.1.1 via 192.168.1.1 dev eth0 src 192.168.1.155' ;;\n"
+            "  *) printf '%s\\n' '2: cni0    inet 10.44.0.0/16 scope global cni0' '3: eth0    inet 192.168.1.155/24 scope global eth0' ;;\n"
+            "esac\n",
+            encoding="utf-8",
+        )
+        fake_ssh.chmod(0o755)
+        inventory = root / "inventory.json"
+        result = _parse(
+            root,
+            "target_host:\n  alias: zonsys@192.168.1.155\n",
+            f'PATH="{fake_bin}:$PATH"; TARGET_REMOTE_ADDRESS_DISCOVERY=true; '
+            f'write_embedded_etcd_inventory "{inventory}"',
+        )
+        assert result.returncode == 0, result.stderr + result.stdout
+        assert json.loads(inventory.read_text(encoding="utf-8"))["nodes"] == [
+            {"name": "192-168-1-155", "address": "192.168.1.155"}
+        ]
+
+
 def test_node_name_from_ipv4_alias() -> None:
     result = _bash(
         f'source "{COMMON_SH}"; target_node_name_from_alias zonsys@192.168.1.152'
