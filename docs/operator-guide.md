@@ -202,8 +202,22 @@ sudo zonctl factory-reset \
 ```
 
 Use `--force-data-loss` instead of `--backup-id` when intentionally proceeding
-without a verified backup. The retired `--wipe-workspaces` option is no longer
-accepted by the new `zonctl`; legacy `/data/zon/workspaces` data is left in place.
+without a verified backup. This removes the local control-plane PostgreSQL data.
+Geo-Zone PostgreSQL is a separate hostPath and is preserved unless the
+independent `--force-geo-data-loss` option is also supplied:
+
+```bash
+sudo zonctl factory-reset \
+  --state-dir "${STATE_DIR}" \
+  --confirm yes \
+  --acknowledge-data-loss \
+  --force-data-loss \
+  --force-geo-data-loss \
+  --output text
+```
+
+The retired `--wipe-workspaces` option is no longer accepted by the new
+`zonctl`; legacy `/data/zon/workspaces` data is left in place.
 
 ## Verification
 

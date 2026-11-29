@@ -65,6 +65,8 @@ tokens before any host mutation happens.
 - `factory-reset` requires:
   `--confirm <token>`, `--acknowledge-data-loss`, and either a verified
   `--backup-id` or `--force-data-loss`
+- `--force-geo-data-loss` is a separate opt-in for deleting the Geo-Zone
+  PostgreSQL hostPath; without it, factory-reset preserves that database.
 
 ## Offline Operation
 
