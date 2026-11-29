@@ -34,6 +34,7 @@ The old `ui-refresh` command remains an alias for `image-refresh --service ui`.
 Options:
   --service NAMES    Comma-separated services to refresh (required)
   --source-ref REF   Git ref fetched on the build host (default: main)
+  --transport MODE   registry (default) or archive (stream OCI archive over SSH)
   --build-host HOST  SSH destination (default: zonsys@192.168.1.151)
   --target HOST      SSH destination (default: zonsys@192.168.1.155)
   --registry HOST    Artifact registry host (default: 192.168.1.156)
@@ -211,6 +212,7 @@ parse_args() {
   esac
 
   SOURCE_REF="main"
+  TRANSPORT="registry"
   SERVICE_ARGUMENT=""
   DRY_RUN=0
   while (($#)); do
@@ -223,6 +225,11 @@ parse_args() {
       --source-ref)
         (($# >= 2)) || die "--source-ref needs a value"
         SOURCE_REF="$2"
+        shift 2
+        ;;
+      --transport)
+        (($# >= 2)) || die "--transport needs a value"
+        TRANSPORT="$2"
         shift 2
         ;;
       --build-host)
@@ -254,6 +261,7 @@ parse_args() {
     esac
   done
   [[ -n "$SERVICE_ARGUMENT" ]] || die "image-refresh requires --service"
+  [[ "$TRANSPORT" == registry || "$TRANSPORT" == archive ]] || die "--transport must be registry or archive"
   SERVICE_KEYS=()
   local requested_service canonical_service
   IFS=',' read -r -a requested_services <<< "$SERVICE_ARGUMENT"
@@ -262,7 +270,7 @@ parse_args() {
     [[ -n "$requested_service" ]] || die "--service contains an empty service name"
     service_config "$requested_service"
     canonical_service="$SERVICE_KEY"
-    case " ${SERVICE_KEYS[*]} " in
+    case " ${SERVICE_KEYS[*]-} " in
       *" $canonical_service "*) ;;
       *) SERVICE_KEYS+=("$canonical_service") ;;
     esac
@@ -286,8 +294,8 @@ prepare_run() {
   exec > >(tee -a "$LOG_FILE") 2>&1
   local services_csv
   services_csv="$(IFS=,; printf '%s' "${SERVICE_KEYS[*]}")"
-  printf '%s: workflow=image-refresh services=%s source=%s build=%s target=%s registry=%s arch=%s\n' \
-    "$SCRIPT_NAME" "$services_csv" "$SOURCE_REF" "$BUILD_HOST" "$TARGET_HOST" "$REGISTRY_HOST" "$TARGET_ARCH"
+  printf '%s: workflow=image-refresh services=%s source=%s transport=%s build=%s target=%s registry=%s arch=%s\n' \
+    "$SCRIPT_NAME" "$services_csv" "$SOURCE_REF" "$TRANSPORT" "$BUILD_HOST" "$TARGET_HOST" "$REGISTRY_HOST" "$TARGET_ARCH"
 }
 
 build_payload() {
@@ -302,6 +310,7 @@ service_key="$5"
 service_dir="$6"
 service_image_name="$7"
 runtime_image_name="$8"
+transport="$9"
 auth_file="${HOME}/.config/containers/auth.json"
 
 [[ -d "$build_repo/.git" ]] || { echo "build repo not found: $build_repo" >&2; exit 1; }
@@ -316,6 +325,7 @@ build_time="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 image_tag="image-refresh-${service_key}-${short_commit}"
 local_image="localhost/${service_image_name}:${image_tag}"
 remote_image="${registry_host}/appliance-images/${runtime_image_name}:${image_tag}"
+archive_path="/tmp/zon-image-refresh-${service_key}-${short_commit}.oci.tar"
 
 if [[ -f "$auth_file" ]]; then
   export REGISTRY_AUTH_FILE="$auth_file"
@@ -339,13 +349,24 @@ cleanup() {
   buildah rmi "$local_image" "$remote_image" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
-buildah tag "$local_image" "$remote_image"
-buildah push --tls-verify=false --authfile "$auth_file" --digestfile "$digest_file" \
-  "$local_image" "docker://${remote_image}"
+if [[ "$transport" == archive ]]; then
+  rm -f "$archive_path"
+  buildah push --format oci-archive --digestfile "$digest_file" \
+    "$local_image" "oci-archive:${archive_path}:${local_image}"
+else
+  buildah tag "$local_image" "$remote_image"
+  buildah push --tls-verify=false --authfile "$auth_file" --digestfile "$digest_file" \
+    "$local_image" "docker://${remote_image}"
+fi
 digest="$(tr -d '[:space:]' < "$digest_file")"
 [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "unexpected pushed digest: $digest" >&2; exit 1; }
 
-printf 'IMAGE_REF=%s@%s\n' "$registry_host/appliance-images/$runtime_image_name" "$digest"
+if [[ "$transport" == archive ]]; then
+  printf 'IMAGE_REF=localhost/%s@%s\n' "$service_image_name" "$digest"
+  printf 'IMAGE_ARCHIVE=%s\n' "$archive_path"
+else
+  printf 'IMAGE_REF=%s@%s\n' "$registry_host/appliance-images/$runtime_image_name" "$digest"
+fi
 printf 'IMAGE_DIGEST=%s\n' "$digest"
 printf 'IMAGE_COMMIT=%s\n' "$commit"
 printf 'IMAGE_TAG=%s\n' "$image_tag"
@@ -378,7 +399,8 @@ echo "image-refresh: current image=${old_image}"
 # Normal signed bundles preload images and deliberately use Never.  A targeted
 # registry refresh must allow this digest to be pulled once; the image pull
 # secret is already part of the appliance deployment.
-pull_policy_patch="$(printf '{"spec":{"template":{"spec":{"containers":[{"name":"%s","imagePullPolicy":"IfNotPresent"}]}}}}' "$container")"
+pull_policy="${IMAGE_PULL_POLICY:-IfNotPresent}"
+pull_policy_patch="$(printf '{"spec":{"template":{"spec":{"containers":[{"name":"%s","imagePullPolicy":"%s"}]}}}}' "$container" "$pull_policy")"
 "${kubectl[@]}" -n "$namespace" patch deployment "$deployment" --type=strategic -p "$pull_policy_patch"
 "${kubectl[@]}" -n "$namespace" set image "deployment/${deployment}" "$container=$image_ref"
 if ! "${kubectl[@]}" -n "$namespace" rollout status "deployment/${deployment}" --timeout=180s; then
@@ -397,7 +419,7 @@ EOF
 }
 
 run_build() {
-  local payload build_log quoted_ref quoted_repo quoted_registry quoted_arch quoted_service_key quoted_service_dir quoted_image_name quoted_runtime_image_name
+  local payload build_log quoted_ref quoted_repo quoted_registry quoted_arch quoted_service_key quoted_service_dir quoted_image_name quoted_runtime_image_name quoted_transport
   payload="$(build_payload)"
   build_log="$STATE_DIR/logs/$RUN_ID-build.log"
   printf -v quoted_ref '%q' "$SOURCE_REF"
@@ -408,22 +430,63 @@ run_build() {
   printf -v quoted_service_dir '%q' "$SERVICE_DIR"
   printf -v quoted_image_name '%q' "$SERVICE_IMAGE_NAME"
   printf -v quoted_runtime_image_name '%q' "$RUNTIME_IMAGE_NAME"
+  printf -v quoted_transport '%q' "$TRANSPORT"
   echo "image-refresh: service=$SERVICE_KEY starting build on $BUILD_HOST"
   if ! ssh -T -o BatchMode=yes "$BUILD_HOST" \
-      "bash -s -- $quoted_ref $quoted_repo $quoted_registry $quoted_arch $quoted_service_key $quoted_service_dir $quoted_image_name $quoted_runtime_image_name" <<<"$payload" | tee "$build_log"; then
+      "bash -s -- $quoted_ref $quoted_repo $quoted_registry $quoted_arch $quoted_service_key $quoted_service_dir $quoted_image_name $quoted_runtime_image_name $quoted_transport" <<<"$payload" | tee "$build_log"; then
     die "remote $SERVICE_KEY build failed; log: $build_log"
   fi
   IMAGE_REF="$(sed -n 's/^IMAGE_REF=//p' "$build_log" | tail -n 1)"
   IMAGE_DIGEST="$(sed -n 's/^IMAGE_DIGEST=//p' "$build_log" | tail -n 1)"
-  [[ "$IMAGE_REF" =~ ^${REGISTRY_HOST//./\.}/appliance-images/${RUNTIME_IMAGE_NAME}@sha256:[0-9a-f]{64}$ ]] || die "build did not return a valid image reference"
+  if [[ "$TRANSPORT" == archive ]]; then
+    ARCHIVE_PATH="$(sed -n 's/^IMAGE_ARCHIVE=//p' "$build_log" | tail -n 1)"
+    [[ "$IMAGE_REF" =~ ^localhost/${SERVICE_IMAGE_NAME}@sha256:[0-9a-f]{64}$ ]] || die "archive build did not return a valid local image reference"
+    [[ "$ARCHIVE_PATH" =~ ^/tmp/zon-image-refresh-[a-z0-9-]+-[0-9a-f]+\.oci\.tar$ ]] || die "archive build did not return a valid archive path"
+  else
+    [[ "$IMAGE_REF" =~ ^${REGISTRY_HOST//./\.}/appliance-images/${RUNTIME_IMAGE_NAME}@sha256:[0-9a-f]{64}$ ]] || die "build did not return a valid image reference"
+  fi
   [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || die "build did not return a valid image digest"
+}
+
+cleanup_remote_archive() {
+  [[ "$TRANSPORT" == archive && -n "${ARCHIVE_PATH:-}" ]] || return 0
+  local quoted_archive
+  printf -v quoted_archive '%q' "$ARCHIVE_PATH"
+  ssh -T -o BatchMode=yes "$BUILD_HOST" "rm -f -- $quoted_archive" >/dev/null 2>&1 || true
+}
+
+import_archive() {
+  local password
+  local import_command="if command -v k3s >/dev/null 2>&1; then exec k3s ctr images import --digests -; elif command -v ctr >/dev/null 2>&1; then exec ctr images import --digests -; else echo 'k3s/ctr is required to import an image archive' >&2; exit 1; fi"
+  echo "image-refresh: importing OCI archive into K3s on $TARGET_HOST"
+  if ssh -T -o BatchMode=yes "$TARGET_HOST" "sudo -n -p '' true" >/dev/null 2>&1; then
+    if ! ssh -nT -o BatchMode=yes "$BUILD_HOST" "cat -- $(printf '%q' "$ARCHIVE_PATH")" | \
+      ssh -T -o BatchMode=yes "$TARGET_HOST" "sudo -n -p '' sh -c $(printf '%q' "$import_command")"; then
+      return 1
+    fi
+  else
+    password="$(<"$SUDO_PASSWORD_FILE")"
+    if ! { printf '%s\n' "$password"; ssh -nT -o BatchMode=yes "$BUILD_HOST" "cat -- $(printf '%q' "$ARCHIVE_PATH")"; } | \
+      ssh -T -o BatchMode=yes "$TARGET_HOST" "sudo -S -p '' sh -c $(printf '%q' "$import_command")"; then
+      return 1
+    fi
+  fi
 }
 
 run_deploy() {
   local payload quoted_image password
+  echo "image-refresh: service=$SERVICE_KEY deploying immutable digest on $TARGET_HOST"
+  if [[ "$TRANSPORT" == archive ]]; then
+    IMAGE_PULL_POLICY=Never
+    if ! import_archive; then
+      cleanup_remote_archive
+      die "remote $SERVICE_KEY image archive import failed"
+    fi
+  else
+    IMAGE_PULL_POLICY=IfNotPresent
+  fi
   payload="$(deploy_payload)"
   printf -v quoted_image '%q' "$IMAGE_REF"
-  echo "image-refresh: service=$SERVICE_KEY deploying immutable digest on $TARGET_HOST"
   # Do not prepend the password unless sudo actually needs one. With
   # passwordless or cached sudo, sudo -S leaves stdin untouched and the old
   # transport would execute the password as the first line of bash -s.
@@ -433,8 +496,10 @@ run_deploy() {
       printf 'export DEPLOY_NAMESPACE=%q\n' "$DEPLOY_NAMESPACE"
       printf 'export DEPLOYMENT_NAME=%q\n' "$DEPLOYMENT_NAME"
       printf 'export CONTAINER_NAME=%q\n' "$CONTAINER_NAME"
+      printf 'export IMAGE_PULL_POLICY=%q\n' "$IMAGE_PULL_POLICY"
       printf '%s\n' "$payload"
     } | ssh -T -o BatchMode=yes "$TARGET_HOST" "sudo -n -p '' bash -s"; then
+      cleanup_remote_archive
       die "remote $SERVICE_KEY deployment failed"
     fi
   else
@@ -445,11 +510,14 @@ run_deploy() {
       printf 'export DEPLOY_NAMESPACE=%q\n' "$DEPLOY_NAMESPACE"
       printf 'export DEPLOYMENT_NAME=%q\n' "$DEPLOYMENT_NAME"
       printf 'export CONTAINER_NAME=%q\n' "$CONTAINER_NAME"
+      printf 'export IMAGE_PULL_POLICY=%q\n' "$IMAGE_PULL_POLICY"
       printf '%s\n' "$payload"
     } | ssh -T -o BatchMode=yes "$TARGET_HOST" "sudo -S -p '' bash -s"; then
+      cleanup_remote_archive
       die "remote $SERVICE_KEY deployment failed"
     fi
   fi
+  cleanup_remote_archive
 }
 
 main() {

@@ -88,6 +88,23 @@ binary, then rolls only the `geo-data-api` deployment in `ace-app-geo`; it
 does not restart the `controlplane` deployment. The pinned Geo PostGIS image
 is intentionally not part of this day-2 refresh.
 
+For an appliance that cannot reach the LAN registry, use archive transport:
+
+```bash
+/home/zonsys/.local/bin/appliance-run \
+  image-refresh \
+  --service geo-data-api \
+  --source-ref main \
+  --transport archive \
+  --target ubuntu@13.201.68.202
+```
+
+Archive transport creates an OCI image archive on the build host, streams it
+through Hermes over SSH, imports it into the target's K3s/containerd image
+store, and deploys the imported image by digest. The target does not need
+registry access. Registry transport remains the default for existing LAN
+targets.
+
 The same operation can be requested through the Hermes agent, for example:
 
 ```bash
