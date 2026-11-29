@@ -703,6 +703,15 @@ for archive in "${REQUIRED_PACK_ARCHIVES[@]}"; do
   tar -C "${OUT_DIR}" -xzf "${OUT_DIR}/${archive}"
   PACK_DIRS+=("${OUT_DIR}/${pack_dirname}")
 done
+# The signed archives have been checksum-verified and extracted. They are no
+# longer inputs to zonctl (which consumes the extracted bundle and pack
+# directories), so remove them before host preflight. Keeping both archives
+# and extracted contents on a small target root filesystem can consume enough
+# transient space to make the installer fail its own 20 GiB data-dir gate.
+rm -f "${OUT_DIR}/${BUNDLE_ARCHIVE}"
+for archive in "${REQUIRED_PACK_ARCHIVES[@]}"; do
+  rm -f "${OUT_DIR}/${archive}"
+done
 echo "[3/5] Bundle extracted to ${BUNDLE_DIR}."
 
 chmod +x "${ZONCTL}"
