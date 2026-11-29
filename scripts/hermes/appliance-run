@@ -37,7 +37,7 @@ Options:
   --transport MODE   registry (default) or archive (stream OCI archive over SSH)
   --build-host HOST  SSH destination (default: zonsys@192.168.1.151)
   --target HOST      SSH destination (default: zonsys@192.168.1.155)
-  --registry HOST    Artifact registry host (default: 192.168.1.156)
+  --registry HOST    Artifact registry host (registry transport; default: 192.168.1.156)
   --dry-run          Validate inputs and print the planned workflow only
   -h, --help         Show this help
 
@@ -351,8 +351,9 @@ cleanup() {
 trap cleanup EXIT
 if [[ "$transport" == archive ]]; then
   rm -f "$archive_path"
-  buildah push --format oci-archive --digestfile "$digest_file" \
-    "$local_image" "oci-archive:${archive_path}:${local_image}"
+  command -v skopeo >/dev/null 2>&1 || { echo "skopeo is required for archive transport" >&2; exit 1; }
+  skopeo copy --override-os linux --override-arch "$target_arch" --digestfile "$digest_file" \
+    "containers-storage:${local_image}" "oci-archive:${archive_path}:${local_image}"
 else
   buildah tag "$local_image" "$remote_image"
   buildah push --tls-verify=false --authfile "$auth_file" --digestfile "$digest_file" \
@@ -457,7 +458,7 @@ cleanup_remote_archive() {
 
 import_archive() {
   local password
-  local import_command="if command -v k3s >/dev/null 2>&1; then exec k3s ctr images import --digests -; elif command -v ctr >/dev/null 2>&1; then exec ctr images import --digests -; else echo 'k3s/ctr is required to import an image archive' >&2; exit 1; fi"
+  local import_command="if command -v k3s >/dev/null 2>&1; then exec k3s ctr -n k8s.io images import --digests -; elif command -v ctr >/dev/null 2>&1; then exec ctr -n k8s.io images import --digests -; else echo 'k3s/ctr is required to import an image archive' >&2; exit 1; fi"
   echo "image-refresh: importing OCI archive into K3s on $TARGET_HOST"
   if ssh -T -o BatchMode=yes "$TARGET_HOST" "sudo -n -p '' true" >/dev/null 2>&1; then
     if ! ssh -nT -o BatchMode=yes "$BUILD_HOST" "cat -- $(printf '%q' "$ARCHIVE_PATH")" | \
