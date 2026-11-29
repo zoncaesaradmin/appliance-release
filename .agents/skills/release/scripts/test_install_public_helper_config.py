@@ -233,6 +233,12 @@ def test_run_install_patches_image_pull_and_dns() -> None:
         "CLOUDFLARE_TUNNEL_TOKEN_FILE",
         "TLS_CERT_FILE",
         "TLS_KEY_FILE",
+        "GEO_SNAPSHOT_ENABLED",
+        "GEO_SNAPSHOT_ENDPOINT",
+        "GEO_SNAPSHOT_BUCKET",
+        "GEO_SNAPSHOT_REGION",
+        "GEO_SNAPSHOT_PREFIX",
+        "GEO_SNAPSHOT_CREDENTIALS_FILE",
     ):
         assert f'set_assign(text, \\\"{setting}\\\"' in text
     assert "uploading protected channel integration runtime" in text
@@ -246,6 +252,12 @@ def test_run_install_patches_image_pull_and_dns() -> None:
         "PATCH_CLOUDFLARE_TUNNEL_TOKEN_FILE",
         "PATCH_TLS_CERT_FILE",
         "PATCH_TLS_KEY_FILE",
+        "PATCH_GEO_SNAPSHOT_ENABLED",
+        "PATCH_GEO_SNAPSHOT_ENDPOINT",
+        "PATCH_GEO_SNAPSHOT_BUCKET",
+        "PATCH_GEO_SNAPSHOT_REGION",
+        "PATCH_GEO_SNAPSHOT_PREFIX",
+        "PATCH_GEO_SNAPSHOT_CREDENTIALS_FILE",
     ):
         assert f'os.environ[\\\"{env_name}\\\"]' in text
     assert "installedReleaseId" in text

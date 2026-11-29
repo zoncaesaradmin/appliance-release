@@ -47,6 +47,8 @@ install.tls_termination; these settings
 are copied or passed during finalization by the cluster coordinator. The target
 uses the coordinator-patched helper only to stage the bootstrap server; it
 never performs a standalone public install.
+Geo-Zone snapshot export is supplied through install.geo_snapshot; its
+credentials_file is transferred temporarily and is never put in the bundle.
 
 Optional install.auth_service_otp_delivery_mode selects Auth Service OTP
 delivery: event is the production default; local is for development/test and
@@ -159,6 +161,25 @@ TLS_KEY_FILE="$(config_get_optional "${INSTALL_CONFIG}" "install.tls_key_file" |
 TLS_SECRET_NAME="$(config_get_optional "${INSTALL_CONFIG}" "install.tls_secret_name" || true)"
 CHANNEL_INTEGRATION_RUNTIME_FILE="$(config_get_optional "${INSTALL_CONFIG}" "install.channel_integration_runtime_file" || true)"
 CLOUDFLARE_TUNNEL_TOKEN_FILE="$(config_get_optional "${INSTALL_CONFIG}" "install.cloudflare_tunnel_token_file" || true)"
+GEO_SNAPSHOT_ENABLED="$(config_get_optional "${INSTALL_CONFIG}" "install.geo_snapshot.enabled" || true)"
+GEO_SNAPSHOT_ENABLED="$(printf '%s' "${GEO_SNAPSHOT_ENABLED}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+GEO_SNAPSHOT_ENDPOINT="$(config_get_optional "${INSTALL_CONFIG}" "install.geo_snapshot.endpoint" || true)"
+GEO_SNAPSHOT_BUCKET="$(config_get_optional "${INSTALL_CONFIG}" "install.geo_snapshot.bucket" || true)"
+GEO_SNAPSHOT_REGION="$(config_get_optional "${INSTALL_CONFIG}" "install.geo_snapshot.region" || true)"
+GEO_SNAPSHOT_PREFIX="$(config_get_optional "${INSTALL_CONFIG}" "install.geo_snapshot.prefix" || true)"
+GEO_SNAPSHOT_CREDENTIALS_FILE="$(config_get_optional "${INSTALL_CONFIG}" "install.geo_snapshot.credentials_file" || true)"
+if [[ -n "${GEO_SNAPSHOT_ENABLED}" && "${GEO_SNAPSHOT_ENABLED}" != "true" && "${GEO_SNAPSHOT_ENABLED}" != "false" && "${GEO_SNAPSHOT_ENABLED}" != "1" && "${GEO_SNAPSHOT_ENABLED}" != "0" ]]; then
+  fail "install.geo_snapshot.enabled must be true or false"
+fi
+if [[ -n "${GEO_SNAPSHOT_ENDPOINT}" || -n "${GEO_SNAPSHOT_BUCKET}" || -n "${GEO_SNAPSHOT_REGION}" || -n "${GEO_SNAPSHOT_PREFIX}" || -n "${GEO_SNAPSHOT_CREDENTIALS_FILE}" || "${GEO_SNAPSHOT_ENABLED}" == "true" || "${GEO_SNAPSHOT_ENABLED}" == "1" ]]; then
+  [[ "${GEO_SNAPSHOT_ENABLED}" == "true" || "${GEO_SNAPSHOT_ENABLED}" == "1" ]] || fail "install.geo_snapshot.enabled must be true when Geo snapshot settings are supplied"
+  [[ "${GEO_SNAPSHOT_ENDPOINT}" =~ ^https?://[^[:space:]]+$ ]] || fail "install.geo_snapshot.endpoint must be an absolute http(s) URL"
+  [[ -n "${GEO_SNAPSHOT_BUCKET}" ]] || fail "install.geo_snapshot.bucket is required when snapshots are enabled"
+  [[ -n "${GEO_SNAPSHOT_REGION}" ]] || fail "install.geo_snapshot.region is required when snapshots are enabled"
+  [[ -n "${GEO_SNAPSHOT_CREDENTIALS_FILE}" ]] || fail "install.geo_snapshot.credentials_file is required when snapshots are enabled"
+  [[ "${GEO_SNAPSHOT_CREDENTIALS_FILE}" == /* ]] || fail "install.geo_snapshot.credentials_file must be an absolute path on this devhost"
+  [[ -f "${GEO_SNAPSHOT_CREDENTIALS_FILE}" ]] || fail "Geo snapshot credentials file not found: ${GEO_SNAPSHOT_CREDENTIALS_FILE}"
+fi
 if [[ -n "${PUBLIC_ORIGIN}" && ! "${PUBLIC_ORIGIN}" =~ ^https://[A-Za-z0-9][A-Za-z0-9.-]*$ ]]; then
   fail "install.public_origin must be an HTTPS origin without a port or path"
 fi
@@ -186,7 +207,7 @@ if mode & 0o077:
     raise SystemExit(f"install.tls_key_file must not be group/world accessible (mode {mode:04o})")
 PY
 fi
-for protected_file in "${CHANNEL_INTEGRATION_RUNTIME_FILE}" "${CLOUDFLARE_TUNNEL_TOKEN_FILE}"; do
+for protected_file in "${CHANNEL_INTEGRATION_RUNTIME_FILE}" "${CLOUDFLARE_TUNNEL_TOKEN_FILE}" "${GEO_SNAPSHOT_CREDENTIALS_FILE}"; do
   [[ -z "${protected_file}" ]] && continue
   [[ "${protected_file}" == /* ]] || fail "protected install files must use absolute devhost paths"
   [[ -f "${protected_file}" ]] || fail "protected install file not found: ${protected_file}"
@@ -304,6 +325,7 @@ LOCAL_HELPER="$(skill_release_repo_root "${SCRIPT_DIR}")/scripts/install-release
 [[ -f "${LOCAL_HELPER}" ]] || fail "local install helper missing: ${LOCAL_HELPER}"
 CHANNEL_INTEGRATION_RUNTIME_REMOTE="/tmp/zon-channel-integration-runtime-${RELEASE_VERSION}.json"
 CLOUDFLARE_TUNNEL_TOKEN_REMOTE="/tmp/zon-cloudflared-tunnel-token-${RELEASE_VERSION}"
+GEO_SNAPSHOT_CREDENTIALS_REMOTE="/tmp/zon-geo-snapshot-credentials-${RELEASE_VERSION}.json"
 TLS_CERT_REMOTE="/tmp/zon-tls-cert-${RELEASE_VERSION}.pem"
 TLS_KEY_REMOTE="/tmp/zon-tls-key-${RELEASE_VERSION}.pem"
 
@@ -333,6 +355,9 @@ if [[ -n "${CHANNEL_INTEGRATION_ORIGIN}" ]]; then
 fi
 if [[ -n "${TLS_TERMINATION}" ]]; then
   log "tls-termination=${TLS_TERMINATION}"
+fi
+if [[ "${GEO_SNAPSHOT_ENABLED}" == "true" || "${GEO_SNAPSHOT_ENABLED}" == "1" ]]; then
+  log "geo-snapshot=enabled endpoint=${GEO_SNAPSHOT_ENDPOINT} bucket=${GEO_SNAPSHOT_BUCKET} region=${GEO_SNAPSHOT_REGION} prefix=${GEO_SNAPSHOT_PREFIX:-geo/zones}"
 fi
 
 target_sudo_password="$(resolve_secret "APPLIANCE_TARGET_SUDO_PASSWORD" "Target host sudo password")"
@@ -443,6 +468,7 @@ CHANNEL_INTEGRATION_RUNTIME_PATCH=""
 CLOUDFLARE_TUNNEL_TOKEN_PATCH=""
 TLS_CERT_PATCH=""
 TLS_KEY_PATCH=""
+GEO_SNAPSHOT_CREDENTIALS_PATCH=""
 if [[ -n "${CHANNEL_INTEGRATION_RUNTIME_FILE}" ]]; then
   CHANNEL_INTEGRATION_RUNTIME_PATCH="${CHANNEL_INTEGRATION_RUNTIME_REMOTE}"
 fi
@@ -453,8 +479,11 @@ if [[ -n "${TLS_CERT_FILE}" ]]; then
   TLS_CERT_PATCH="${TLS_CERT_REMOTE}"
   TLS_KEY_PATCH="${TLS_KEY_REMOTE}"
 fi
+if [[ -n "${GEO_SNAPSHOT_CREDENTIALS_FILE}" ]]; then
+  GEO_SNAPSHOT_CREDENTIALS_PATCH="${GEO_SNAPSHOT_CREDENTIALS_REMOTE}"
+fi
 protected_cleanup_command=""
-for remote_secret in "${CHANNEL_INTEGRATION_RUNTIME_PATCH}" "${CLOUDFLARE_TUNNEL_TOKEN_PATCH}" "${TLS_CERT_PATCH}" "${TLS_KEY_PATCH}"; do
+for remote_secret in "${CHANNEL_INTEGRATION_RUNTIME_PATCH}" "${CLOUDFLARE_TUNNEL_TOKEN_PATCH}" "${GEO_SNAPSHOT_CREDENTIALS_PATCH}" "${TLS_CERT_PATCH}" "${TLS_KEY_PATCH}"; do
   [[ -z "${remote_secret}" ]] && continue
   protected_cleanup_command+="rm -f -- $(shell_quote "${remote_secret}") >/dev/null 2>&1 || true; "
 done
@@ -479,6 +508,11 @@ if [[ -n "${CLOUDFLARE_TUNNEL_TOKEN_FILE}" ]]; then
   log "uploading protected Cloudflare tunnel token to ${TARGET_HOST}:${CLOUDFLARE_TUNNEL_TOKEN_REMOTE}"
   scp -q "${CLOUDFLARE_TUNNEL_TOKEN_FILE}" "${TARGET_HOST}:${CLOUDFLARE_TUNNEL_TOKEN_REMOTE}"
   ssh -q -T "${TARGET_HOST}" "chmod 0600 $(shell_quote "${CLOUDFLARE_TUNNEL_TOKEN_REMOTE}")"
+fi
+if [[ -n "${GEO_SNAPSHOT_CREDENTIALS_FILE}" ]]; then
+  log "uploading protected Geo snapshot credentials to ${TARGET_HOST}:${GEO_SNAPSHOT_CREDENTIALS_REMOTE}"
+  scp -q "${GEO_SNAPSHOT_CREDENTIALS_FILE}" "${TARGET_HOST}:${GEO_SNAPSHOT_CREDENTIALS_REMOTE}"
+  ssh -q -T "${TARGET_HOST}" "chmod 0600 $(shell_quote "${GEO_SNAPSHOT_CREDENTIALS_REMOTE}")"
 fi
 if [[ -n "${TLS_CERT_FILE}" ]]; then
   log "uploading TLS certificate and key to ${TARGET_HOST}"
@@ -525,6 +559,12 @@ channel_integration_runtime_file=$(shell_quote "${CHANNEL_INTEGRATION_RUNTIME_PA
 cloudflare_tunnel_token_file=$(shell_quote "${CLOUDFLARE_TUNNEL_TOKEN_PATCH}")
 tls_cert_file=$(shell_quote "${TLS_CERT_PATCH}")
 tls_key_file=$(shell_quote "${TLS_KEY_PATCH}")
+geo_snapshot_enabled=$(shell_quote "${GEO_SNAPSHOT_ENABLED}")
+geo_snapshot_endpoint=$(shell_quote "${GEO_SNAPSHOT_ENDPOINT}")
+geo_snapshot_bucket=$(shell_quote "${GEO_SNAPSHOT_BUCKET}")
+geo_snapshot_region=$(shell_quote "${GEO_SNAPSHOT_REGION}")
+geo_snapshot_prefix=$(shell_quote "${GEO_SNAPSHOT_PREFIX}")
+geo_snapshot_credentials_file=$(shell_quote "${GEO_SNAPSHOT_CREDENTIALS_PATCH}")
 embedded_etcd_operation=$(shell_quote "${EMBEDDED_ETCD_OPERATION}")
 cluster_inventory_file=$(shell_quote "${CLUSTER_INVENTORY_REMOTE}")
 ${image_pull_exports}
@@ -552,6 +592,12 @@ export PATCH_CHANNEL_INTEGRATION_RUNTIME_FILE=\"\${channel_integration_runtime_f
 export PATCH_CLOUDFLARE_TUNNEL_TOKEN_FILE=\"\${cloudflare_tunnel_token_file}\"
 export PATCH_TLS_CERT_FILE=\"\${tls_cert_file}\"
 export PATCH_TLS_KEY_FILE=\"\${tls_key_file}\"
+export PATCH_GEO_SNAPSHOT_ENABLED=\"\${geo_snapshot_enabled}\"
+export PATCH_GEO_SNAPSHOT_ENDPOINT=\"\${geo_snapshot_endpoint}\"
+export PATCH_GEO_SNAPSHOT_BUCKET=\"\${geo_snapshot_bucket}\"
+export PATCH_GEO_SNAPSHOT_REGION=\"\${geo_snapshot_region}\"
+export PATCH_GEO_SNAPSHOT_PREFIX=\"\${geo_snapshot_prefix}\"
+export PATCH_GEO_SNAPSHOT_CREDENTIALS_FILE=\"\${geo_snapshot_credentials_file}\"
 
 python3 - \"\${script_path}\" \"\${base_url}\" \"\${bearer}\" \"\${tls_insecure}\" \"\${version}\" \"\${prefix}\" \"\${dns_zone}\" \"\${extra_tls_sans}\" \"\${out_dir}\" \"\${image_pull_registry}\" \"\${image_pull_username_env}\" \"\${image_pull_token_env}\" \"\${image_pull_tls_verify_env}\" \"\${node_name}\" \"\${cluster_init}\" \"\${force_adopt}\" \"\${auth_service_otp_delivery_mode}\" \"\${embedded_etcd_operation}\" \"\${cluster_inventory_file}\" <<'PY'
 from pathlib import Path
@@ -589,6 +635,12 @@ channel_integration_runtime_file = os.environ[\"PATCH_CHANNEL_INTEGRATION_RUNTIM
 cloudflare_tunnel_token_file = os.environ[\"PATCH_CLOUDFLARE_TUNNEL_TOKEN_FILE\"]
 tls_cert_file = os.environ[\"PATCH_TLS_CERT_FILE\"]
 tls_key_file = os.environ[\"PATCH_TLS_KEY_FILE\"]
+geo_snapshot_enabled = os.environ[\"PATCH_GEO_SNAPSHOT_ENABLED\"]
+geo_snapshot_endpoint = os.environ[\"PATCH_GEO_SNAPSHOT_ENDPOINT\"]
+geo_snapshot_bucket = os.environ[\"PATCH_GEO_SNAPSHOT_BUCKET\"]
+geo_snapshot_region = os.environ[\"PATCH_GEO_SNAPSHOT_REGION\"]
+geo_snapshot_prefix = os.environ[\"PATCH_GEO_SNAPSHOT_PREFIX\"]
+geo_snapshot_credentials_file = os.environ[\"PATCH_GEO_SNAPSHOT_CREDENTIALS_FILE\"]
 text = Path(path).read_text(encoding=\"utf-8\")
 
 def set_assign(text, name, value):
@@ -625,6 +677,12 @@ text = set_assign(text, \"CHANNEL_INTEGRATION_RUNTIME_FILE\", channel_integratio
 text = set_assign(text, \"CLOUDFLARE_TUNNEL_TOKEN_FILE\", cloudflare_tunnel_token_file)
 text = set_assign(text, \"TLS_CERT_FILE\", tls_cert_file)
 text = set_assign(text, \"TLS_KEY_FILE\", tls_key_file)
+text = set_assign(text, \"GEO_SNAPSHOT_ENABLED\", geo_snapshot_enabled)
+text = set_assign(text, \"GEO_SNAPSHOT_ENDPOINT\", geo_snapshot_endpoint)
+text = set_assign(text, \"GEO_SNAPSHOT_BUCKET\", geo_snapshot_bucket)
+text = set_assign(text, \"GEO_SNAPSHOT_REGION\", geo_snapshot_region)
+text = set_assign(text, \"GEO_SNAPSHOT_PREFIX\", geo_snapshot_prefix)
+text = set_assign(text, \"GEO_SNAPSHOT_CREDENTIALS_FILE\", geo_snapshot_credentials_file)
 text = set_assign(text, \"EMBEDDED_ETCD_OPERATION\", embedded_etcd_operation)
 text = set_assign(text, \"CLUSTER_INVENTORY_FILE\", cluster_inventory_file)
 Path(path).write_text(text, encoding=\"utf-8\")

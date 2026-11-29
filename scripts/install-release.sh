@@ -48,6 +48,13 @@ Optional:
   CLOUDFLARE_TUNNEL_TOKEN_FILE
                                Protected Cloudflare Tunnel token for local
                                LAN installs. Omit for cloud installs.
+  GEO_SNAPSHOT_ENABLED         Enable Geo-Zone S3 snapshot export (true/1).
+  GEO_SNAPSHOT_ENDPOINT        S3-compatible endpoint URL.
+  GEO_SNAPSHOT_BUCKET          Bucket holding Geo-Zone snapshots.
+  GEO_SNAPSHOT_REGION          S3 signing region.
+  GEO_SNAPSHOT_PREFIX          Object prefix (default: geo/zones).
+  GEO_SNAPSHOT_CREDENTIALS_FILE
+                               Protected JSON with accessKey and secretKey.
   --help, -h                   Show this help
 
 The coordinator supplies private store, inventory, and target values through
@@ -101,6 +108,12 @@ TLS_TERMINATION="${TLS_TERMINATION:-}"
 TLS_CERT_FILE="${TLS_CERT_FILE:-}"
 TLS_KEY_FILE="${TLS_KEY_FILE:-}"
 TLS_SECRET_NAME="${TLS_SECRET_NAME:-}"
+GEO_SNAPSHOT_ENABLED="${GEO_SNAPSHOT_ENABLED:-}"
+GEO_SNAPSHOT_ENDPOINT="${GEO_SNAPSHOT_ENDPOINT:-}"
+GEO_SNAPSHOT_BUCKET="${GEO_SNAPSHOT_BUCKET:-}"
+GEO_SNAPSHOT_REGION="${GEO_SNAPSHOT_REGION:-}"
+GEO_SNAPSHOT_PREFIX="${GEO_SNAPSHOT_PREFIX:-}"
+GEO_SNAPSHOT_CREDENTIALS_FILE="${GEO_SNAPSHOT_CREDENTIALS_FILE:-}"
 # Coordinated embedded-etcd install mode. These are deliberately patched only
 # by the release runner: the signed bundle selects the topology and zonctl
 # verifies the inventory before mutation. Empty is rejected.
@@ -309,6 +322,20 @@ if [[ -n "${CLOUDFLARE_TUNNEL_TOKEN_FILE}" && ! -f "${CLOUDFLARE_TUNNEL_TOKEN_FI
   echo "install-release: Cloudflare Tunnel token file is not a file: ${CLOUDFLARE_TUNNEL_TOKEN_FILE}" >&2
   exit 2
 fi
+GEO_SNAPSHOT_ENABLED="$(printf '%s' "${GEO_SNAPSHOT_ENABLED}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+if [[ -n "${GEO_SNAPSHOT_ENABLED}" && "${GEO_SNAPSHOT_ENABLED}" != "true" && "${GEO_SNAPSHOT_ENABLED}" != "false" && "${GEO_SNAPSHOT_ENABLED}" != "1" && "${GEO_SNAPSHOT_ENABLED}" != "0" ]]; then
+  echo "install-release: GEO_SNAPSHOT_ENABLED must be true or false" >&2
+  exit 2
+fi
+if [[ -n "${GEO_SNAPSHOT_ENDPOINT}" || -n "${GEO_SNAPSHOT_BUCKET}" || -n "${GEO_SNAPSHOT_REGION}" || -n "${GEO_SNAPSHOT_PREFIX}" || -n "${GEO_SNAPSHOT_CREDENTIALS_FILE}" || "${GEO_SNAPSHOT_ENABLED}" == "true" || "${GEO_SNAPSHOT_ENABLED}" == "1" ]]; then
+  if [[ "${GEO_SNAPSHOT_ENABLED}" != "true" && "${GEO_SNAPSHOT_ENABLED}" != "1" ]]; then
+    echo "install-release: GEO_SNAPSHOT_ENABLED must be true when Geo snapshot settings are supplied" >&2
+    exit 2
+  fi
+  [[ "${GEO_SNAPSHOT_ENDPOINT}" =~ ^https?://[^[:space:]]+$ ]] || { echo "install-release: GEO_SNAPSHOT_ENDPOINT must be an absolute http(s) URL" >&2; exit 2; }
+  [[ -n "${GEO_SNAPSHOT_BUCKET}" && -n "${GEO_SNAPSHOT_REGION}" && -n "${GEO_SNAPSHOT_CREDENTIALS_FILE}" ]] || { echo "install-release: Geo snapshot bucket, region, and credentials file are required" >&2; exit 2; }
+  [[ -f "${GEO_SNAPSHOT_CREDENTIALS_FILE}" ]] || { echo "install-release: Geo snapshot credentials file is not a regular file" >&2; exit 2; }
+fi
 if [[ -n "${TLS_CERT_FILE}" || -n "${TLS_KEY_FILE}" ]]; then
   if [[ -z "${TLS_CERT_FILE}" || -z "${TLS_KEY_FILE}" ]]; then
     echo "install-release: TLS_CERT_FILE and TLS_KEY_FILE must be supplied together" >&2
@@ -328,6 +355,9 @@ echo "install-release: using settings"
 echo "  appliance-name:    ${APPLIANCE_NAME}"
 echo "  appliance-profile: ${APPLIANCE_PROFILE}"
 echo "  dns-zone:          ${DNS_ZONE}"
+if [[ "${GEO_SNAPSHOT_ENABLED}" == "true" || "${GEO_SNAPSHOT_ENABLED}" == "1" ]]; then
+  echo "  geo-snapshot:      ${GEO_SNAPSHOT_ENDPOINT}/${GEO_SNAPSHOT_BUCKET}/${GEO_SNAPSHOT_PREFIX:-geo/zones}"
+fi
 echo "  product-version:   ${PRODUCT_VERSION}"
 echo "  path-prefix:       ${PATH_PREFIX}"
 echo "  base-url:          ${BASE_URL}"
@@ -773,6 +803,16 @@ if [[ -n "${TLS_SECRET_NAME}" ]]; then
 fi
 if [[ -n "${CLOUDFLARE_TUNNEL_TOKEN_FILE}" ]]; then
   lifecycle_args+=(--cloudflare-tunnel-token-file "${CLOUDFLARE_TUNNEL_TOKEN_FILE}")
+fi
+if [[ "${GEO_SNAPSHOT_ENABLED}" == "true" || "${GEO_SNAPSHOT_ENABLED}" == "1" ]]; then
+  lifecycle_args+=(--geo-snapshot-enabled)
+  lifecycle_args+=(--geo-snapshot-endpoint "${GEO_SNAPSHOT_ENDPOINT}")
+  lifecycle_args+=(--geo-snapshot-bucket "${GEO_SNAPSHOT_BUCKET}")
+  lifecycle_args+=(--geo-snapshot-region "${GEO_SNAPSHOT_REGION}")
+  if [[ -n "${GEO_SNAPSHOT_PREFIX}" ]]; then
+    lifecycle_args+=(--geo-snapshot-prefix "${GEO_SNAPSHOT_PREFIX}")
+  fi
+  lifecycle_args+=(--geo-snapshot-credentials-file "${GEO_SNAPSHOT_CREDENTIALS_FILE}")
 fi
 if [[ "${DRY_RUN}" == "1" ]]; then
   lifecycle_args+=(--dry-run)

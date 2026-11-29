@@ -93,6 +93,19 @@ install:
   # tls_key_file: /Users/me/secrets/app.zonited.com.key
   # tls_secret_name: capp-tls
 
+  # Optional Geo-Zone snapshot export target. These are install-time values,
+  # not signed-bundle values, so one release can use a different S3 account or
+  # bucket on each appliance. The credentials descriptor is copied temporarily
+  # to the target, used to create the geo-snapshot-credentials Secret in
+  # ace-app-geo, and removed from the target after installation.
+  # geo_snapshot:
+  #   enabled: true
+  #   endpoint: https://s3.ap-south-1.amazonaws.com
+  #   bucket: zonity-snapshots-prod
+  #   region: ap-south-1
+  #   prefix: geo/zones
+  #   credentials_file: /Users/me/secrets/geo-snapshot-credentials.json
+
   # New embedded-etcd releases stage only empty inventory-matched hosts.
   # Existing K3s adoption is an explicit migration workflow; do not add a
   # force_adopt setting here.

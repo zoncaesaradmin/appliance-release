@@ -137,6 +137,14 @@ Notes:
   and `install.tls_key_file` paths (plus optional `install.tls_secret_name`);
   the SAN setting does not modify that public certificate or provide its key,
   so it is not a substitute for those fields.
+- Geo-Zone snapshots are enabled at install time with `install.geo_snapshot`.
+  Supply the S3-compatible `endpoint`, `bucket`, `region`, optional `prefix`,
+  and a protected mode-0600 `credentials_file` containing only
+  `{"accessKey":"...","secretKey":"..."}`. The runner transfers that
+  descriptor over SSH, creates `geo-snapshot-credentials` in `ace-app-geo`,
+  overlays the non-secret Helm values, and removes the temporary file. These
+  settings are deliberately absent from the signed bundle, so changing the
+  target bucket does not require rebuilding the release.
 - The bundle flow always packages the complete offline host package super-set
   (`mdns` + `wifi-ap` capabilities) by exporting debs on the build host for the
   selected OS baseline (`ubuntu/24.04/amd64/*.deb`, etc.). The signed tree is
