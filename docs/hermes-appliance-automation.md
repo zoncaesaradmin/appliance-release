@@ -101,9 +101,11 @@ For an appliance that cannot reach the LAN registry, use archive transport:
 
 Archive transport creates an OCI image archive on the build host, streams it
 through Hermes over SSH, imports it into the target's K3s/containerd image
-store, and deploys the imported image by digest. The target does not need
-registry access. Registry transport remains the default for existing LAN
-targets.
+store, and deploys the imported image by digest. The build host may use
+`skopeo`, `buildah`, or `podman` for this conversion; `skopeo` is not a
+separate prerequisite when the image-local toolchain already provides one of
+the other two. The target does not need registry access. Registry transport
+remains the default for existing LAN targets.
 
 The same operation can be requested through the Hermes agent, for example:
 

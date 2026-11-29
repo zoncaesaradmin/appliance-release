@@ -351,9 +351,24 @@ cleanup() {
 trap cleanup EXIT
 if [[ "$transport" == archive ]]; then
   rm -f "$archive_path"
-  command -v skopeo >/dev/null 2>&1 || { echo "skopeo is required for archive transport" >&2; exit 1; }
-  skopeo copy --override-os linux --override-arch "$target_arch" --digestfile "$digest_file" \
-    "containers-storage:${local_image}" "oci-archive:${archive_path}:${local_image}"
+  # Build hosts normally have one of skopeo, buildah, or podman, depending on
+  # which appliance-code toolchain image is installed.  Each can materialize
+  # the already-built containers-storage image as an OCI archive.  Do not make
+  # archive refresh depend on a second, optional host package when the
+  # image-local build already supplied a compatible converter.
+  if command -v skopeo >/dev/null 2>&1; then
+    skopeo copy --override-os linux --override-arch "$target_arch" --digestfile "$digest_file" \
+      "containers-storage:${local_image}" "oci-archive:${archive_path}:${local_image}"
+  elif command -v buildah >/dev/null 2>&1; then
+    buildah push --digestfile "$digest_file" \
+      "$local_image" "oci-archive:${archive_path}:${local_image}"
+  elif command -v podman >/dev/null 2>&1; then
+    podman push --digestfile "$digest_file" \
+      "$local_image" "oci-archive:${archive_path}:${local_image}"
+  else
+    echo "archive transport requires skopeo, buildah, or podman on the build host" >&2
+    exit 1
+  fi
 else
   buildah tag "$local_image" "$remote_image"
   buildah push --tls-verify=false --authfile "$auth_file" --digestfile "$digest_file" \
@@ -402,9 +417,22 @@ echo "image-refresh: current image=${old_image}"
 # secret is already part of the appliance deployment.
 pull_policy="${IMAGE_PULL_POLICY:-IfNotPresent}"
 pull_policy_patch="$(printf '{"spec":{"template":{"spec":{"containers":[{"name":"%s","imagePullPolicy":"%s"}]}}}}' "$container" "$pull_policy")"
+collect_rollout_diagnostics() {
+  echo "image-refresh: rollout diagnostics for ${namespace}/${deployment}" >&2
+  "${kubectl[@]}" -n "$namespace" get deployment "$deployment" -o wide >&2 || true
+  "${kubectl[@]}" -n "$namespace" get pods -o wide >&2 || true
+  "${kubectl[@]}" -n "$namespace" describe deployment "$deployment" >&2 || true
+  "${kubectl[@]}" -n "$namespace" get events --sort-by=.lastTimestamp 2>/dev/null | tail -50 >&2 || true
+  while IFS= read -r pod; do
+    [[ -n "$pod" ]] || continue
+    echo "image-refresh: logs for ${pod}" >&2
+    "${kubectl[@]}" -n "$namespace" logs "$pod" --all-containers --tail=100 --prefix >&2 || true
+  done < <("${kubectl[@]}" -n "$namespace" get pods -o name 2>/dev/null || true)
+}
 "${kubectl[@]}" -n "$namespace" patch deployment "$deployment" --type=strategic -p "$pull_policy_patch"
 "${kubectl[@]}" -n "$namespace" set image "deployment/${deployment}" "$container=$image_ref"
 if ! "${kubectl[@]}" -n "$namespace" rollout status "deployment/${deployment}" --timeout=180s; then
+  collect_rollout_diagnostics
   echo "image-refresh: rollout failed; restoring previous image" >&2
   "${kubectl[@]}" -n "$namespace" set image "deployment/${deployment}" "$container=$old_image" || true
   "${kubectl[@]}" -n "$namespace" patch deployment "$deployment" --type=strategic \
