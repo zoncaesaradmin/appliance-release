@@ -469,8 +469,10 @@ run_build() {
   IMAGE_DIGEST="$(sed -n 's/^IMAGE_DIGEST=//p' "$build_log" | tail -n 1)"
   if [[ "$TRANSPORT" == archive ]]; then
     ARCHIVE_PATH="$(sed -n 's/^IMAGE_ARCHIVE=//p' "$build_log" | tail -n 1)"
+    IMAGE_TAG="$(sed -n 's/^IMAGE_TAG=//p' "$build_log" | tail -n 1)"
     [[ "$IMAGE_REF" =~ ^localhost/${SERVICE_IMAGE_NAME}@sha256:[0-9a-f]{64}$ ]] || die "archive build did not return a valid local image reference"
     [[ "$ARCHIVE_PATH" =~ ^/tmp/zon-image-refresh-[a-z0-9-]+-[0-9a-f]+\.oci\.tar$ ]] || die "archive build did not return a valid archive path"
+    [[ "$IMAGE_TAG" =~ ^image-refresh-[a-z0-9-]+-[0-9a-f]+$ ]] || die "archive build did not return a valid image tag"
   else
     [[ "$IMAGE_REF" =~ ^${REGISTRY_HOST//./\.}/appliance-images/${RUNTIME_IMAGE_NAME}@sha256:[0-9a-f]{64}$ ]] || die "build did not return a valid image reference"
   fi
@@ -486,7 +488,11 @@ cleanup_remote_archive() {
 
 import_archive() {
   local password
-  local import_command="if command -v k3s >/dev/null 2>&1; then exec k3s ctr -n k8s.io images import --digests -; elif command -v ctr >/dev/null 2>&1; then exec ctr -n k8s.io images import --digests -; else echo 'k3s/ctr is required to import an image archive' >&2; exit 1; fi"
+  local imported_ref="localhost/${SERVICE_IMAGE_NAME}:${IMAGE_TAG}"
+  local quoted_imported_ref quoted_image_ref import_command
+  printf -v quoted_imported_ref '%q' "$imported_ref"
+  printf -v quoted_image_ref '%q' "$IMAGE_REF"
+  import_command="if command -v k3s >/dev/null 2>&1; then k3s ctr -n k8s.io images import --digests - && k3s ctr -n k8s.io images tag --force $quoted_imported_ref $quoted_image_ref; elif command -v ctr >/dev/null 2>&1; then ctr -n k8s.io images import --digests - && ctr -n k8s.io images tag --force $quoted_imported_ref $quoted_image_ref; else echo 'k3s/ctr is required to import an image archive' >&2; exit 1; fi"
   echo "image-refresh: importing OCI archive into K3s on $TARGET_HOST"
   if ssh -T -o BatchMode=yes "$TARGET_HOST" "sudo -n -p '' true" >/dev/null 2>&1; then
     if ! ssh -nT -o BatchMode=yes "$BUILD_HOST" "cat -- $(printf '%q' "$ARCHIVE_PATH")" | \
