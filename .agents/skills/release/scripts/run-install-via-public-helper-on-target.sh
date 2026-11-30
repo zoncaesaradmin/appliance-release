@@ -19,9 +19,10 @@
 # path; this helper never factory-resets an existing installation. A
 # data-preserving uninstall cannot be followed by a fresh PostgreSQL bootstrap
 # because the hostPath database directory would deliberately survive.
-# --force-application-refresh selects that coordinated upgrade path explicitly
+# --force-application-refresh selects the application-only coordinated upgrade
 # for an already-installed embedded-etcd appliance, even when the incoming
-# version and release ID match. It never uninstalls namespaces or resets data.
+# version and release ID match. It refreshes ace-app-core and ace-apps only;
+# it never uninstalls namespaces or resets data.
 # Target needs no permanent env. Sudo for zonctl is non-interactive: Mac
 # APPLIANCE_TARGET_SUDO_PASSWORD is injected for this SSH job only.
 set -euo pipefail
@@ -339,6 +340,7 @@ TLS_CERT_REMOTE="/tmp/zon-tls-cert-${RELEASE_VERSION}.pem"
 TLS_KEY_REMOTE="/tmp/zon-tls-key-${RELEASE_VERSION}.pem"
 
 EMBEDDED_ETCD_OPERATION=""
+APPLICATION_ONLY_REFRESH="0"
 CLUSTER_INVENTORY_LOCAL=""
 CLUSTER_INVENTORY_REMOTE=""
 EMBEDDED_ETCD_OPERATION="stage"
@@ -407,6 +409,7 @@ PY
   TARGET_INSTALLED_RELEASE_ID="${target_installed_release_id}"
   if bool_true "${FORCE_APPLICATION_REFRESH}" && [[ -n "${target_installed_version}" ]]; then
     EMBEDDED_ETCD_OPERATION="upgrade"
+    APPLICATION_ONLY_REFRESH="1"
     log "application refresh requested for installed release ${target_installed_version}; selecting coordinated workload upgrade (K3s and persistent data are preserved)"
   elif [[ -n "${target_installed_version}" && ( "${target_installed_version}" != "${RELEASE_VERSION}" || ( -n "${CANDIDATE_RELEASE_ID}" && "${target_installed_release_id}" != "${CANDIDATE_RELEASE_ID}" ) ) ]]; then
     EMBEDDED_ETCD_OPERATION="upgrade"
@@ -417,12 +420,14 @@ PY
     fi
   else
     EMBEDDED_ETCD_OPERATION="stage"
+    APPLICATION_ONLY_REFRESH="0"
     if [[ -n "${target_installed_version}" ]]; then
       log "target already has release ${target_installed_version}/${target_installed_release_id}; resuming idempotent stage/finalize"
     fi
   fi
 else
   EMBEDDED_ETCD_OPERATION="stage"
+  APPLICATION_ONLY_REFRESH="0"
 fi
 
 # A coordinated embedded-etcd upgrade must preserve the registry configuration
@@ -578,6 +583,7 @@ geo_snapshot_region=$(shell_quote "${GEO_SNAPSHOT_REGION}")
 geo_snapshot_prefix=$(shell_quote "${GEO_SNAPSHOT_PREFIX}")
 geo_snapshot_credentials_file=$(shell_quote "${GEO_SNAPSHOT_CREDENTIALS_PATCH}")
 embedded_etcd_operation=$(shell_quote "${EMBEDDED_ETCD_OPERATION}")
+application_only_refresh=$(shell_quote "${APPLICATION_ONLY_REFRESH}")
 cluster_inventory_file=$(shell_quote "${CLUSTER_INVENTORY_REMOTE}")
 ${image_pull_exports}
 
@@ -610,6 +616,7 @@ export PATCH_GEO_SNAPSHOT_BUCKET=\"\${geo_snapshot_bucket}\"
 export PATCH_GEO_SNAPSHOT_REGION=\"\${geo_snapshot_region}\"
 export PATCH_GEO_SNAPSHOT_PREFIX=\"\${geo_snapshot_prefix}\"
 export PATCH_GEO_SNAPSHOT_CREDENTIALS_FILE=\"\${geo_snapshot_credentials_file}\"
+export PATCH_APPLICATION_ONLY_REFRESH=\"\${application_only_refresh}\"
 
 python3 - \"\${script_path}\" \"\${base_url}\" \"\${bearer}\" \"\${tls_insecure}\" \"\${version}\" \"\${prefix}\" \"\${dns_zone}\" \"\${extra_tls_sans}\" \"\${out_dir}\" \"\${image_pull_registry}\" \"\${image_pull_username_env}\" \"\${image_pull_token_env}\" \"\${image_pull_tls_verify_env}\" \"\${node_name}\" \"\${cluster_init}\" \"\${force_adopt}\" \"\${auth_service_otp_delivery_mode}\" \"\${embedded_etcd_operation}\" \"\${cluster_inventory_file}\" <<'PY'
 from pathlib import Path
@@ -653,6 +660,7 @@ geo_snapshot_bucket = os.environ[\"PATCH_GEO_SNAPSHOT_BUCKET\"]
 geo_snapshot_region = os.environ[\"PATCH_GEO_SNAPSHOT_REGION\"]
 geo_snapshot_prefix = os.environ[\"PATCH_GEO_SNAPSHOT_PREFIX\"]
 geo_snapshot_credentials_file = os.environ[\"PATCH_GEO_SNAPSHOT_CREDENTIALS_FILE\"]
+application_only_refresh = os.environ[\"PATCH_APPLICATION_ONLY_REFRESH\"]
 text = Path(path).read_text(encoding=\"utf-8\")
 
 def set_assign(text, name, value):
@@ -697,6 +705,7 @@ text = set_assign(text, \"GEO_SNAPSHOT_PREFIX\", geo_snapshot_prefix)
 text = set_assign(text, \"GEO_SNAPSHOT_CREDENTIALS_FILE\", geo_snapshot_credentials_file)
 text = set_assign(text, \"EMBEDDED_ETCD_OPERATION\", embedded_etcd_operation)
 text = set_assign(text, \"CLUSTER_INVENTORY_FILE\", cluster_inventory_file)
+text = set_assign(text, \"APPLICATION_ONLY_REFRESH\", application_only_refresh)
 Path(path).write_text(text, encoding=\"utf-8\")
 PY
 

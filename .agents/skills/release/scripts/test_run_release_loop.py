@@ -38,6 +38,7 @@ def run_case() -> None:
         fake_bin.mkdir()
         commit_log = state / "commit.log"
         release_count = state / "release.count"
+        runner_args = state / "runner.args"
         seeded = state / "seeded"
 
         commit = state / "commit.sh"
@@ -54,6 +55,7 @@ def run_case() -> None:
             "set -eu\n"
             "n=0; [[ -f \"$RELEASE_COUNT\" ]] && n=$(cat \"$RELEASE_COUNT\")\n"
             "n=$((n + 1)); printf '%s' \"$n\" > \"$RELEASE_COUNT\"\n"
+            "printf '%s\\n' \"$*\" >> \"$RUNNER_ARGS\"\n"
             "if [[ ! -f \"$SEEDED\" ]]; then echo 'build-and-publish: dependency missing' >&2; exit 7; fi\n"
             "echo release-success\n",
         )
@@ -98,6 +100,7 @@ def run_case() -> None:
         env = os.environ | {
             "COMMIT_LOG": str(commit_log),
             "RELEASE_COUNT": str(release_count),
+            "RUNNER_ARGS": str(runner_args),
             "SEEDED": str(seeded),
             "APPLIANCE_BUILD_SUDO_PASSWORD": "test-password",
             "HOME": str(home),
@@ -111,6 +114,7 @@ def run_case() -> None:
                 str(root / "build.yaml"),
                 "--install-config",
                 str(root / "install.yaml"),
+                "--force-application-refresh",
             ],
             text=True,
             capture_output=True,
@@ -120,6 +124,10 @@ def run_case() -> None:
         assert result.returncode == 0, (result.stdout, result.stderr)
         assert "RELEASE_LOOP_OK" in result.stdout
         assert release_count.read_text(encoding="utf-8") == "2"
+        assert all(
+            "--force-application-refresh" in line
+            for line in runner_args.read_text(encoding="utf-8").splitlines()
+        )
         assert len(commit_log.read_text(encoding="utf-8").splitlines()) == 2
         assert seeded.exists()
 

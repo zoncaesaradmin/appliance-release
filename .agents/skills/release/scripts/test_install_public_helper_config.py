@@ -175,10 +175,12 @@ def test_install_release_has_explicit_embedded_etcd_lifecycle_modes() -> None:
     text = INSTALL_HELPER.read_text(encoding="utf-8")
     for want in (
         'EMBEDDED_ETCD_OPERATION="${EMBEDDED_ETCD_OPERATION:-}"',
+        'APPLICATION_ONLY_REFRESH="${APPLICATION_ONLY_REFRESH:-0}"',
         'CLUSTER_INVENTORY_FILE="${CLUSTER_INVENTORY_FILE:-}"',
         'CLUSTER_SIGNER_FINGERPRINT="${CLUSTER_SIGNER_FINGERPRINT:-}"',
         "cluster-server-stage",
         'upgrade_args=(upgrade',
+        '--application-only',
         "cluster-finalize",
         "SERVER_ENROLLMENT_FILE",
         "Embedded-etcd appliance finalization completed",
@@ -224,6 +226,8 @@ def test_run_install_patches_image_pull_and_dns() -> None:
     assert 'EMBEDDED_ETCD_OPERATION="stage"' in text
     assert "--force-application-refresh" in text
     assert "application refresh requested for installed release" in text
+    assert 'APPLICATION_ONLY_REFRESH="1"' in text
+    assert 'set_assign(text, \\\"APPLICATION_ONLY_REFRESH\\\"' in text
     assert "embedded-etcd upgrade preserves the target image-pull registry" in text
     assert 'IMAGE_PULL_USERNAME_ENV=""' in text
     for setting in (

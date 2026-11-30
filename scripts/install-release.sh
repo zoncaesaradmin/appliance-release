@@ -15,6 +15,8 @@ This helper is run by the signed embedded-etcd release coordinator only. It
 requires an inventory-bound EMBEDDED_ETCD_OPERATION of `stage`, `upgrade`, or
 `finalize`. Upgrade preserves K3s and persistent data and is only admitted by
 zonctl when the signed K3s version is unchanged and the cluster is healthy.
+When APPLICATION_ONLY_REFRESH=1, zonctl refreshes only the ace-app-core and
+ace-apps rollout releases; infrastructure and host components are untouched.
 
 Required:
   --appliance-name NAME        Single DNS label for this appliance instance.
@@ -118,6 +120,7 @@ GEO_SNAPSHOT_CREDENTIALS_FILE="${GEO_SNAPSHOT_CREDENTIALS_FILE:-}"
 # by the release runner: the signed bundle selects the topology and zonctl
 # verifies the inventory before mutation. Empty is rejected.
 EMBEDDED_ETCD_OPERATION="${EMBEDDED_ETCD_OPERATION:-}"
+APPLICATION_ONLY_REFRESH="${APPLICATION_ONLY_REFRESH:-0}"
 CLUSTER_INVENTORY_FILE="${CLUSTER_INVENTORY_FILE:-}"
 SERVER_ENROLLMENT_FILE="${SERVER_ENROLLMENT_FILE:-}"
 # Required only for a peer's signed enrollment. It is intentionally absent
@@ -219,6 +222,14 @@ if [[ -z "${APPLIANCE_PROFILE}" ]]; then
 fi
 if [[ "${EMBEDDED_ETCD_OPERATION}" != "stage" && "${EMBEDDED_ETCD_OPERATION}" != "upgrade" && "${EMBEDDED_ETCD_OPERATION}" != "finalize" ]]; then
   echo "install-release: this product requires EMBEDDED_ETCD_OPERATION=stage, upgrade, or finalize from the embedded-etcd release coordinator" >&2
+  exit 2
+fi
+if [[ "${APPLICATION_ONLY_REFRESH}" != "0" && "${APPLICATION_ONLY_REFRESH}" != "1" ]]; then
+  echo "install-release: APPLICATION_ONLY_REFRESH must be 0 or 1" >&2
+  exit 2
+fi
+if [[ "${APPLICATION_ONLY_REFRESH}" == "1" && "${EMBEDDED_ETCD_OPERATION}" != "upgrade" ]]; then
+  echo "install-release: APPLICATION_ONLY_REFRESH=1 requires EMBEDDED_ETCD_OPERATION=upgrade" >&2
   exit 2
 fi
 
@@ -871,7 +882,12 @@ case "${EMBEDDED_ETCD_OPERATION}" in
     require_nonempty "CLUSTER_INVENTORY_FILE" "${CLUSTER_INVENTORY_FILE}"
     [[ -f "${CLUSTER_INVENTORY_FILE}" ]] || { echo "install-release: cluster inventory is not a file: ${CLUSTER_INVENTORY_FILE}" >&2; exit 2; }
     upgrade_args=(upgrade "${lifecycle_args[@]}" --cluster-inventory "${CLUSTER_INVENTORY_FILE}")
-    echo "[5/5] Coordinating an in-place embedded-etcd workload upgrade (K3s and persistent data are preserved)."
+    if [[ "${APPLICATION_ONLY_REFRESH}" == "1" ]]; then
+      upgrade_args+=(--application-only)
+      echo "[5/5] Refreshing application rollouts only (K3s, infrastructure releases, and persistent data are preserved)."
+    else
+      echo "[5/5] Coordinating an in-place embedded-etcd workload upgrade (K3s and persistent data are preserved)."
+    fi
     if capture_zonctl_step "${install_stdout}" "${install_stderr}" "" "${zonctl_sudo[@]}" "${ZONCTL}" "${upgrade_args[@]}"; then
       echo "[5/5] Embedded-etcd workload upgrade completed."
       rm -f "${install_stdout}" "${install_stderr}"

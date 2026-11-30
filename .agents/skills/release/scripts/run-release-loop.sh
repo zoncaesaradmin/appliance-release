@@ -17,7 +17,8 @@ usage() {
 usage: run-release-loop.sh \
   --config PATH \
   --build-publish-config PATH \
-  --install-config PATH
+  --install-config PATH \
+  [--force-application-refresh]
 
 Run the configured workflow on the current devhost:
   1. commit and push aligned appliance-release/appliance-ctl/appliance-code
@@ -36,7 +37,10 @@ commit/release attempt.
 This command never edits a remote host except through the existing release
 runner and the automatic dependency seed. Other failures stop with preserved
 logs for the agent/operator to inspect and fix before rerunning the same
-three-config command.
+three-config command. The optional application-refresh flag is forwarded to
+the release runner on every retry; it selects the in-place zonctl upgrade path
+for an already-installed embedded-etcd appliance and is never enabled by
+default.
 EOF
 }
 
@@ -85,10 +89,15 @@ run_commit() {
 
 run_release() {
   local log_path=$1
-  run_logged "$log_path" bash "$RELEASE_RUNNER" \
-    --config "$DEVHOST_CONFIG" \
-    --build-publish-config "$BUILD_PUBLISH_CONFIG" \
+  local args=(
+    --config "$DEVHOST_CONFIG"
+    --build-publish-config "$BUILD_PUBLISH_CONFIG"
     --install-config "$INSTALL_CONFIG"
+  )
+  if bool_true "$FORCE_APPLICATION_REFRESH"; then
+    args+=(--force-application-refresh)
+  fi
+  run_logged "$log_path" bash "$RELEASE_RUNNER" "${args[@]}"
 }
 
 run_repair() {
@@ -124,6 +133,7 @@ TARGET_ARCH=$(shell_quote "$TARGET_ARCH") make seed-build-deps"
 DEVHOST_CONFIG=""
 BUILD_PUBLISH_CONFIG=""
 INSTALL_CONFIG=""
+FORCE_APPLICATION_REFRESH="false"
 while (($#)); do
   case "$1" in
     --config)
@@ -140,6 +150,10 @@ while (($#)); do
       (($# >= 2)) || die "$1 requires a path"
       INSTALL_CONFIG=$2
       shift 2
+      ;;
+    --force-application-refresh)
+      FORCE_APPLICATION_REFRESH="true"
+      shift
       ;;
     --help|-h)
       usage
@@ -201,6 +215,7 @@ mkdir -p "$RUN_DIR"
 log "devhost-config=$DEVHOST_CONFIG"
 log "build-publish-config=$BUILD_PUBLISH_CONFIG"
 log "install-config=$INSTALL_CONFIG"
+log "force-application-refresh=$FORCE_APPLICATION_REFRESH"
 log "run-dir=$RUN_DIR"
 log "repo-root=$REPO_ROOT"
 log "build-host=$BUILD_HOST build-mode=$BUILD_FLOW_MODE target-arch=$TARGET_ARCH"
@@ -211,6 +226,7 @@ RELEASE_RUNNER=$(shell_quote "$RELEASE_RUNNER")
 DEVHOST_CONFIG=$(shell_quote "$DEVHOST_CONFIG")
 BUILD_PUBLISH_CONFIG=$(shell_quote "$BUILD_PUBLISH_CONFIG")
 INSTALL_CONFIG=$(shell_quote "$INSTALL_CONFIG")
+FORCE_APPLICATION_REFRESH=$(shell_quote "$FORCE_APPLICATION_REFRESH")
 EOF
 
 for ((ATTEMPT=1; ATTEMPT<=MAX_ATTEMPTS; ATTEMPT++)); do
