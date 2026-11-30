@@ -222,6 +222,8 @@ def test_run_install_patches_image_pull_and_dns() -> None:
     assert "scp -q" in text
     assert "require_embedded_etcd_product_targets" in text
     assert 'EMBEDDED_ETCD_OPERATION="stage"' in text
+    assert "--force-application-refresh" in text
+    assert "application refresh requested for installed release" in text
     assert "embedded-etcd upgrade preserves the target image-pull registry" in text
     assert 'IMAGE_PULL_USERNAME_ENV=""' in text
     for setting in (
@@ -269,7 +271,7 @@ def test_run_install_patches_image_pull_and_dns() -> None:
     assert 'set_assign(text, \\"EXTRA_TLS_SANS\\"' in text
     assert 'set_assign(text, \\"OUT_DIR\\"' in text
     # The install metadata writer records the operation and both release IDs.
-    assert ") = sys.argv[1:25]" in text
+    assert ") = sys.argv[1:26]" in text
 
 
 def test_existing_install_requires_qualified_migration() -> None:

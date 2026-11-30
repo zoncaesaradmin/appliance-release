@@ -19,6 +19,9 @@
 # path; this helper never factory-resets an existing installation. A
 # data-preserving uninstall cannot be followed by a fresh PostgreSQL bootstrap
 # because the hostPath database directory would deliberately survive.
+# --force-application-refresh selects that coordinated upgrade path explicitly
+# for an already-installed embedded-etcd appliance, even when the incoming
+# version and release ID match. It never uninstalls namespaces or resets data.
 # Target needs no permanent env. Sudo for zonctl is non-interactive: Mac
 # APPLIANCE_TARGET_SUDO_PASSWORD is injected for this SSH job only.
 set -euo pipefail
@@ -33,7 +36,8 @@ usage() {
 usage: run-install-via-public-helper-on-target.sh \
   --config PATH \
   --build-publish-config PATH \
-  --install-config PATH
+  --install-config PATH \
+  [--force-application-refresh]
 
 The devhost prepares bundle access, identity/profile, and optional
 install.image_pull_registry / dns_zone / additional_tls_sans_csv /
@@ -69,6 +73,7 @@ DEVHOST_CONFIG=""
 BUILD_PUBLISH_CONFIG=""
 INSTALL_CONFIG=""
 RUN_DIR=""
+FORCE_APPLICATION_REFRESH="false"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -87,6 +92,10 @@ while [[ $# -gt 0 ]]; do
     --run-dir)
       RUN_DIR="${2:-}"
       shift 2
+      ;;
+    --force-application-refresh)
+      FORCE_APPLICATION_REFRESH="true"
+      shift 1
       ;;
     --force-adopt)
       fail "--force-adopt is not supported for the embedded-etcd product; use the explicit migration workflow"
@@ -396,7 +405,10 @@ PY
 )"
   TARGET_INSTALLED_VERSION="${target_installed_version}"
   TARGET_INSTALLED_RELEASE_ID="${target_installed_release_id}"
-  if [[ -n "${target_installed_version}" && ( "${target_installed_version}" != "${RELEASE_VERSION}" || ( -n "${CANDIDATE_RELEASE_ID}" && "${target_installed_release_id}" != "${CANDIDATE_RELEASE_ID}" ) ) ]]; then
+  if bool_true "${FORCE_APPLICATION_REFRESH}" && [[ -n "${target_installed_version}" ]]; then
+    EMBEDDED_ETCD_OPERATION="upgrade"
+    log "application refresh requested for installed release ${target_installed_version}; selecting coordinated workload upgrade (K3s and persistent data are preserved)"
+  elif [[ -n "${target_installed_version}" && ( "${target_installed_version}" != "${RELEASE_VERSION}" || ( -n "${CANDIDATE_RELEASE_ID}" && "${target_installed_release_id}" != "${CANDIDATE_RELEASE_ID}" ) ) ]]; then
     EMBEDDED_ETCD_OPERATION="upgrade"
     if [[ "${target_installed_version}" != "${RELEASE_VERSION}" ]]; then
       log "target has release ${target_installed_version}; selecting coordinated upgrade to ${RELEASE_VERSION}"
@@ -729,6 +741,7 @@ python3 - "${RUN_DIR}/metadata/install.json" \
   "${CANDIDATE_RELEASE_ID}" \
   "${TARGET_INSTALLED_VERSION}" \
   "${TARGET_INSTALLED_RELEASE_ID}" \
+  "${FORCE_APPLICATION_REFRESH}" \
   "${install_log}" <<'PY'
 import json
 import sys
@@ -758,8 +771,9 @@ from pathlib import Path
     candidate_release_id,
     target_installed_version,
     target_installed_release_id,
+    force_application_refresh,
     install_log,
-) = sys.argv[1:25]
+) = sys.argv[1:26]
 
 payload = {
     "configPath": config_path,
@@ -786,6 +800,7 @@ payload = {
     "candidateReleaseId": candidate_release_id or None,
     "targetInstalledVersion": target_installed_version or None,
     "targetInstalledReleaseId": target_installed_release_id or None,
+    "forceApplicationRefresh": force_application_refresh == "true",
     "log": install_log,
     "status": "passed",
     "exitCode": 0,

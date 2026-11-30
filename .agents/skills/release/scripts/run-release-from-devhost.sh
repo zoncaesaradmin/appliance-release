@@ -20,7 +20,8 @@ usage() {
 usage: run-release-from-devhost.sh \
   --config PATH \
   [--build-publish-config PATH] \
-  [--install-config PATH]
+  [--install-config PATH] \
+  [--force-application-refresh]
 
 Export on this Mac as needed:
   DEV_*                          build/publish + bundle download URLs
@@ -35,6 +36,12 @@ Export on this Mac as needed:
                             build-host .run / workspace intermediates.
                             Prints OK run when report.final_ok is true.
                             Requires --build-publish-config.
+  --force-application-refresh
+                          → force an installed embedded-etcd target through
+                            the signed zonctl upgrade path, even when the
+                            bundle version and release ID match. K3s is not
+                            replaced when its signed version is unchanged;
+                            persistent data is preserved.
 
 Examples:
   full e2e:   … --config … --build-publish-config … --install-config …
@@ -50,6 +57,7 @@ run_release_from_devhost() {
 DEVHOST_CONFIG=""
 BUILD_PUBLISH_CONFIG=""
 INSTALL_CONFIG=""
+FORCE_APPLICATION_REFRESH="false"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -64,6 +72,10 @@ while [[ $# -gt 0 ]]; do
     --install-config)
       INSTALL_CONFIG="${2:-}"
       shift 2
+      ;;
+    --force-application-refresh)
+      FORCE_APPLICATION_REFRESH="true"
+      shift 1
       ;;
     --help|-h)
       usage
@@ -81,6 +93,9 @@ if [[ -z "${BUILD_PUBLISH_CONFIG}" && -z "${INSTALL_CONFIG}" ]]; then
 fi
 if [[ -n "${INSTALL_CONFIG}" && -z "${BUILD_PUBLISH_CONFIG}" ]]; then
   fail "install requires --build-publish-config (product version + bundle_store URL)"
+fi
+if bool_true "${FORCE_APPLICATION_REFRESH}" && [[ -z "${INSTALL_CONFIG}" ]]; then
+  fail "--force-application-refresh requires --install-config"
 fi
 
 DEVHOST_CONFIG="$(require_config_path "${DEVHOST_CONFIG}")"
@@ -145,11 +160,16 @@ fi
 
 if [[ -n "${INSTALL_CONFIG}" ]]; then
   log "── install (public helper on target)"
-  bash "${SCRIPT_DIR}/run-install-via-public-helper-on-target.sh" \
-    --config "${DEVHOST_CONFIG}" \
-    --build-publish-config "${BUILD_PUBLISH_CONFIG}" \
-    --install-config "${INSTALL_CONFIG}" \
+  install_args=(
+    --config "${DEVHOST_CONFIG}"
+    --build-publish-config "${BUILD_PUBLISH_CONFIG}"
+    --install-config "${INSTALL_CONFIG}"
     --run-dir "${RUN_DIR}"
+  )
+  if bool_true "${FORCE_APPLICATION_REFRESH}"; then
+    install_args+=(--force-application-refresh)
+  fi
+  bash "${SCRIPT_DIR}/run-install-via-public-helper-on-target.sh" "${install_args[@]}"
 
   INSTALL_OPERATION="stage"
   if [[ -f "${RUN_DIR}/metadata/install.json" ]]; then

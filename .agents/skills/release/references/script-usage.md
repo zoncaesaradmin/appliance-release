@@ -73,8 +73,11 @@ Notes:
   the target. Packaging produces the selected product pack set (Artifact Server,
   DNS, host-packages for mdns+wifi-ap, and build-host tooling).
 - Day-to-day entry is `run-release-from-devhost.sh` with only
-  `--config`, `--build-publish-config`, and `--install-config`. Stage selection
-  is by which paths you pass (no `build_flow.skip` / `install.skip`). After
+  `--config`, `--build-publish-config`, and `--install-config`; add
+  `--force-application-refresh` only when an already-installed embedded-etcd
+  appliance must reapply the signed workload images even though the bundle
+  version and release ID are unchanged. Stage selection is by which paths you
+  pass (no `build_flow.skip` / `install.skip`). After
   public install, `install.bootstrap_admin` / `install.enable_default_license`
   and verify stages run; `report.final_ok` prints `OK run`.
 - Host mDNS and Wi-Fi AP packages are always in the signed bundle and staged
@@ -302,8 +305,15 @@ Use this when the release is already published and you want only the install ste
 
 This script:
 
-- runs `zonctl uninstall --confirm yes` on the target when zonctl is present
-  (lab clean reinstall; skips on a fresh host)
+- reads the target's durable installed receipt before choosing the lifecycle
+  operation; it never runs `zonctl uninstall` or `factory-reset` automatically
+- starts a fresh stage/install when no installed receipt exists
+- resumes stage/finalize idempotently when the installed release version and
+  release ID match the incoming bundle
+- selects the coordinated `zonctl upgrade` path when the version or release ID
+  differs, preserving namespaces and persistent volumes
+- fails closed when an existing `zonctl` installation has a missing or invalid
+  lifecycle receipt, and requests the qualified migration/recovery workflow
 - preflights published helper/bundle/checksum URLs from the **target** (LAN DNS),
   not the Mac
 - downloads the published package on the target with HTTP `curl` against
@@ -312,9 +322,7 @@ This script:
   (usually `/etc/hosts` from a prior install that reused the distributor name)
 - verifies checksums
 - extracts the bundle on the target host
-- runs `zonctl preflight`
-- runs `zonctl install` (fresh only; refuses owned appliance with a clear
-  uninstall-then-reinstall message — no auto-upgrade)
+- runs the selected signed lifecycle operation through the coordinator
 - passes `--appliance-name` / `--dns-zone` so zonctl derives the FQDN used for
   TLS, canonical origin, and the registry realm
 - automatically includes the target host's current `hostname.local` as an
@@ -439,8 +447,11 @@ export APPLIANCE_FIRST_ADMIN_PASSWORD='ins3965!'
 ```
 
 Secrets stay in the Mac shell; role YAMLs hold only non-secret settings.
-CLI options are only the three config paths. `report.final_ok: true` prints
-`OK run` after verification succeeds.
+`--force-application-refresh` is an explicit in-place workload refresh: it
+selects `zonctl upgrade`, preserves K3s and persistent data, and never runs
+`zonctl uninstall` or `factory-reset`. It requires an existing valid
+embedded-etcd installation; a missing or invalid lifecycle receipt still fails
+closed. `report.final_ok: true` prints `OK run` after verification succeeds.
 
 Before the remote build starts, the live path checks the local
 `appliance-release`, `appliance-code`, and `appliance-ctl` repos and fails
