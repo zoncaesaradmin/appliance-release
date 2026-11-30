@@ -338,18 +338,6 @@ BLOB_STORAGE_SHA256_AMD64="${MINIO_SHA256_AMD64}"
 BLOB_STORAGE_SHA256_ARM64="${MINIO_SHA256_ARM64}"
 unset UPSTREAM_IMAGE CACHE_NAME CACHE_TAG_BASE MINIO_RELEASE MINIO_BINARY_URL_BASE MINIO_SHA256_AMD64 MINIO_SHA256_ARM64
 
-POSTGRES_PINS_FILE="${RELEASE_REPO_DIR}/deps/postgresql/pins.env"
-if [[ ! -f "${POSTGRES_PINS_FILE}" ]]; then
-  echo "build-full-bundle: missing PostgreSQL seed pin: ${POSTGRES_PINS_FILE}" >&2
-  exit 1
-fi
-# shellcheck disable=SC1090
-source "${POSTGRES_PINS_FILE}"
-POSTGRES_SOURCE_IMAGE="${USER_POSTGRES_SOURCE_IMAGE:-${POSTGRES_SOURCE_IMAGE:-${UPSTREAM_IMAGE}}}"
-POSTGRES_CACHE_NAME="${CACHE_NAME}"
-POSTGRES_CACHE_TAG_BASE="${CACHE_TAG_BASE}"
-unset UPSTREAM_IMAGE CACHE_NAME CACHE_TAG_BASE POSTGRES_VERSION
-
 POSTGIS_PINS_FILE="${RELEASE_REPO_DIR}/deps/postgis/pins.env"
 if [[ ! -f "${POSTGIS_PINS_FILE}" ]]; then
   echo "build-full-bundle: missing PostGIS seed pin: ${POSTGIS_PINS_FILE}" >&2
@@ -1848,11 +1836,8 @@ if offline_build_enabled; then
   require_var DEV_REGISTRY
   require_seed_package message-broker
   require_seed_package blob-storage
-  require_seed_package postgresql
-  if [[ "${NEED_POSTGIS_IMAGE:-0}" == "1" ]]; then
-    require_seed_package postgis
-    POSTGIS_SOURCE_IMAGE="$(lan_cache_ref "${POSTGIS_CACHE_NAME}" "${POSTGIS_CACHE_TAG_BASE}-${TARGET_ARCH}")"
-  fi
+  require_seed_package postgis
+  POSTGIS_SOURCE_IMAGE="$(lan_cache_ref "${POSTGIS_CACHE_NAME}" "${POSTGIS_CACHE_TAG_BASE}-${TARGET_ARCH}")"
   if appliance_pack_wanted std-llm || appliance_pack_wanted acc-llm; then
     require_seed_package inference
   fi
@@ -1864,7 +1849,6 @@ if offline_build_enabled; then
     DNS_IMAGE_PULL_REF="$(lan_cache_ref coredns "v${DNS_VERSION}-${TARGET_ARCH}")"
   fi
   BLOB_STORAGE_SOURCE_IMAGE="$(lan_cache_ref "${BLOB_STORAGE_CACHE_NAME}" "${BLOB_STORAGE_CACHE_TAG_BASE}-${TARGET_ARCH}")"
-  POSTGRES_SOURCE_IMAGE="$(lan_cache_ref "${POSTGRES_CACHE_NAME}" "${POSTGRES_CACHE_TAG_BASE}-${TARGET_ARCH}")"
   BLOB_STORAGE_BINARY_URL=""
   BLOB_STORAGE_BINARY_SHA256=""
   if appliance_pack_wanted std-llm; then
@@ -2442,55 +2426,30 @@ else
 "
 fi
 
-TPF_FP_INPUTS=("${POSTGRES_SOURCE_IMAGE}" "${TARGET_ARCH}")
+TPF_FP_INPUTS=("${POSTGIS_SOURCE_IMAGE}" "${TARGET_ARCH}")
 set +e
-tpf_try_restore_oci "postgres" "${CODE_REPO_DIR}/.run/postgres-image.tar"
+tpf_try_restore_oci "postgis" "${CODE_REPO_DIR}/.run/postgis-image.tar"
 _tpf_pg_rc=$?
 set -e
 if [[ "${_tpf_pg_rc}" -eq 0 ]]; then
   POSTGRES_FREEZE_HIT=1
   sync_bundled_oci_reference_sidecar \
-    "${CODE_REPO_DIR}/.run/postgres-image.tar" \
-    "registry.local/postgres" >/dev/null
-  POSTGRES_PACKAGE_LINES="# third-party-freeze hit: postgres
-echo \"third-party-freeze: reusing PostgreSQL OCI archive\" >&2
+    "${CODE_REPO_DIR}/.run/postgis-image.tar" \
+    "registry.local/postgis" >/dev/null
+  POSTGRES_PACKAGE_LINES="# third-party-freeze hit: postgis
+echo \"third-party-freeze: reusing PostGIS OCI archive\" >&2
 "
 elif [[ "${_tpf_pg_rc}" -eq 2 ]]; then
   exit 2
 else
-  POSTGRES_PACKAGE_LINES="make package-postgresql-image-archive \\
+  POSTGRES_PACKAGE_LINES="make package-postgis-image-archive \\
   OUT_FILE=\"\${POSTGRES_IMAGE_OUT}\" \\
   REFERENCE_OUT_FILE=\"\${POSTGRES_IMAGE_REF_FILE}\" \\
-  POSTGRES_SOURCE_IMAGE=$(shell_quote "${POSTGRES_SOURCE_IMAGE}")
-"
-fi
-
-POSTGIS_PACKAGE_LINES=""
-POSTGIS_REQUIRED="${NEED_POSTGIS_IMAGE:-0}"
-if [[ "${NEED_POSTGIS_IMAGE:-0}" == "1" ]]; then
-  TPF_FP_INPUTS=("${POSTGIS_SOURCE_IMAGE}" "${TARGET_ARCH}")
-  set +e
-  tpf_try_restore_oci "postgis" "${CODE_REPO_DIR}/.run/postgis-image.tar"
-  _tpf_postgis_rc=$?
-  set -e
-  if [[ "${_tpf_postgis_rc}" -eq 0 ]]; then
-    POSTGIS_FREEZE_HIT=1
-    sync_bundled_oci_reference_sidecar \
-      "${CODE_REPO_DIR}/.run/postgis-image.tar" \
-      "registry.local/postgis" >/dev/null
-    POSTGIS_PACKAGE_LINES="# third-party-freeze hit: postgis
-echo \"third-party-freeze: reusing PostGIS OCI archive\" >&2
-"
-  elif [[ "${_tpf_postgis_rc}" -eq 2 ]]; then
-    exit 2
-  else
-    POSTGIS_PACKAGE_LINES="make package-postgis-image-archive \\
-  OUT_FILE=\"\${POSTGIS_IMAGE_OUT}\" \\
-  REFERENCE_OUT_FILE=\"\${POSTGIS_IMAGE_REF_FILE}\" \\
   POSTGIS_SOURCE_IMAGE=$(shell_quote "${POSTGIS_SOURCE_IMAGE}")
 "
-  fi
 fi
+POSTGIS_PACKAGE_LINES=""
+POSTGIS_REQUIRED=0
 
 if bool_true "${FREEZE_THIRD_PARTY_ONLY}"; then
   HOST_AGENTD_PACKAGE_LINES=""
@@ -2601,12 +2560,9 @@ ARCHIVE_RELEASE_INPUT_LINES=""
 # terminates the command.  When PostGIS is selected, append its two arguments
 # before the always-present host-package arguments so every variant remains a
 # single command.
+# The platform database image is the PostGIS archive passed as --postgres-image.
+# Do not also attach it as an extra OCI image.
 POSTGIS_ARCHIVE_ARG_LINES='  "${HOST_PACKAGES_ARGS[@]}" \'
-if [[ "${NEED_POSTGIS_IMAGE:-0}" == "1" ]]; then
-  POSTGIS_ARCHIVE_ARG_LINES='  --extra-oci-image "${POSTGIS_IMAGE_OUT}" \'
-  POSTGIS_ARCHIVE_ARG_LINES+=$'\n  --extra-oci-image-reference "${POSTGIS_IMAGE_REF}" \\'
-  POSTGIS_ARCHIVE_ARG_LINES+=$'\n  "${HOST_PACKAGES_ARGS[@]}" \\'
-fi
 if ! bool_true "${FREEZE_THIRD_PARTY_ONLY}"; then
   # Local assemble prefers the durable release-input directory (hardlinked OCI
   # archives). Skip the intermediate multi-GB release-input-*.tar.gz unless the
@@ -2670,8 +2626,8 @@ BLOB_STORAGE_IMAGE_OUT="/workspace/.run/blob-storage-image.tar"
 BLOB_STORAGE_IMAGE_REF_FILE="/workspace/.run/blob-storage-image.reference"
 MESSAGE_BROKER_IMAGE_OUT="/workspace/.run/message-broker-image.tar"
 MESSAGE_BROKER_IMAGE_REF_FILE="/workspace/.run/message-broker-image.reference"
-POSTGRES_IMAGE_OUT="/workspace/.run/postgres-image.tar"
-POSTGRES_IMAGE_REF_FILE="/workspace/.run/postgres-image.reference"
+POSTGRES_IMAGE_OUT="/workspace/.run/postgis-image.tar"
+POSTGRES_IMAGE_REF_FILE="/workspace/.run/postgis-image.reference"
 POSTGIS_IMAGE_OUT="/workspace/.run/postgis-image.tar"
 POSTGIS_IMAGE_REF_FILE="/workspace/.run/postgis-image.reference"
 POSTGIS_SOURCE_IMAGE=$(shell_quote "${POSTGIS_SOURCE_IMAGE}")
@@ -2793,14 +2749,7 @@ if tpf_active; then
       "registry.local/nats" >/dev/null || true
     tpf_store_oci "message-broker" "${CODE_REPO_DIR}/.run/message-broker-image.tar" || true
   fi
-  if [[ "${POSTGRES_FREEZE_HIT:-0}" != "1" && -f "${CODE_REPO_DIR}/.run/postgres-image.tar" ]]; then
-    TPF_FP_INPUTS=("${POSTGRES_SOURCE_IMAGE}" "${TARGET_ARCH}")
-    sync_bundled_oci_reference_sidecar \
-      "${CODE_REPO_DIR}/.run/postgres-image.tar" \
-      "registry.local/postgres" >/dev/null || true
-    tpf_store_oci "postgres" "${CODE_REPO_DIR}/.run/postgres-image.tar" || true
-  fi
-  if [[ "${NEED_POSTGIS_IMAGE:-0}" == "1" && "${POSTGIS_FREEZE_HIT:-0}" != "1" && -f "${CODE_REPO_DIR}/.run/postgis-image.tar" ]]; then
+  if [[ "${POSTGRES_FREEZE_HIT:-0}" != "1" && -f "${CODE_REPO_DIR}/.run/postgis-image.tar" ]]; then
     TPF_FP_INPUTS=("${POSTGIS_SOURCE_IMAGE}" "${TARGET_ARCH}")
     sync_bundled_oci_reference_sidecar \
       "${CODE_REPO_DIR}/.run/postgis-image.tar" \

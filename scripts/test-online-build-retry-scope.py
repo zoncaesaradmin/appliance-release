@@ -89,22 +89,24 @@ def main() -> None:
     if 'lan_cache_ref coredns "v${DNS_VERSION}-${TARGET_ARCH}"' not in text:
         raise AssertionError("offline CoreDNS must remain mapped to the LAN cache")
 
-    # Optional PostGIS arguments must share the same continued shell command
-    # as host-packages and deployment topology. Keep host-packages inside the
-    # generated argument block so an empty PostGIS selection cannot leave a
-    # blank physical line that terminates archive-release-input early.
+    # The platform database image is the PostGIS archive passed as
+    # --postgres-image. It must not also be attached as an extra OCI image.
+    # Host-packages stays inside the continued argument block so a blank line
+    # cannot terminate archive-release-input early.
     if "POSTGIS_ARCHIVE_ARG_LINES='  " + '"${HOST_PACKAGES_ARGS[@]}"' + " " + chr(92) not in text:
         raise AssertionError("host-packages must anchor the archive argument block")
-    if "POSTGIS_ARCHIVE_ARG_LINES+=$'\\n  " + '"${HOST_PACKAGES_ARGS[@]}"' + " " + chr(92) not in text:
-        raise AssertionError("PostGIS arguments must append host-packages contiguously")
+    if "POSTGIS_ARCHIVE_ARG_LINES+=" in text:
+        raise AssertionError("PostGIS must not be attached again as an extra OCI image")
     if '${POSTGIS_ARCHIVE_ARG_LINES}  "\\${HOST_PACKAGES_ARGS[@]}"' in text:
         raise AssertionError("archive arguments still append host-packages after a trailing backslash")
     if '${POSTGIS_ARCHIVE_ARG_LINES}\n  "\\${HOST_PACKAGES_ARGS[@]}"' in text:
         raise AssertionError("empty PostGIS argument block can terminate archive-release-input")
     if 'POSTGIS_ARCHIVE_ARG_LINES+=$\'\\n  --extra-oci-image-reference "\\${POSTGIS_IMAGE_REF}"' in text:
         raise AssertionError("POSTGIS image reference is escaped in the generated archive command")
-    if 'POSTGIS_ARCHIVE_ARG_LINES+=$\'\\n  --extra-oci-image-reference "${POSTGIS_IMAGE_REF}"' not in text:
-        raise AssertionError("POSTGIS image reference must expand inside the generated archive command")
+    if 'POSTGRES_IMAGE_OUT="/workspace/.run/postgis-image.tar"' not in text:
+        raise AssertionError("platform database archive must be the PostGIS image")
+    if '--postgres-image "\\${POSTGRES_IMAGE_OUT}"' not in text and '--postgres-image "${POSTGRES_IMAGE_OUT}"' not in text:
+        raise AssertionError("PostGIS archive must be passed as the platform database image")
 
     dns_pins = DNS_PINS.read_text(encoding="utf-8")
     if "UPSTREAM_IMAGE=docker.io/coredns/coredns:1.14.4" not in dns_pins:

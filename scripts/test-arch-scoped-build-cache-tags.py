@@ -28,7 +28,7 @@ BUNDLE = ROOT / "scripts" / "build-full-bundle.sh"
 REQUIRED_CACHE_TAG_BASE = {
     "dns": "CACHE_TAG_BASE",
     "message-broker": "CACHE_TAG_BASE",
-	"postgresql": "CACHE_TAG_BASE",
+	"postgis": "CACHE_TAG_BASE",
     "blob-storage": "CACHE_TAG_BASE",
     "inference": "CACHE_TAG_BASE",  # ollama; vLLM tags already encode arch
 }

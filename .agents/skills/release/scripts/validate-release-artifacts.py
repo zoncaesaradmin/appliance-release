@@ -853,17 +853,17 @@ def validate_postgres_image(
         return []
     artifact = require_artifact(artifacts, "postgresImage")
     image_ref = require_image_reference(artifact, "postgresImage")
-    if not re.fullmatch(r"registry\.local/postgres@sha256:[0-9a-f]{64}", image_ref):
+    if not re.fullmatch(r"registry\.local/postgis@sha256:[0-9a-f]{64}", image_ref):
         raise ValueError(
             "release-input artifacts.postgresImage.imageReference must be "
-            "registry.local/postgres@sha256:<64 lowercase hex>"
+            "registry.local/postgis@sha256:<64 lowercase hex>"
         )
     image_path = require_file_artifact(artifacts, "postgresImage", release_input_dir)
     require_oci_archive_reference_matches_content(image_path, image_ref, "postgresImage")
     index = load_oci_archive_index(image_path)
     annotation = ((index or {}).get("manifests") or [{}])[0].get("annotations") or {}
-    if annotation.get("org.opencontainers.image.ref.name") != "registry.local/postgres:bundled":
-        raise ValueError("postgresImage OCI archive annotation must be 'registry.local/postgres:bundled'")
+    if annotation.get("org.opencontainers.image.ref.name") != "registry.local/postgis:bundled":
+        raise ValueError("postgresImage OCI archive annotation must be 'registry.local/postgis:bundled'")
     bundle_path = f"oci-images/{image_path.name}"
     entry = require_bundle_entry(entries_by_path, bundle_path, "postgresImage")
     require_matching_bundle_digest(entry, artifact, bundle_path, "postgresImage")
