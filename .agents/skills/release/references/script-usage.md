@@ -448,9 +448,10 @@ export APPLIANCE_FIRST_ADMIN_PASSWORD='ins3965!'
 
 Secrets stay in the Mac shell; role YAMLs hold only non-secret settings.
 `--force-application-refresh` is an explicit in-place workload refresh: it
-selects `zonctl upgrade --application-only`, refreshing only the `ace-app-core`
-and `ace-apps` rollout releases. K3s, infrastructure Helm releases, host
-infrastructure, and persistent data are preserved; it never runs
+selects `zonctl upgrade --application-only`, refreshing the `ace-system`
+control-plane, `ace-app-core`, and `ace-apps` rollout releases. K3s,
+infrastructure Helm releases, host infrastructure, and persistent data are
+preserved; it never runs
 `zonctl uninstall` or `factory-reset`. It requires an existing valid
 embedded-etcd installation; a missing or invalid lifecycle receipt still fails
 closed. `report.final_ok: true` prints `OK run` after verification succeeds.
