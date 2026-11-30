@@ -465,7 +465,7 @@ def test_product_control_plane_identity_helpers() -> None:
     )
     assert result.returncode == 0, result.stderr
     lines = [line for line in result.stdout.splitlines() if line.strip()]
-    assert lines == ["ace-system", "controlplane"], result.stdout
+    assert lines == ["ace-control", "controlplane"], result.stdout
 
     with tempfile.TemporaryDirectory(prefix="install-identity-") as tmp:
         cfg = Path(tmp) / "install.yaml"

@@ -92,7 +92,7 @@ Notes:
   tunnel) or `traefik` (direct TLS). These origins are not derived from the
   internal FQDN.
 - Control-plane **namespace** and **deployment name** are product-fixed, not
-  install YAML: namespace `ace-system` (`zonctl` `defaultChartNamespace`) and
+  install YAML: namespace `ace-control` (`zonctl` `defaultChartNamespace`) and
   deployment `controlplane` (chart `appliance-control-plane` fullname /
   `app.kubernetes.io/name`). Do not set `install.kubernetes_namespace` or
   `install.control_plane_deployment` (rejected). Bootstrap scripts use the
@@ -448,7 +448,7 @@ export APPLIANCE_FIRST_ADMIN_PASSWORD='ins3965!'
 
 Secrets stay in the Mac shell; role YAMLs hold only non-secret settings.
 `--force-application-refresh` is an explicit in-place workload refresh: it
-selects `zonctl upgrade --application-only`, refreshing the `ace-system`
+selects `zonctl upgrade --application-only`, refreshing the `ace-control`
 control-plane, `ace-app-core`, and `ace-apps` rollout releases. K3s,
 infrastructure Helm releases, host infrastructure, and persistent data are
 preserved; it never runs

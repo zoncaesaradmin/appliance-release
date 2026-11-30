@@ -827,14 +827,14 @@ render_export_assignments_from_current_env() {
 }
 
 # Product-fixed control-plane identity (not operator install YAML).
-# Namespace:  appliance-ctl cmd/zonctl/main.go defaultChartNamespace = "ace-system"
+# Namespace:  appliance-ctl cmd/zonctl/main.go defaultChartNamespace = "ace-control"
 # Deployment: appliance-code deploy/charts/appliance-control-plane:
 #   templates/_helpers.tpl nameOverride|default "controlplane"
 #   chart_test.go controlPlaneDeploymentName
 #   selectorLabels app.kubernetes.io/name (same basename)
 # zonctl install/upgrade always use defaultChartNamespace; bootstrap scripts
 # must match so kubectl exec targets the product workload, not skill invention.
-PRODUCT_CONTROL_PLANE_NAMESPACE="ace-system"
+PRODUCT_CONTROL_PLANE_NAMESPACE="ace-control"
 PRODUCT_CONTROL_PLANE_DEPLOYMENT="controlplane"
 
 reject_removed_install_control_plane_identity_keys() {

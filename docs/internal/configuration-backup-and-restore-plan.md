@@ -270,7 +270,7 @@ for a complete recovery promise.
 ### Corrections discovered during implementation
 
 - The archive encryption key is control-plane-local. It must be generated in
-  the `ace-system` source Secret but **must not** be replicated to `ace-apps`,
+  the `ace-control` source Secret but **must not** be replicated to `ace-apps`,
   where no workload uses it. Replicate only shared session/signing/pepper
   material; this avoids needless secret distribution.
 - A portable archive cannot reuse the target-local archive key: another

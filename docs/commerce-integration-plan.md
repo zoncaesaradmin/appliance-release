@@ -51,7 +51,7 @@ source and contracts are promoted.
 ## Runtime layout
 
 ```text
-ace-system
+ace-control
   controlplane
 
 ace-infra
@@ -71,7 +71,7 @@ ace-apps
 ```
 
 Fresh installation applies these slices in dependency order: `ace-infra`, the
-control-plane slice in `ace-system`, `ace-app-core`, then `ace-apps`. The
+control-plane slice in `ace-control`, `ace-app-core`, then `ace-apps`. The
 application-core namespace is intentionally separate so shared application
 prerequisites can become ready before application-facing workloads start.
 
@@ -179,7 +179,7 @@ bundle, Git, command arguments, or logs.
 - Add fixed non-root identities, read-only root filesystems, and explicit
   writable paths.
 - Add application-service chart templates.
-- Map all development namespace/image names to `ace-system`, `ace-infra`,
+- Map all development namespace/image names to `ace-control`, `ace-infra`,
   `ace-apps`, and `registry.local`.
 - Keep the existing platform PostgreSQL deployment and isolate ordering tables
   under `ordering_*` names.

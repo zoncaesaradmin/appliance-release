@@ -21,7 +21,7 @@
 # because the hostPath database directory would deliberately survive.
 # --force-application-refresh selects the application-only coordinated upgrade
 # for an already-installed embedded-etcd appliance, even when the incoming
-# version and release ID match. It refreshes the ace-system control plane,
+# version and release ID match. It refreshes the ace-control control plane,
 # ace-app-core, and ace-apps rollout releases; it never uninstalls namespaces
 # or resets data.
 # Target needs no permanent env. Sudo for zonctl is non-interactive: Mac

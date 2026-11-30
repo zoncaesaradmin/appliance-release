@@ -12,7 +12,7 @@ Accept the base/free entitlement on the configured target host.
 Safe to rerun when licensing is already resolved.
 
 Control-plane namespace/deployment are product-fixed (not install YAML):
-  namespace=ace-system (zonctl defaultChartNamespace)
+  namespace=ace-control (zonctl defaultChartNamespace)
   deployment=controlplane (chart appliance-control-plane)
 
 Required:

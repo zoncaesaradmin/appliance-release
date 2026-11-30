@@ -88,7 +88,7 @@ service_config() {
       SERVICE_DIR=services/controlplane
       SERVICE_IMAGE_NAME=appliance-control-plane
       RUNTIME_IMAGE_NAME=appliance-control-plane
-      DEPLOY_NAMESPACE=ace-system
+      DEPLOY_NAMESPACE=ace-control
       DEPLOYMENT_NAME=controlplane
       CONTAINER_NAME=appliance-server
       ;;

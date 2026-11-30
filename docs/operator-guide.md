@@ -265,8 +265,8 @@ Common service log directories:
 Kubernetes-native access remains important:
 
 ```bash
-sudo kubectl -n ace-system logs deploy/controlplane
-sudo kubectl -n ace-system logs deploy/ui-server
+sudo kubectl -n ace-control logs deploy/controlplane
+sudo kubectl -n ace-control logs deploy/ui-server
 sudo journalctl -u k3s -f
 ```
 
