@@ -254,6 +254,10 @@ def test_run_install_patches_image_pull_and_dns() -> None:
     assert "target zonctl is too old for --clean-reinstall-preserve-data" in text
     assert "factory-reset --output json" in text
     assert "verified recovery set" in text
+    assert "RECOVERY_SET_TRANSFER_REMOTE" in text
+    assert "recovery-transfer-cleanup" in text
+    assert "target-clean-reinstall-recovery-finalize.log" in text
+    assert "mv --" in text
     assert "RECOVERY_CONFIGURATION_ENDPOINT" not in text
     assert "RECOVERY_CONFIGURATION_TOKEN_FILE" not in text
     assert "RECOVERY_CONFIGURATION_ARCHIVE_KEY_FILE" not in text
