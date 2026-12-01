@@ -243,8 +243,13 @@ def test_run_install_patches_image_pull_and_dns() -> None:
     assert 'EMBEDDED_ETCD_OPERATION="stage"' in text
     assert "--force-application-refresh" in text
     assert "--clean-reinstall-preserve-data" in text
-    assert "zonctl backup --output json" in text
+    assert "backup --output json" in text
     assert "--recovery-data-only" in text
+    assert "prepare_recovery_zonctl" in text
+    assert "stage_bundle_for_target" in text
+    assert "recovery-zonctl" in text
+    assert "signed bundle zonctl does not provide the clean-reinstall recovery capability" in text
+    assert "target zonctl is too old for --clean-reinstall-preserve-data" in text
     assert "factory-reset --output json" in text
     assert "verified recovery set" in text
     assert "RECOVERY_CONFIGURATION_ENDPOINT" not in text

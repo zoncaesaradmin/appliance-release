@@ -387,6 +387,55 @@ fi
 target_sudo_password="$(resolve_secret "APPLIANCE_TARGET_SUDO_PASSWORD" "Target host sudo password")"
 quoted_sudo_password="$(shell_quote "${target_sudo_password}")"
 
+bundle_staged="0"
+recovery_zonctl_path="/usr/local/bin/zonctl"
+
+stage_bundle_for_target() {
+  [[ "${BUNDLE_TRANSPORT}" == "devhost_scp" ]] || return 0
+  [[ "${bundle_staged}" == "1" ]] && return 0
+  log "copying validated bundle export to ${TARGET_HOST}:${REMOTE_BUNDLE_ROOT}/"
+  if ! stage_target_bundle_export "${BUNDLE_EXPORT_DIR}" "${TARGET_HOST}" "${REMOTE_BUNDLE_ROOT}" "${RELEASE_VERSION}" "${target_sudo_password}"; then
+    cleanup_target_bundle_export "${TARGET_HOST}" "${REMOTE_BUNDLE_ROOT}" "${target_sudo_password}" >/dev/null 2>&1 || true
+    fail "could not copy validated bundle export to ${TARGET_HOST}"
+  fi
+  bundle_staged="1"
+  trap 'if [[ "${bundle_staged:-0}" == 1 ]]; then cleanup_target_bundle_export "${TARGET_HOST}" "${REMOTE_BUNDLE_ROOT}" "${target_sudo_password}" >/dev/null 2>&1 || true; fi' EXIT
+}
+
+prepare_recovery_zonctl() {
+  [[ "${BUNDLE_TRANSPORT}" == "devhost_scp" ]] || return 0
+  stage_bundle_for_target
+
+  local foundation_archive_local=""
+  local foundation_archive_count=""
+  local foundation_archive_name=""
+  local foundation_dirname=""
+  local remote_archive=""
+  local remote_tool_dir=""
+  local remote_tool=""
+  local prepare_cmd=""
+
+  foundation_archive_count="$(find "${BUNDLE_EXPORT_DIR}" -maxdepth 1 -type f -name '*-foundation-*.tar.gz' -print | wc -l | tr -d '[:space:]')"
+  [[ "${foundation_archive_count}" == "1" ]] || fail "devhost_scp requires exactly one foundation pack archive for recovery compatibility"
+  foundation_archive_local="$(find "${BUNDLE_EXPORT_DIR}" -maxdepth 1 -type f -name '*-foundation-*.tar.gz' -print | LC_ALL=C sort | sed -n '1p')"
+  foundation_archive_name="${foundation_archive_local##*/}"
+  foundation_dirname="appliance-${RELEASE_VERSION}-foundation"
+  remote_archive="${REMOTE_BUNDLE_ROOT}/appliance/${RELEASE_VERSION}/${foundation_archive_name}"
+  remote_tool_dir="${REMOTE_BUNDLE_ROOT}/recovery-zonctl"
+  remote_tool="${remote_tool_dir}/zonctl"
+  prepare_cmd="set -euo pipefail
+test -f $(shell_quote "${remote_archive}")
+mkdir -p $(shell_quote "${remote_tool_dir}")
+tar -C $(shell_quote "${remote_tool_dir}") -xzf $(shell_quote "${remote_archive}") --strip-components=1 $(shell_quote "${foundation_dirname}/zonctl") $(shell_quote "${foundation_dirname}/bin/zonctl-real")
+chmod 0755 $(shell_quote "${remote_tool}") $(shell_quote "${remote_tool_dir}/bin/zonctl-real")
+test -x $(shell_quote "${remote_tool}")
+$(shell_quote "${remote_tool}") backup --help | grep -F -- '--recovery-data-only' >/dev/null"
+  if ! run_ssh_captured "${TARGET_BOOTSTRAP_HOST}" "${RUN_DIR}/logs/target-clean-reinstall-zonctl-stage.log" "${prepare_cmd}"; then
+    fail "signed bundle zonctl does not provide the clean-reinstall recovery capability"
+  fi
+  recovery_zonctl_path="${remote_tool}"
+}
+
 run_clean_reinstall_recovery() {
   [[ -n "${TARGET_INSTALLED_VERSION}" ]] || fail "--clean-reinstall-preserve-data requires an existing installed embedded-etcd receipt"
   [[ "${TARGET_INSTALLED_VERSION}" == "${RELEASE_VERSION}" ]] || fail "--clean-reinstall-preserve-data requires the incoming bundle version (${RELEASE_VERSION}) to match the installed version (${TARGET_INSTALLED_VERSION}); use a normal coordinated upgrade for a version change"
@@ -394,11 +443,23 @@ run_clean_reinstall_recovery() {
   mkdir -p "${RECOVERY_SET_LOCAL}"
   chmod 0700 "${RECOVERY_SET_LOCAL}"
   log "creating and verifying a PostgreSQL/blob recovery set before reset"
+  if [[ "${BUNDLE_TRANSPORT}" == "devhost_scp" ]]; then
+    # The target may still have a zonctl from a release predating
+    # --recovery-data-only. Use the already validated, signed foundation pack
+    # that this run will install, without replacing the target's command yet.
+    prepare_recovery_zonctl
+  else
+    recovery_capability_cmd="set -euo pipefail
+printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' /usr/local/bin/zonctl backup --help | grep -F -- '--recovery-data-only' >/dev/null"
+    if ! run_ssh_captured "${TARGET_BOOTSTRAP_HOST}" "${RUN_DIR}/logs/target-clean-reinstall-zonctl-capability.log" "${recovery_capability_cmd}"; then
+      fail "target zonctl is too old for --clean-reinstall-preserve-data; run a normal signed upgrade first"
+    fi
+  fi
   scp -q "${CLUSTER_INVENTORY_LOCAL}" "${TARGET_BOOTSTRAP_HOST}:${CLUSTER_INVENTORY_REMOTE}"
   recovery_backup_cmd="set -euo pipefail
 printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' install -d -m 0700 -o root -g root $(shell_quote "$(dirname "${RECOVERY_SET_REMOTE}")")
 if printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' test -e $(shell_quote "${RECOVERY_SET_REMOTE}"); then echo 'clean reinstall recovery destination already exists' >&2; exit 2; fi
-printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' /usr/local/bin/zonctl backup --output json --node-name $(shell_quote "${BOOTSTRAP_NODE_NAME}") --cluster-inventory $(shell_quote "${CLUSTER_INVENTORY_REMOTE}") --recovery-set $(shell_quote "${RECOVERY_SET_REMOTE}") --recovery-data-only
+printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' $(shell_quote "${recovery_zonctl_path}") backup --output json --node-name $(shell_quote "${BOOTSTRAP_NODE_NAME}") --cluster-inventory $(shell_quote "${CLUSTER_INVENTORY_REMOTE}") --recovery-set $(shell_quote "${RECOVERY_SET_REMOTE}") --recovery-data-only
 printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' chown -R \"\$(id -un):\$(id -gn)\" $(shell_quote "${RECOVERY_SET_REMOTE}")
 chmod -R u=rwX,go= $(shell_quote "${RECOVERY_SET_REMOTE}")"
   if ! run_ssh_captured "${TARGET_BOOTSTRAP_HOST}" "${RUN_DIR}/logs/target-clean-reinstall-recovery.log" "${recovery_backup_cmd}"; then
@@ -516,16 +577,7 @@ else
   fi
 fi
 
-bundle_staged="0"
-if [[ "${BUNDLE_TRANSPORT}" == "devhost_scp" ]]; then
-  log "copying validated bundle export to ${TARGET_HOST}:${REMOTE_BUNDLE_ROOT}/"
-  if ! stage_target_bundle_export "${BUNDLE_EXPORT_DIR}" "${TARGET_HOST}" "${REMOTE_BUNDLE_ROOT}" "${RELEASE_VERSION}" "${target_sudo_password}"; then
-    cleanup_target_bundle_export "${TARGET_HOST}" "${REMOTE_BUNDLE_ROOT}" "${target_sudo_password}" >/dev/null 2>&1 || true
-    fail "could not copy validated bundle export to ${TARGET_HOST}"
-  fi
-  bundle_staged="1"
-  trap 'if [[ "${bundle_staged:-0}" == 1 ]]; then cleanup_target_bundle_export "${TARGET_HOST}" "${REMOTE_BUNDLE_ROOT}" "${target_sudo_password}" >/dev/null 2>&1 || true; fi' EXIT
-fi
+stage_bundle_for_target
 
 # Fully concrete remote command: no permanent target env; sudo auth from this job only.
 image_pull_exports=""
