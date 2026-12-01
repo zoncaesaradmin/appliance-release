@@ -248,6 +248,8 @@ def test_run_install_patches_image_pull_and_dns() -> None:
     assert "prepare_recovery_zonctl" in text
     assert "stage_bundle_for_target" in text
     assert "recovery-zonctl" in text
+    assert "help_output=" in text
+    assert "backup --help 2>&1 || true" in text
     assert "signed bundle zonctl does not provide the clean-reinstall recovery capability" in text
     assert "target zonctl is too old for --clean-reinstall-preserve-data" in text
     assert "factory-reset --output json" in text
