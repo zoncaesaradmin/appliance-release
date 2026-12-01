@@ -360,6 +360,7 @@ RECOVERY_RUN_ID="$(basename "${RUN_DIR}" | tr -cd 'A-Za-z0-9._-')"
 [[ -n "${RECOVERY_RUN_ID}" ]] || fail "could not derive a safe recovery run identifier"
 RECOVERY_SET_LOCAL="${RUN_DIR}/recovery-set"
 RECOVERY_SET_REMOTE="/var/lib/zon/recovery/clean-reinstall-${RELEASE_VERSION}-${RECOVERY_RUN_ID}"
+RECOVERY_SET_PARENT_REMOTE="$(dirname "${RECOVERY_SET_REMOTE}")"
 
 log "target-host=${TARGET_HOST} cluster-kind=${TARGET_CLUSTER_KIND} advertised-node=${BOOTSTRAP_NODE_NAME}"
 log "bundle-transport=${BUNDLE_TRANSPORT}"
@@ -459,15 +460,26 @@ printf '%s\\n' \"\$help_output\" | grep -F -- 'recovery-data-only' >/dev/null"
   fi
   scp -q "${CLUSTER_INVENTORY_LOCAL}" "${TARGET_BOOTSTRAP_HOST}:${CLUSTER_INVENTORY_REMOTE}"
   recovery_backup_cmd="set -euo pipefail
-printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' install -d -m 0700 -o root -g root $(shell_quote "$(dirname "${RECOVERY_SET_REMOTE}")")
+printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' install -d -m 0700 -o root -g root $(shell_quote "${RECOVERY_SET_PARENT_REMOTE}")
 if printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' test -e $(shell_quote "${RECOVERY_SET_REMOTE}"); then echo 'clean reinstall recovery destination already exists' >&2; exit 2; fi
 printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' $(shell_quote "${recovery_zonctl_path}") backup --output json --node-name $(shell_quote "${BOOTSTRAP_NODE_NAME}") --cluster-inventory $(shell_quote "${CLUSTER_INVENTORY_REMOTE}") --recovery-set $(shell_quote "${RECOVERY_SET_REMOTE}") --recovery-data-only
 printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' chown -R \"\$(id -un):\$(id -gn)\" $(shell_quote "${RECOVERY_SET_REMOTE}")
-chmod -R u=rwX,go= $(shell_quote "${RECOVERY_SET_REMOTE}")"
+printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' chmod -R u=rwX,go= $(shell_quote "${RECOVERY_SET_REMOTE}")
+# Keep the recovery directory itself root-only except for the short transfer
+# window. The set is owned by the SSH user so scp can copy it without running
+# a privileged remote command.
+printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' chmod 0711 $(shell_quote "${RECOVERY_SET_PARENT_REMOTE}")"
   if ! run_ssh_captured "${TARGET_BOOTSTRAP_HOST}" "${RUN_DIR}/logs/target-clean-reinstall-recovery.log" "${recovery_backup_cmd}"; then
+    run_ssh_captured "${TARGET_BOOTSTRAP_HOST}" "${RUN_DIR}/logs/target-clean-reinstall-recovery-permission-cleanup.log" "printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' chmod 0700 $(shell_quote "${RECOVERY_SET_PARENT_REMOTE}")" >/dev/null 2>&1 || true
     fail "could not create the verified target recovery set; no reset was attempted"
   fi
-  scp -q -r "${TARGET_BOOTSTRAP_HOST}:${RECOVERY_SET_REMOTE}/." "${RECOVERY_SET_LOCAL}/"
+  if ! scp -q -r "${TARGET_BOOTSTRAP_HOST}:${RECOVERY_SET_REMOTE}/." "${RECOVERY_SET_LOCAL}/"; then
+    run_ssh_captured "${TARGET_BOOTSTRAP_HOST}" "${RUN_DIR}/logs/target-clean-reinstall-recovery-permission-cleanup.log" "printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' chmod 0700 $(shell_quote "${RECOVERY_SET_PARENT_REMOTE}")" >/dev/null 2>&1 || true
+    fail "could not copy the verified target recovery set; no reset was attempted"
+  fi
+  if ! run_ssh_captured "${TARGET_BOOTSTRAP_HOST}" "${RUN_DIR}/logs/target-clean-reinstall-recovery-permission-cleanup.log" "printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' chmod 0700 $(shell_quote "${RECOVERY_SET_PARENT_REMOTE}")"; then
+    fail "could not restore target recovery directory permissions; no reset was attempted"
+  fi
   [[ -f "${RECOVERY_SET_LOCAL}/manifest.json" ]] || fail "target recovery set copy is missing manifest.json; no reset was attempted"
   snapshot_newline_list "${TARGET_PEER_SERVER_ALIASES:-}" recovery_peers
   for alias in "${recovery_peers[@]:-}" "${TARGET_BOOTSTRAP_HOST}"; do
