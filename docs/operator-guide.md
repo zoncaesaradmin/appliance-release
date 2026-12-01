@@ -216,6 +216,24 @@ sudo zonctl factory-reset \
   --output text
 ```
 
+For a clean reinstall that preserves declared appliance data, use the release
+runner's explicit recovery-backed option instead of invoking `factory-reset`
+manually:
+
+```bash
+bash .agents/skills/release/scripts/run-release-from-devhost.sh \
+  --config ~/ec2-devhost.yaml \
+  --build-publish-config ~/ec2-build-publish.yaml \
+  --install-config ~/ec2-install.yaml \
+  --clean-reinstall-preserve-data
+```
+
+No additional install settings are required. The runner automatically creates
+and verifies a PostgreSQL/blob recovery set, then resets the embedded-etcd
+hosts and restores that data during signed bundle finalization. This is a
+destructive reset followed by verified restore; it is not a promise that the
+underlying storage is never temporarily erased.
+
 The retired `--wipe-workspaces` option is no longer accepted by the new
 `zonctl`; legacy `/data/zon/workspaces` data is left in place.
 

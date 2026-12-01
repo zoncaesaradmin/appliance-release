@@ -76,8 +76,13 @@ Notes:
   `--config`, `--build-publish-config`, and `--install-config`; add
   `--force-application-refresh` only when an already-installed embedded-etcd
   appliance must reapply the signed workload images even though the bundle
-  version and release ID are unchanged. Stage selection is by which paths you
-  pass (no `build_flow.skip` / `install.skip`). After
+  version and release ID are unchanged. Add
+  `--clean-reinstall-preserve-data` only for an explicit same-version clean
+  reinstall: it verifies a recovery set, resets the existing embedded-etcd
+  hosts, reinstalls the signed bundle, and restores the database, blob storage,
+  and desired platform data. It takes no additional install configuration and
+  is mutually exclusive with application refresh. Stage selection is by which
+  paths you pass (no `build_flow.skip` / `install.skip`). After
   public install, `install.bootstrap_admin` / `install.enable_default_license`
   and verify stages run; `report.final_ok` prints `OK run`.
 - Host mDNS and Wi-Fi AP packages are always in the signed bundle and staged
@@ -307,6 +312,7 @@ This script:
 
 - reads the target's durable installed receipt before choosing the lifecycle
   operation; it never runs `zonctl uninstall` or `factory-reset` automatically
+  unless the explicit `--clean-reinstall-preserve-data` workflow was selected
 - starts a fresh stage/install when no installed receipt exists
 - resumes stage/finalize idempotently when the installed release version and
   release ID match the incoming bundle
@@ -455,6 +461,20 @@ Helm releases, host infrastructure, and persistent data are preserved; it never 
 `zonctl uninstall` or `factory-reset`. It requires an existing valid
 embedded-etcd installation; a missing or invalid lifecycle receipt still fails
 closed. `report.final_ok: true` prints `OK run` after verification succeeds.
+
+`--clean-reinstall-preserve-data` is the explicit recovery-backed clean
+reinstall path. It requires the incoming bundle version to match the installed
+version, calls `zonctl backup --recovery-set --recovery-data-only` against the
+healthy embedded-etcd inventory, and automatically captures PostgreSQL and
+blob-storage data. It then uses the existing destructive `factory-reset`
+mechanism on each host with that verified set. Finalization uses
+`--bootstrap-mode restore-recovery-set` and verifies the signed bundle,
+database image, database artifact, and blob artifact before restoring them. If
+backup or verification fails, no reset is attempted. If reset or reinstall
+fails, the recovery set remains in the run directory and on the targets for
+recovery. This protects the declared development data through a verified
+backup/restore sequence; it does not mean the underlying storage is never
+temporarily reset.
 
 Before the remote build starts, the live path checks the local
 `appliance-release`, `appliance-code`, and `appliance-ctl` repos and fails

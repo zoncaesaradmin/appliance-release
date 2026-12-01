@@ -15,6 +15,10 @@ This helper is run by the signed embedded-etcd release coordinator only. It
 requires an inventory-bound EMBEDDED_ETCD_OPERATION of `stage`, `upgrade`, or
 `finalize`. Upgrade preserves K3s and persistent data and is only admitted by
 zonctl when the signed K3s version is unchanged and the cluster is healthy.
+For an explicitly requested clean reinstall, `finalize` may additionally use
+BOOTSTRAP_MODE=restore-recovery-set with a verified recovery set. The
+coordinator has already created that recovery set before resetting the hosts;
+zonctl restores the PostgreSQL database and blob storage during finalization.
 When APPLICATION_ONLY_REFRESH=1, zonctl refreshes only the ace-app-core and
 ace-apps rollout releases; infrastructure and host components are untouched.
 
@@ -116,6 +120,10 @@ GEO_SNAPSHOT_BUCKET="${GEO_SNAPSHOT_BUCKET:-}"
 GEO_SNAPSHOT_REGION="${GEO_SNAPSHOT_REGION:-}"
 GEO_SNAPSHOT_PREFIX="${GEO_SNAPSHOT_PREFIX:-}"
 GEO_SNAPSHOT_CREDENTIALS_FILE="${GEO_SNAPSHOT_CREDENTIALS_FILE:-}"
+BOOTSTRAP_MODE="${BOOTSTRAP_MODE:-fresh}"
+RECOVERY_SET_PATH="${RECOVERY_SET_PATH:-}"
+CONFIGURATION_ARCHIVE_KEY_FILE="${CONFIGURATION_ARCHIVE_KEY_FILE:-}"
+CONFIRM="${CONFIRM:-}"
 # Coordinated embedded-etcd install mode. These are deliberately patched only
 # by the release runner: the signed bundle selects the topology and zonctl
 # verifies the inventory before mutation. Empty is rejected.
@@ -223,6 +231,21 @@ fi
 if [[ "${EMBEDDED_ETCD_OPERATION}" != "stage" && "${EMBEDDED_ETCD_OPERATION}" != "upgrade" && "${EMBEDDED_ETCD_OPERATION}" != "finalize" ]]; then
   echo "install-release: this product requires EMBEDDED_ETCD_OPERATION=stage, upgrade, or finalize from the embedded-etcd release coordinator" >&2
   exit 2
+fi
+if [[ "${BOOTSTRAP_MODE}" != "fresh" && "${BOOTSTRAP_MODE}" != "restore-recovery-set" ]]; then
+  echo "install-release: BOOTSTRAP_MODE must be fresh or restore-recovery-set" >&2
+  exit 2
+fi
+if [[ "${BOOTSTRAP_MODE}" == "restore-recovery-set" ]]; then
+  if [[ "${EMBEDDED_ETCD_OPERATION}" != "finalize" ]]; then
+    echo "install-release: BOOTSTRAP_MODE=restore-recovery-set requires EMBEDDED_ETCD_OPERATION=finalize" >&2
+    exit 2
+  fi
+  require_nonempty "RECOVERY_SET_PATH" "${RECOVERY_SET_PATH}"
+  if [[ "${CONFIRM}" != "restore-recovery-set" ]]; then
+    echo "install-release: CONFIRM=restore-recovery-set is required for recovery restore" >&2
+    exit 2
+  fi
 fi
 if [[ "${APPLICATION_ONLY_REFRESH}" != "0" && "${APPLICATION_ONLY_REFRESH}" != "1" ]]; then
   echo "install-release: APPLICATION_ONLY_REFRESH must be 0 or 1" >&2
@@ -867,6 +890,17 @@ case "${EMBEDDED_ETCD_OPERATION}" in
     require_nonempty "CLUSTER_INVENTORY_FILE" "${CLUSTER_INVENTORY_FILE}"
     [[ -f "${CLUSTER_INVENTORY_FILE}" ]] || { echo "install-release: cluster inventory is not a file: ${CLUSTER_INVENTORY_FILE}" >&2; exit 2; }
     finalize_args=(cluster-finalize "${lifecycle_args[@]}" --cluster-inventory "${CLUSTER_INVENTORY_FILE}")
+    if [[ "${BOOTSTRAP_MODE}" == "restore-recovery-set" ]]; then
+      finalize_args+=(
+        --bootstrap-mode restore-recovery-set
+        --recovery-set "${RECOVERY_SET_PATH}"
+        --confirm restore-recovery-set
+        --acknowledge-data-loss
+      )
+      if [[ -n "${CONFIGURATION_ARCHIVE_KEY_FILE}" ]]; then
+        finalize_args+=(--configuration-archive-key-file "${CONFIGURATION_ARCHIVE_KEY_FILE}")
+      fi
+    fi
     echo "[5/5] Finalizing the embedded-etcd Kubernetes substrate."
     if capture_zonctl_step "${install_stdout}" "${install_stderr}" "" "${zonctl_sudo[@]}" "${ZONCTL}" "${finalize_args[@]}"; then
       echo "[5/5] Embedded-etcd appliance finalization completed."

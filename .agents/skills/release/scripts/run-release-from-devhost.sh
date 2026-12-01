@@ -21,7 +21,8 @@ usage: run-release-from-devhost.sh \
   --config PATH \
   [--build-publish-config PATH] \
   [--install-config PATH] \
-  [--force-application-refresh]
+  [--force-application-refresh] \
+  [--clean-reinstall-preserve-data]
 
 Export on this Mac as needed:
   DEV_*                          build/publish + bundle download URLs
@@ -43,6 +44,13 @@ Export on this Mac as needed:
                             application-owned Deployments are restarted;
                             K3s, infrastructure, and persistent data are
                             preserved.
+  --clean-reinstall-preserve-data
+                          → create and verify a recovery set, reset the
+                            existing embedded-etcd hosts, reinstall K3s and
+                            the complete signed bundle, then restore the
+                            PostgreSQL database and blob storage.
+                            Recovery inputs are created internally; never uses
+                            --force-data-loss.
 
 Examples:
   full e2e:   … --config … --build-publish-config … --install-config …
@@ -59,6 +67,7 @@ DEVHOST_CONFIG=""
 BUILD_PUBLISH_CONFIG=""
 INSTALL_CONFIG=""
 FORCE_APPLICATION_REFRESH="false"
+CLEAN_REINSTALL_PRESERVE_DATA="false"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -76,6 +85,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --force-application-refresh)
       FORCE_APPLICATION_REFRESH="true"
+      shift 1
+      ;;
+    --clean-reinstall-preserve-data)
+      CLEAN_REINSTALL_PRESERVE_DATA="true"
       shift 1
       ;;
     --help|-h)
@@ -97,6 +110,12 @@ if [[ -n "${INSTALL_CONFIG}" && -z "${BUILD_PUBLISH_CONFIG}" ]]; then
 fi
 if bool_true "${FORCE_APPLICATION_REFRESH}" && [[ -z "${INSTALL_CONFIG}" ]]; then
   fail "--force-application-refresh requires --install-config"
+fi
+if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}" && [[ -z "${INSTALL_CONFIG}" ]]; then
+  fail "--clean-reinstall-preserve-data requires --install-config"
+fi
+if bool_true "${FORCE_APPLICATION_REFRESH}" && bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then
+  fail "--force-application-refresh and --clean-reinstall-preserve-data are mutually exclusive"
 fi
 
 DEVHOST_CONFIG="$(require_config_path "${DEVHOST_CONFIG}")"
@@ -170,6 +189,9 @@ if [[ -n "${INSTALL_CONFIG}" ]]; then
   if bool_true "${FORCE_APPLICATION_REFRESH}"; then
     install_args+=(--force-application-refresh)
   fi
+  if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then
+    install_args+=(--clean-reinstall-preserve-data)
+  fi
   bash "${SCRIPT_DIR}/run-install-via-public-helper-on-target.sh" "${install_args[@]}"
 
   INSTALL_OPERATION="stage"
@@ -205,11 +227,16 @@ PY
   # bootstrap finalization have passed. Bootstrap product accounts/licenses
   # after that gate, never against the incomplete first server.
   log "── clusterStageFinalize (embedded etcd: one or three active servers)"
-  bash "${SCRIPT_DIR}/join-cluster-nodes-from-devhost.sh" \
+  cluster_finalize_args=( \
     --config "${DEVHOST_CONFIG}" \
     --build-publish-config "${BUILD_PUBLISH_CONFIG}" \
     --install-config "${INSTALL_CONFIG}" \
     --run-dir "${RUN_DIR}"
+  )
+  if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then
+    cluster_finalize_args+=(--clean-reinstall-preserve-data)
+  fi
+  bash "${SCRIPT_DIR}/join-cluster-nodes-from-devhost.sh" "${cluster_finalize_args[@]}"
 
   fi
 

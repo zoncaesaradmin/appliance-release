@@ -15,7 +15,8 @@ usage() {
 usage: join-cluster-nodes-from-devhost.sh \
   --config PATH \
   --build-publish-config PATH \
-  --install-config PATH
+  --install-config PATH \
+  [--clean-reinstall-preserve-data]
 
 Stages the two peers of the required three-active-server product topology,
 then runs its signed Kubernetes/etcd finalization gate.
@@ -26,6 +27,7 @@ DEVHOST_CONFIG=""
 BUILD_PUBLISH_CONFIG=""
 INSTALL_CONFIG=""
 RUN_DIR=""
+CLEAN_REINSTALL_PRESERVE_DATA="false"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -45,6 +47,10 @@ while [[ $# -gt 0 ]]; do
       RUN_DIR="${2:-}"
       shift 2
       ;;
+    --clean-reinstall-preserve-data)
+      CLEAN_REINSTALL_PRESERVE_DATA="true"
+      shift 1
+      ;;
     --help|-h)
       usage
       exit 0
@@ -58,6 +64,9 @@ done
 [[ -n "${DEVHOST_CONFIG}" ]] || fail "requires --config PATH"
 [[ -n "${BUILD_PUBLISH_CONFIG}" ]] || fail "requires --build-publish-config PATH"
 [[ -n "${INSTALL_CONFIG}" ]] || fail "requires --install-config PATH"
+if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}" && [[ -z "${INSTALL_CONFIG}" ]]; then
+  fail "--clean-reinstall-preserve-data requires --install-config"
+fi
 
 DEVHOST_CONFIG="$(require_config_path "${DEVHOST_CONFIG}")"
 BUILD_PUBLISH_CONFIG="$(require_config_path "${BUILD_PUBLISH_CONFIG}")"
@@ -223,6 +232,9 @@ fi
 LOCAL_HELPER="$(skill_release_repo_root "${SCRIPT_DIR}")/scripts/install-release.sh"
 [[ -f "${LOCAL_HELPER}" ]] || fail "local install helper missing: ${LOCAL_HELPER}"
 SCRIPT_PATH="/tmp/install-release-${RELEASE_VERSION}.sh"
+RECOVERY_RUN_ID="$(basename "${RUN_DIR}" | tr -cd 'A-Za-z0-9._-')"
+[[ -n "${RECOVERY_RUN_ID}" ]] || fail "could not derive a safe recovery run identifier"
+RECOVERY_SET_REMOTE="/var/lib/zon/recovery/clean-reinstall-${RELEASE_VERSION}-${RECOVERY_RUN_ID}"
 
 target_sudo_password="$(resolve_secret "APPLIANCE_TARGET_SUDO_PASSWORD" "Target host sudo password")"
 quoted_sudo_password="$(shell_quote "${target_sudo_password}")"
@@ -238,7 +250,7 @@ run_embedded_etcd_flow() {
 	local inventory_remote="/tmp/appliance-embedded-etcd-inventory-${RELEASE_VERSION}.json"
   local bootstrap_node bootstrap_zonctl bootstrap_release_dir enrollment_remote enrollment_local fingerprint alias node_name
   local enroll_log stage_log finalize_log chmod_log remote_cmd helper_env node_helper_env enrollment_file_q
-  local runtime_remote token_remote tls_cert_remote tls_key_remote secret_cleanup peer_cleanup
+  local runtime_remote token_remote tls_cert_remote tls_key_remote secret_cleanup peer_cleanup recovery_cleanup
   local -a peers=()
 
 	write_embedded_etcd_inventory "${inventory_local}"
@@ -372,11 +384,20 @@ run_embedded_etcd_flow() {
 	if [[ "${BUNDLE_TRANSPORT}" == "devhost_scp" ]]; then
 	  secret_cleanup+="printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' rm -rf -- $(shell_quote "${REMOTE_BUNDLE_ROOT}"); "
 	fi
+	if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then
+	  helper_env="$(append_env_assignments "${helper_env}" BOOTSTRAP_MODE restore-recovery-set RECOVERY_SET_PATH "${RECOVERY_SET_REMOTE}" CONFIRM restore-recovery-set)"
+	  recovery_cleanup="printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' rm -rf -- $(shell_quote "${RECOVERY_SET_REMOTE}")"
+	fi
 	helper_env="$(append_env_assignments "${helper_env}" NODE_NAME "${bootstrap_node}" EMBEDDED_ETCD_OPERATION finalize CLUSTER_INVENTORY_FILE "${inventory_remote}")"
   remote_cmd="set -euo pipefail; trap \"${secret_cleanup}\" EXIT; chmod +x $(shell_quote "${SCRIPT_PATH}"); printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' env ${helper_env} bash $(shell_quote "${SCRIPT_PATH}") --appliance-name $(shell_quote "${APPLIANCE_NAME}") --appliance-profile $(shell_quote "${APPLIANCE_PROFILE}")"
   log "finalizing embedded-etcd Kubernetes substrate on ${TARGET_BOOTSTRAP_HOST}"
   if ! run_ssh_logged "${TARGET_BOOTSTRAP_HOST}" "${finalize_log}" "${remote_cmd}"; then
     fail "embedded-etcd finalization failed; see ${finalize_log}"
+  fi
+  if [[ -n "${recovery_cleanup}" ]]; then
+    if ! run_ssh_captured "${TARGET_BOOTSTRAP_HOST}" "${RUN_DIR}/logs/target-clean-reinstall-recovery-cleanup.log" "set -euo pipefail; ${recovery_cleanup}"; then
+      fail "clean reinstall completed but the temporary recovery set could not be removed from ${TARGET_BOOTSTRAP_HOST}"
+    fi
   fi
   if [[ "${BUNDLE_TRANSPORT}" == "devhost_scp" ]]; then
     if ! cleanup_target_bundle_export "${TARGET_BOOTSTRAP_HOST}" "${REMOTE_BUNDLE_ROOT}" "${target_sudo_password}" >/dev/null 2>&1; then

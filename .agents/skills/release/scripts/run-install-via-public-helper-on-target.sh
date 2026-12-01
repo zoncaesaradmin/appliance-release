@@ -16,9 +16,9 @@
 # wiring cannot silently lag a stale published copy.
 #
 # The target receipt selects fresh stage/resume or the coordinated upgrade
-# path; this helper never factory-resets an existing installation. A
-# data-preserving uninstall cannot be followed by a fresh PostgreSQL bootstrap
-# because the hostPath database directory would deliberately survive.
+# path. The sole reset exception is the explicit
+# --clean-reinstall-preserve-data workflow, which creates and verifies a
+# recovery set before resetting the embedded-etcd hosts.
 # --force-application-refresh selects the application-only coordinated upgrade
 # for an already-installed embedded-etcd appliance, even when the incoming
 # version and release ID match. It refreshes every application-owned
@@ -39,7 +39,8 @@ usage: run-install-via-public-helper-on-target.sh \
   --config PATH \
   --build-publish-config PATH \
   --install-config PATH \
-  [--force-application-refresh]
+  [--force-application-refresh] \
+  [--clean-reinstall-preserve-data]
 
 The devhost prepares bundle access, identity/profile, and optional
 install.image_pull_registry / dns_zone / additional_tls_sans_csv /
@@ -76,6 +77,7 @@ BUILD_PUBLISH_CONFIG=""
 INSTALL_CONFIG=""
 RUN_DIR=""
 FORCE_APPLICATION_REFRESH="false"
+CLEAN_REINSTALL_PRESERVE_DATA="false"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -99,6 +101,10 @@ while [[ $# -gt 0 ]]; do
       FORCE_APPLICATION_REFRESH="true"
       shift 1
       ;;
+    --clean-reinstall-preserve-data)
+      CLEAN_REINSTALL_PRESERVE_DATA="true"
+      shift 1
+      ;;
     --force-adopt)
       fail "--force-adopt is not supported for the embedded-etcd product; use the explicit migration workflow"
       ;;
@@ -115,6 +121,9 @@ done
 [[ -n "${DEVHOST_CONFIG}" ]] || fail "requires --config PATH"
 [[ -n "${BUILD_PUBLISH_CONFIG}" ]] || fail "requires --build-publish-config PATH"
 [[ -n "${INSTALL_CONFIG}" ]] || fail "requires --install-config PATH"
+if bool_true "${FORCE_APPLICATION_REFRESH}" && bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then
+  fail "--force-application-refresh and --clean-reinstall-preserve-data are mutually exclusive"
+fi
 
 DEVHOST_CONFIG="$(require_config_path "${DEVHOST_CONFIG}")"
 BUILD_PUBLISH_CONFIG="$(require_config_path "${BUILD_PUBLISH_CONFIG}")"
@@ -233,7 +242,6 @@ if mode & 0o077:
     raise SystemExit(f"protected install file must not be group/world accessible (mode {mode:04o})")
 PY
 done
-
 resolve_install_extra_tls_sans "${INSTALL_CONFIG}"
 append_cluster_alias_tls_sans
 
@@ -348,6 +356,10 @@ EMBEDDED_ETCD_OPERATION="stage"
 CLUSTER_INVENTORY_LOCAL="${RUN_DIR}/metadata/embedded-etcd-inventory.json"
 CLUSTER_INVENTORY_REMOTE="/tmp/appliance-embedded-etcd-inventory-${RELEASE_VERSION}.json"
 write_embedded_etcd_inventory "${CLUSTER_INVENTORY_LOCAL}"
+RECOVERY_RUN_ID="$(basename "${RUN_DIR}" | tr -cd 'A-Za-z0-9._-')"
+[[ -n "${RECOVERY_RUN_ID}" ]] || fail "could not derive a safe recovery run identifier"
+RECOVERY_SET_LOCAL="${RUN_DIR}/recovery-set"
+RECOVERY_SET_REMOTE="/var/lib/zon/recovery/clean-reinstall-${RELEASE_VERSION}-${RECOVERY_RUN_ID}"
 
 log "target-host=${TARGET_HOST} cluster-kind=${TARGET_CLUSTER_KIND} advertised-node=${BOOTSTRAP_NODE_NAME}"
 log "bundle-transport=${BUNDLE_TRANSPORT}"
@@ -374,6 +386,50 @@ fi
 
 target_sudo_password="$(resolve_secret "APPLIANCE_TARGET_SUDO_PASSWORD" "Target host sudo password")"
 quoted_sudo_password="$(shell_quote "${target_sudo_password}")"
+
+run_clean_reinstall_recovery() {
+  [[ -n "${TARGET_INSTALLED_VERSION}" ]] || fail "--clean-reinstall-preserve-data requires an existing installed embedded-etcd receipt"
+  [[ "${TARGET_INSTALLED_VERSION}" == "${RELEASE_VERSION}" ]] || fail "--clean-reinstall-preserve-data requires the incoming bundle version (${RELEASE_VERSION}) to match the installed version (${TARGET_INSTALLED_VERSION}); use a normal coordinated upgrade for a version change"
+  [[ ! -e "${RECOVERY_SET_LOCAL}" ]] || fail "recovery-set destination already exists: ${RECOVERY_SET_LOCAL}"
+  mkdir -p "${RECOVERY_SET_LOCAL}"
+  chmod 0700 "${RECOVERY_SET_LOCAL}"
+  log "creating and verifying a PostgreSQL/blob recovery set before reset"
+  scp -q "${CLUSTER_INVENTORY_LOCAL}" "${TARGET_BOOTSTRAP_HOST}:${CLUSTER_INVENTORY_REMOTE}"
+  recovery_backup_cmd="set -euo pipefail
+printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' install -d -m 0700 -o root -g root $(shell_quote "$(dirname "${RECOVERY_SET_REMOTE}")")
+if printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' test -e $(shell_quote "${RECOVERY_SET_REMOTE}"); then echo 'clean reinstall recovery destination already exists' >&2; exit 2; fi
+printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' /usr/local/bin/zonctl backup --output json --node-name $(shell_quote "${BOOTSTRAP_NODE_NAME}") --cluster-inventory $(shell_quote "${CLUSTER_INVENTORY_REMOTE}") --recovery-set $(shell_quote "${RECOVERY_SET_REMOTE}") --recovery-data-only
+printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' chown -R \"\$(id -un):\$(id -gn)\" $(shell_quote "${RECOVERY_SET_REMOTE}")
+chmod -R u=rwX,go= $(shell_quote "${RECOVERY_SET_REMOTE}")"
+  if ! run_ssh_captured "${TARGET_BOOTSTRAP_HOST}" "${RUN_DIR}/logs/target-clean-reinstall-recovery.log" "${recovery_backup_cmd}"; then
+    fail "could not create the verified target recovery set; no reset was attempted"
+  fi
+  scp -q -r "${TARGET_BOOTSTRAP_HOST}:${RECOVERY_SET_REMOTE}/." "${RECOVERY_SET_LOCAL}/"
+  [[ -f "${RECOVERY_SET_LOCAL}/manifest.json" ]] || fail "target recovery set copy is missing manifest.json; no reset was attempted"
+  snapshot_newline_list "${TARGET_PEER_SERVER_ALIASES:-}" recovery_peers
+  for alias in "${recovery_peers[@]:-}" "${TARGET_BOOTSTRAP_HOST}"; do
+    [[ -n "${alias}" ]] || continue
+    node_name="$(target_node_name_for_alias "${alias}")"
+    if [[ "${alias}" != "${TARGET_BOOTSTRAP_HOST}" ]]; then
+      stage_remote="/tmp/zon-recovery-set-${RELEASE_VERSION}-${RECOVERY_RUN_ID}"
+      copy_prepare_cmd="set -euo pipefail; test ! -e $(shell_quote "${RECOVERY_SET_REMOTE}"); mkdir -p $(shell_quote "${stage_remote}")"
+      if ! run_ssh_captured "${alias}" "${RUN_DIR}/logs/target-clean-reinstall-copy-${node_name}.log" "${copy_prepare_cmd}"; then
+        fail "could not prepare recovery-set staging on ${alias}"
+      fi
+      scp -q -r "${RECOVERY_SET_LOCAL}/." "${alias}:${stage_remote}/"
+      copy_finalize_cmd="set -euo pipefail; printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' install -d -m 0700 -o root -g root $(shell_quote "$(dirname "${RECOVERY_SET_REMOTE}")"); printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' mv -- $(shell_quote "${stage_remote}") $(shell_quote "${RECOVERY_SET_REMOTE}"); printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' chown -R \"\$(id -un):\$(id -gn)\" $(shell_quote "${RECOVERY_SET_REMOTE}"); printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' chmod -R u=rwX,go= $(shell_quote "${RECOVERY_SET_REMOTE}")"
+      if ! run_ssh_captured "${alias}" "${RUN_DIR}/logs/target-clean-reinstall-copy-finalize-${node_name}.log" "${copy_finalize_cmd}"; then
+        fail "could not install recovery set on ${alias}"
+      fi
+    fi
+    log "resetting ${alias} after verified recovery set creation"
+    reset_cmd="set -euo pipefail; printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' /usr/local/bin/zonctl factory-reset --output json --confirm clean-reinstall-preserve-data --acknowledge-data-loss --recovery-set $(shell_quote "${RECOVERY_SET_REMOTE}")"
+    if ! run_ssh_captured "${alias}" "${RUN_DIR}/logs/target-clean-reinstall-reset-${node_name}.log" "${reset_cmd}"; then
+      fail "clean reinstall reset failed on ${alias}; the verified recovery set remains available at ${RECOVERY_SET_REMOTE}"
+    fi
+  done
+  log "verified recovery set captured at ${RECOVERY_SET_LOCAL}; continuing with clean embedded-etcd staging"
+}
 
 # Read only the durable receipt to select the lifecycle path. The signed
 # zonctl bundle remains authoritative for ownership and compatibility checks.
@@ -408,7 +464,11 @@ PY
 )"
   TARGET_INSTALLED_VERSION="${target_installed_version}"
   TARGET_INSTALLED_RELEASE_ID="${target_installed_release_id}"
-  if bool_true "${FORCE_APPLICATION_REFRESH}" && [[ -n "${target_installed_version}" ]]; then
+  if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then
+    run_clean_reinstall_recovery
+    EMBEDDED_ETCD_OPERATION="stage"
+    APPLICATION_ONLY_REFRESH="0"
+  elif bool_true "${FORCE_APPLICATION_REFRESH}" && [[ -n "${target_installed_version}" ]]; then
     EMBEDDED_ETCD_OPERATION="upgrade"
     APPLICATION_ONLY_REFRESH="1"
     log "application refresh requested for installed release ${target_installed_version}; selecting coordinated workload upgrade (K3s and persistent data are preserved)"
@@ -427,6 +487,9 @@ PY
     fi
   fi
 else
+  if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then
+    fail "could not read the target installed receipt; clean reinstall stopped before any reset"
+  fi
   EMBEDDED_ETCD_OPERATION="stage"
   APPLICATION_ONLY_REFRESH="0"
 fi

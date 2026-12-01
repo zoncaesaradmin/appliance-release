@@ -188,6 +188,23 @@ def test_install_release_has_explicit_embedded_etcd_lifecycle_modes() -> None:
         assert want in text, want
 
 
+def test_install_release_wires_recovery_restore_finalization() -> None:
+    text = INSTALL_HELPER.read_text(encoding="utf-8")
+    for want in (
+        'BOOTSTRAP_MODE="${BOOTSTRAP_MODE:-fresh}"',
+        'RECOVERY_SET_PATH="${RECOVERY_SET_PATH:-}"',
+        'CONFIGURATION_ARCHIVE_KEY_FILE="${CONFIGURATION_ARCHIVE_KEY_FILE:-}"',
+        'CONFIRM="${CONFIRM:-}"',
+        "BOOTSTRAP_MODE=restore-recovery-set",
+        "--bootstrap-mode restore-recovery-set",
+        "--recovery-set",
+        "--configuration-archive-key-file",
+        "--confirm restore-recovery-set",
+        "--acknowledge-data-loss",
+    ):
+        assert want in text, want
+
+
 def test_install_release_has_no_legacy_single_host_or_join_path() -> None:
     text = INSTALL_HELPER.read_text(encoding="utf-8")
     assert "requires EMBEDDED_ETCD_OPERATION=stage, upgrade, or finalize" in text
@@ -225,6 +242,14 @@ def test_run_install_patches_image_pull_and_dns() -> None:
     assert "require_embedded_etcd_product_targets" in text
     assert 'EMBEDDED_ETCD_OPERATION="stage"' in text
     assert "--force-application-refresh" in text
+    assert "--clean-reinstall-preserve-data" in text
+    assert "zonctl backup --output json" in text
+    assert "--recovery-data-only" in text
+    assert "factory-reset --output json" in text
+    assert "verified recovery set" in text
+    assert "RECOVERY_CONFIGURATION_ENDPOINT" not in text
+    assert "RECOVERY_CONFIGURATION_TOKEN_FILE" not in text
+    assert "RECOVERY_CONFIGURATION_ARCHIVE_KEY_FILE" not in text
     assert "application refresh requested for installed release" in text
     assert 'APPLICATION_ONLY_REFRESH="1"' in text
     assert 'set_assign(text, \\\"APPLICATION_ONLY_REFRESH\\\"' in text

@@ -32,11 +32,16 @@
 # ============================================================================
 
 install:
-  # Existing targets are never factory-reset by the release runner. A missing
+  # Existing targets are never reset by the release runner unless the explicit
+  # --clean-reinstall-preserve-data command-line option is supplied. A missing
   # receipt is staged/finalized; the same release resumes idempotently; a
   # different release uses the coordinated same-K3s workload upgrade and
   # preserves namespaces/PVCs. Unsupported K3s/topology/ownership changes
   # fail closed and require a separately qualified migration.
+  #
+  # The clean-reinstall-preserve-data option requires no extra install
+  # settings. It creates a verified PostgreSQL/blob recovery set internally
+  # before the destructive reset and restores it during finalization.
   bootstrap_admin: true
   enable_default_license: true
 
