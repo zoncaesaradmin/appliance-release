@@ -430,7 +430,7 @@ tar -C $(shell_quote "${remote_tool_dir}") -xzf $(shell_quote "${remote_archive}
 chmod 0755 $(shell_quote "${remote_tool}") $(shell_quote "${remote_tool_dir}/bin/zonctl-real")
 test -x $(shell_quote "${remote_tool}")
 help_output=\"\$($(shell_quote "${remote_tool}") backup --help 2>&1 || true)\"
-printf '%s\\n' \"\$help_output\" | grep -F -- '--recovery-data-only' >/dev/null"
+printf '%s\\n' \"\$help_output\" | grep -F -- 'recovery-data-only' >/dev/null"
   if ! run_ssh_captured "${TARGET_BOOTSTRAP_HOST}" "${RUN_DIR}/logs/target-clean-reinstall-zonctl-stage.log" "${prepare_cmd}"; then
     fail "signed bundle zonctl does not provide the clean-reinstall recovery capability"
   fi
@@ -452,7 +452,7 @@ run_clean_reinstall_recovery() {
   else
     recovery_capability_cmd="set -euo pipefail
 help_output=\"\$(printf '%s\\\\n' ${quoted_sudo_password} | sudo -S -p '' /usr/local/bin/zonctl backup --help 2>&1 || true)\"
-printf '%s\\n' \"\$help_output\" | grep -F -- '--recovery-data-only' >/dev/null"
+printf '%s\\n' \"\$help_output\" | grep -F -- 'recovery-data-only' >/dev/null"
     if ! run_ssh_captured "${TARGET_BOOTSTRAP_HOST}" "${RUN_DIR}/logs/target-clean-reinstall-zonctl-capability.log" "${recovery_capability_cmd}"; then
       fail "target zonctl is too old for --clean-reinstall-preserve-data; run a normal signed upgrade first"
     fi
