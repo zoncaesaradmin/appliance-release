@@ -39,9 +39,10 @@ Export on this Mac as needed:
   --force-application-refresh
                           → force an installed embedded-etcd target through
                             the signed zonctl upgrade path, even when the
-                            bundle version and release ID match. K3s is not
-                            replaced when its signed version is unchanged;
-                            persistent data is preserved.
+                            bundle version and release ID match. All
+                            application-owned Deployments are restarted;
+                            K3s, infrastructure, and persistent data are
+                            preserved.
 
 Examples:
   full e2e:   … --config … --build-publish-config … --install-config …
