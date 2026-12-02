@@ -607,7 +607,11 @@ probe_server_https_target() {
   local ip="$2"
   if bool_true "${TARGET_REMOTE_ADDRESS_DISCOVERY:-false}"; then
     local code=""
-    code="$(ssh -q -T -n "${alias}" 'curl -ksS -o /dev/null -w "%{http_code}" --connect-timeout 8 --max-time 15 https://127.0.0.1/' 2>/dev/null || true)"
+    # Traefik is exposed on the node address, not on loopback. The K3s API
+    # probe intentionally uses loopback, but applying that assumption to the
+    # ingress probe makes cloud verification fail even when the public and
+    # private node addresses serve HTTPS correctly.
+    code="$(ssh -q -T -n "${alias}" "curl -ksS -o /dev/null -w '%{http_code}' --connect-timeout 8 --max-time 15 $(shell_quote "https://${ip}/")" 2>/dev/null || true)"
     [[ "${code}" =~ ^(200|301|302|401|403)$ ]]
     return
   fi
@@ -1640,7 +1644,7 @@ PY
 expand_legacy_ui_home_command_for_spa() {
   local command="$1"
   local legacy_markers="Zon Appliance|Sign in to continue|Appliance status|Create first administrator"
-  local spa_markers="Appliance Control Plane UI|appliance-controlplane-ui|/src/main.tsx|/assets/index-"
+  local spa_markers="Appliance Control Plane UI|appliance-controlplane-ui|/src/main.tsx|/assets/index-|/assets/main-"
   if [[ "${command}" == *"${legacy_markers}"* ]]; then
     command="${command//${legacy_markers}/${legacy_markers}|${spa_markers}}"
   fi
