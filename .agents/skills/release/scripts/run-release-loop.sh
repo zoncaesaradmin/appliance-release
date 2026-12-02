@@ -99,11 +99,17 @@ run_release() {
   if bool_true "$CLEAN_REINSTALL_PRESERVE_DATA"; then
     args+=(--clean-reinstall-preserve-data)
   fi
+  # Keep the complete release run outside all three repositories.  The commit
+  # helper runs `make clean` in every checkout before each retry, and those
+  # clean targets intentionally remove repository-local .run directories.
+  local attempt_run_dir="${RUN_DIR}/attempt-${ATTEMPT}/release-run"
   if [[ -n "${REUSE_BUILD_RUN_DIR:-}" ]]; then
-    RELEASE_REUSE_BUILD_RUN_DIR="${REUSE_BUILD_RUN_DIR}" \
+    RELEASE_RUN_DIR="${attempt_run_dir}" \
+      RELEASE_REUSE_BUILD_RUN_DIR="${REUSE_BUILD_RUN_DIR}" \
       run_logged "$log_path" bash "$RELEASE_RUNNER" "${args[@]}"
   else
-    run_logged "$log_path" bash "$RELEASE_RUNNER" "${args[@]}"
+    RELEASE_RUN_DIR="${attempt_run_dir}" \
+      run_logged "$log_path" bash "$RELEASE_RUNNER" "${args[@]}"
   fi
 }
 
@@ -131,7 +137,7 @@ reusable_build_run_dir() {
   [[ -f "$log_path" ]] || return 1
   grep -Fq '── install' "$log_path" || return 1
   local candidate=""
-  candidate="$(awk -F= '/run-dir=/{value=$2} END {print value}' "$log_path")"
+  candidate="$(awk -F= '/run-dir=/{value=$2} END {print value}' "$log_path" | tr -d '\r')"
   [[ -n "$candidate" ]] || return 1
   [[ -f "$candidate/metadata/build-publish.json" ]] || return 1
   if [[ "$(resolve_install_bundle_transport "$INSTALL_CONFIG")" == "devhost_scp" ]]; then

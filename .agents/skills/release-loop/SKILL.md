@@ -50,6 +50,11 @@ continued optional arguments, applies the narrow local source repair, and
 retries through the normal commit step. Other failures stop with their logs;
 the agent/operator fixes the source and reruns this same command.
 
+The loop stores its attempt directories under
+`$HOME/.run/appliance-release-loop/<run-id>`, outside all three repositories.
+This also keeps the collected signed bundle available when the commit helper
+runs each repository's `make clean` before a retry.
+
 Retries are bounded by three attempts in the tracked wrapper. A repair hook
 must not push: the existing `appliance-three-repo-commit` helper owns review,
 commit, and push. The loop never blindly repeats an unchanged deployment; a

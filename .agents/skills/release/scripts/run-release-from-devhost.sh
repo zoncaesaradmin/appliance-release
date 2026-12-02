@@ -66,6 +66,10 @@ run_release_from_devhost() {
 DEVHOST_CONFIG=""
 BUILD_PUBLISH_CONFIG=""
 INSTALL_CONFIG=""
+# Internal orchestration override.  The release loop keeps its run artifacts
+# outside the repositories because the three-repo commit helper runs `make
+# clean` in each checkout between attempts.
+RELEASE_RUN_DIR="${RELEASE_RUN_DIR:-}"
 REUSE_BUILD_RUN_DIR="${RELEASE_REUSE_BUILD_RUN_DIR:-}"
 FORCE_APPLICATION_REFRESH="false"
 CLEAN_REINSTALL_PRESERVE_DATA="false"
@@ -138,14 +142,15 @@ fi
 
 if [[ -n "${REUSE_BUILD_RUN_DIR}" ]]; then
   [[ "${REUSE_BUILD_RUN_DIR}" == /* ]] || fail "RELEASE_REUSE_BUILD_RUN_DIR must be an absolute path"
-  reuse_run_root="$(appliance_release_run_root_from_run_dir "${REUSE_BUILD_RUN_DIR}" || true)"
-  [[ -n "${reuse_run_root}" ]] || fail "RELEASE_REUSE_BUILD_RUN_DIR must be under .run/appliance-release"
   [[ -d "${REUSE_BUILD_RUN_DIR}" ]] || fail "reusable build run directory not found: ${REUSE_BUILD_RUN_DIR}"
   [[ -f "${REUSE_BUILD_RUN_DIR}/metadata/build-publish.json" ]] || fail "reusable build run is missing build metadata: ${REUSE_BUILD_RUN_DIR}"
   if [[ "$(resolve_install_bundle_transport "${INSTALL_CONFIG}")" == "devhost_scp" ]]; then
     [[ -d "${REUSE_BUILD_RUN_DIR}/artifacts/export" ]] || fail "reusable build run is missing collected bundle export: ${REUSE_BUILD_RUN_DIR}/artifacts/export"
   fi
   RUN_DIR="${REUSE_BUILD_RUN_DIR}"
+elif [[ -n "${RELEASE_RUN_DIR}" ]]; then
+  [[ "${RELEASE_RUN_DIR}" == /* ]] || fail "RELEASE_RUN_DIR must be an absolute path"
+  RUN_DIR="${RELEASE_RUN_DIR}"
 else
   RUN_DIR="$(config_get_optional "${DEVHOST_CONFIG}" "report.run_dir" || true)"
 fi

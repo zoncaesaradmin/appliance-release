@@ -141,6 +141,10 @@ def test_install_retry_reuses_build_artifacts() -> None:
     assert "same signed bundle" in loop_text
     assert "reusing previously verified build/publish artifacts" in runner_text
     assert "buildPublish: skipped (reusing existing build/publish artifacts)" in runner_text
+    assert 'RELEASE_RUN_DIR="${attempt_run_dir}"' in loop_text
+    assert 'RELEASE_RUN_DIR="${RELEASE_RUN_DIR:-}"' in runner_text
+    assert "outside all three repositories" in loop_text
+    assert "make clean" in loop_text
 
 
 if __name__ == "__main__":
