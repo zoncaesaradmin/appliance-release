@@ -18,7 +18,9 @@
 # The target receipt selects fresh stage/resume or the coordinated upgrade
 # path. The sole reset exception is the explicit
 # --clean-reinstall-preserve-data workflow, which creates and verifies a
-# recovery set before resetting the embedded-etcd hosts.
+# recovery set before resetting the embedded-etcd hosts. If finalization
+# fails after that reset, a later run reuses the newest complete pending set
+# instead of requiring an installed receipt that the reset intentionally removed.
 # --force-application-refresh selects the application-only coordinated upgrade
 # for an already-installed embedded-etcd appliance, even when the incoming
 # version and release ID match. It refreshes every application-owned
@@ -362,6 +364,7 @@ RECOVERY_SET_LOCAL="${RUN_DIR}/recovery-set"
 RECOVERY_SET_REMOTE="/var/lib/zon/recovery/clean-reinstall-${RELEASE_VERSION}-${RECOVERY_RUN_ID}"
 RECOVERY_SET_TRANSFER_REMOTE="/tmp/zon-recovery-set-${RELEASE_VERSION}-${RECOVERY_RUN_ID}"
 RECOVERY_SET_PARENT_REMOTE="$(dirname "${RECOVERY_SET_REMOTE}")"
+CLEAN_REINSTALL_RECOVERY_METADATA="${RUN_DIR}/metadata/clean-reinstall-recovery.json"
 
 log "target-host=${TARGET_HOST} cluster-kind=${TARGET_CLUSTER_KIND} advertised-node=${BOOTSTRAP_NODE_NAME}"
 log "bundle-transport=${BUNDLE_TRANSPORT}"
@@ -439,8 +442,88 @@ printf '%s\\n' \"\$help_output\" | grep -F -- 'recovery-data-only' >/dev/null"
   recovery_zonctl_path="${remote_tool}"
 }
 
+discover_pending_clean_recovery() {
+  # Directory names are only a candidate index. The manifest, every declared
+  # checksum, and the copied installed receipt must all agree before a retry
+  # can reuse a recovery set.
+  local pending_recovery_log="${RUN_DIR}/logs/target-clean-reinstall-recovery-discovery.log"
+  local recovery_discovery_python=""
+  local release_version_q=""
+  local pending_recovery_cmd=""
+  local pending_recovery_path=""
+  recovery_discovery_python='import hashlib,json,pathlib,sys
+v=sys.argv[1]
+root=pathlib.Path("/var/lib/zon/recovery")
+def digest(path):
+    h=hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda:f.read(1024*1024),b""):
+            h.update(chunk)
+    return h.hexdigest()
+def valid(path):
+    try:
+        manifest=json.loads((path/"manifest.json").read_text(encoding="utf-8"))
+        if manifest.get("format")!="zon.recovery-set/v1" or manifest.get("platformVersion")!=v:
+            return False
+        entries=[manifest["database"]]+manifest.get("artifacts",[])
+        if manifest.get("configurationArchive"):
+            entries.append({"path":manifest["configurationArchive"],"sha256":manifest.get("configurationSha256","")})
+        for entry in entries:
+            relative=pathlib.PurePosixPath(str(entry.get("path", "")))
+            if not entry.get("path") or relative.is_absolute() or ".." in relative.parts:
+                return False
+            artifact=path.joinpath(*relative.parts)
+            if artifact.is_symlink() or not artifact.is_file() or digest(artifact)!=entry.get("sha256"):
+                return False
+        receipt=json.loads((path/"installed-state.json").read_text(encoding="utf-8"))
+        return receipt.get("installedVersion")==v
+    except (OSError,KeyError,TypeError,ValueError):
+        return False
+candidates=[path for path in root.glob("clean-reinstall-"+v+"-*") if path.is_dir() and valid(path)]
+print(max(candidates,key=lambda path:path.name) if candidates else "")'
+  release_version_q="$(shell_quote "${RELEASE_VERSION}")"
+  pending_recovery_cmd="set -euo pipefail
+printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' python3 -c $(shell_quote "${recovery_discovery_python}") ${release_version_q}"
+  if run_ssh_captured "${TARGET_BOOTSTRAP_HOST}" "${pending_recovery_log}" "${pending_recovery_cmd}"; then
+    pending_recovery_path="$(awk 'NF { value=$0 } END { print value }' "${pending_recovery_log}")"
+  fi
+  if [[ "${pending_recovery_path}" == "/var/lib/zon/recovery/clean-reinstall-${RELEASE_VERSION}-"* ]]; then
+    RECOVERY_SET_REMOTE="${pending_recovery_path}"
+    python3 - "${CLEAN_REINSTALL_RECOVERY_METADATA}" "${RELEASE_VERSION}" "${RECOVERY_SET_REMOTE}" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+out_path, release_version, recovery_path = sys.argv[1:]
+Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+Path(out_path).write_text(
+    json.dumps(
+        {
+            "mode": "resume-pending-recovery-set",
+            "releaseVersion": release_version,
+            "remotePath": recovery_path,
+        },
+        indent=2,
+        sort_keys=True,
+    )
+    + "\n",
+    encoding="utf-8",
+)
+PY
+    log "resuming pending clean-reinstall recovery set at ${RECOVERY_SET_REMOTE}; no second backup or reset will be attempted"
+    return 0
+  fi
+  return 1
+}
+
 run_clean_reinstall_recovery() {
-  [[ -n "${TARGET_INSTALLED_VERSION}" ]] || fail "--clean-reinstall-preserve-data requires an existing installed embedded-etcd receipt"
+  # Prefer a complete protected recovery set whenever one exists. This makes
+  # retries deterministic even if the prior run removed installed-state before
+  # failing during coordinated finalization.
+  if discover_pending_clean_recovery; then
+    return 0
+  fi
+  [[ -n "${TARGET_INSTALLED_VERSION}" ]] || fail "--clean-reinstall-preserve-data requires an existing installed embedded-etcd receipt or a complete pending recovery set from a prior failed clean reinstall"
   [[ "${TARGET_INSTALLED_VERSION}" == "${RELEASE_VERSION}" ]] || fail "--clean-reinstall-preserve-data requires the incoming bundle version (${RELEASE_VERSION}) to match the installed version (${TARGET_INSTALLED_VERSION}); use a normal coordinated upgrade for a version change"
   [[ ! -e "${RECOVERY_SET_LOCAL}" ]] || fail "recovery-set destination already exists: ${RECOVERY_SET_LOCAL}"
   mkdir -p "${RECOVERY_SET_LOCAL}"

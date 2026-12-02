@@ -235,6 +235,28 @@ SCRIPT_PATH="/tmp/install-release-${RELEASE_VERSION}.sh"
 RECOVERY_RUN_ID="$(basename "${RUN_DIR}" | tr -cd 'A-Za-z0-9._-')"
 [[ -n "${RECOVERY_RUN_ID}" ]] || fail "could not derive a safe recovery run identifier"
 RECOVERY_SET_REMOTE="/var/lib/zon/recovery/clean-reinstall-${RELEASE_VERSION}-${RECOVERY_RUN_ID}"
+if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}" && [[ -f "${RUN_DIR}/metadata/clean-reinstall-recovery.json" ]]; then
+  resumed_recovery_path="$(python3 - "${RUN_DIR}/metadata/clean-reinstall-recovery.json" "${RELEASE_VERSION}" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+try:
+    data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+except (OSError, ValueError):
+    data = {}
+if data.get("mode") != "resume-pending-recovery-set" or data.get("releaseVersion") != sys.argv[2]:
+    print("")
+else:
+    print(str(data.get("remotePath", "") or "").strip())
+PY
+)"
+  if [[ "${resumed_recovery_path}" != "/var/lib/zon/recovery/clean-reinstall-${RELEASE_VERSION}-"* ]]; then
+    fail "clean reinstall recovery metadata contains an invalid target path"
+  fi
+  RECOVERY_SET_REMOTE="${resumed_recovery_path}"
+  log "using pending clean-reinstall recovery set ${RECOVERY_SET_REMOTE}"
+fi
 
 target_sudo_password="$(resolve_secret "APPLIANCE_TARGET_SUDO_PASSWORD" "Target host sudo password")"
 quoted_sudo_password="$(shell_quote "${target_sudo_password}")"
@@ -250,7 +272,7 @@ run_embedded_etcd_flow() {
 	local inventory_remote="/tmp/appliance-embedded-etcd-inventory-${RELEASE_VERSION}.json"
   local bootstrap_node bootstrap_zonctl bootstrap_release_dir enrollment_remote enrollment_local fingerprint alias node_name
   local enroll_log stage_log finalize_log chmod_log remote_cmd helper_env node_helper_env enrollment_file_q
-  local runtime_remote token_remote tls_cert_remote tls_key_remote secret_cleanup peer_cleanup recovery_cleanup
+  local runtime_remote token_remote tls_cert_remote tls_key_remote secret_cleanup peer_cleanup
   local -a peers=()
 
 	write_embedded_etcd_inventory "${inventory_local}"
@@ -386,7 +408,6 @@ run_embedded_etcd_flow() {
 	fi
 	if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then
 	  helper_env="$(append_env_assignments "${helper_env}" BOOTSTRAP_MODE restore-recovery-set RECOVERY_SET_PATH "${RECOVERY_SET_REMOTE}" CONFIRM restore-recovery-set)"
-	  recovery_cleanup="printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' rm -rf -- $(shell_quote "${RECOVERY_SET_REMOTE}")"
 	fi
 	helper_env="$(append_env_assignments "${helper_env}" NODE_NAME "${bootstrap_node}" EMBEDDED_ETCD_OPERATION finalize CLUSTER_INVENTORY_FILE "${inventory_remote}")"
   remote_cmd="set -euo pipefail; trap \"${secret_cleanup}\" EXIT; chmod +x $(shell_quote "${SCRIPT_PATH}"); printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' env ${helper_env} bash $(shell_quote "${SCRIPT_PATH}") --appliance-name $(shell_quote "${APPLIANCE_NAME}") --appliance-profile $(shell_quote "${APPLIANCE_PROFILE}")"
@@ -394,10 +415,18 @@ run_embedded_etcd_flow() {
   if ! run_ssh_logged "${TARGET_BOOTSTRAP_HOST}" "${finalize_log}" "${remote_cmd}"; then
     fail "embedded-etcd finalization failed; see ${finalize_log}"
   fi
-  if [[ -n "${recovery_cleanup}" ]]; then
-    if ! run_ssh_captured "${TARGET_BOOTSTRAP_HOST}" "${RUN_DIR}/logs/target-clean-reinstall-recovery-cleanup.log" "set -euo pipefail; ${recovery_cleanup}"; then
-      fail "clean reinstall completed but the temporary recovery set could not be removed from ${TARGET_BOOTSTRAP_HOST}"
-    fi
+  if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then
+    # The recovery set is copied to every embedded-etcd server before reset so
+    # a member can be recovered locally if the coordinated operation stops.
+    # Once bootstrap finalization succeeds, remove the temporary copy from
+    # every server rather than leaving stale protected artifacts on peers.
+    for alias in "${peers[@]:-}" "${TARGET_BOOTSTRAP_HOST}"; do
+      [[ -n "${alias}" ]] || continue
+      node_name="$(target_node_name_for_alias "${alias}")"
+      if ! run_ssh_captured "${alias}" "${RUN_DIR}/logs/target-clean-reinstall-recovery-cleanup-${node_name}.log" "set -euo pipefail; printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' rm -rf -- $(shell_quote "${RECOVERY_SET_REMOTE}")"; then
+        fail "clean reinstall completed but the temporary recovery set could not be removed from ${alias}"
+      fi
+    done
   fi
   if [[ "${BUNDLE_TRANSPORT}" == "devhost_scp" ]]; then
     if ! cleanup_target_bundle_export "${TARGET_BOOTSTRAP_HOST}" "${REMOTE_BUNDLE_ROOT}" "${target_sudo_password}" >/dev/null 2>&1; then

@@ -252,11 +252,21 @@ def test_run_install_patches_image_pull_and_dns() -> None:
     assert "backup --help 2>&1 || true" in text
     assert "signed bundle zonctl does not provide the clean-reinstall recovery capability" in text
     assert "target zonctl is too old for --clean-reinstall-preserve-data" in text
+    assert "complete pending recovery set from a prior failed clean reinstall" in text
+    assert "target-clean-reinstall-recovery-discovery.log" in text
+    assert '"mode": "resume-pending-recovery-set"' in text
+    assert "clean-reinstall-recovery.json" in text
     assert "factory-reset --output json" in text
     assert "verified recovery set" in text
     assert "RECOVERY_SET_TRANSFER_REMOTE" in text
     assert "recovery-transfer-cleanup" in text
     assert "target-clean-reinstall-recovery-finalize.log" in text
+    join_text = (SCRIPT_DIR / "join-cluster-nodes-from-devhost.sh").read_text(encoding="utf-8")
+    assert "using pending clean-reinstall recovery set" in join_text
+    assert "clean-reinstall-recovery.json" in join_text
+    assert 'resume-pending-recovery-set' in join_text
+    assert 'releaseVersion' in join_text
+    assert "target-clean-reinstall-recovery-cleanup-${node_name}.log" in join_text
     assert "mv --" in text
     assert "RECOVERY_CONFIGURATION_ENDPOINT" not in text
     assert "RECOVERY_CONFIGURATION_TOKEN_FILE" not in text
