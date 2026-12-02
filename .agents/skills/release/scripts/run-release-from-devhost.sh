@@ -66,6 +66,7 @@ run_release_from_devhost() {
 DEVHOST_CONFIG=""
 BUILD_PUBLISH_CONFIG=""
 INSTALL_CONFIG=""
+REUSE_BUILD_RUN_DIR="${RELEASE_REUSE_BUILD_RUN_DIR:-}"
 FORCE_APPLICATION_REFRESH="false"
 CLEAN_REINSTALL_PRESERVE_DATA="false"
 
@@ -135,16 +136,29 @@ if [[ -n "${INSTALL_CONFIG}" ]]; then
   require_embedded_etcd_product_targets
 fi
 
+if [[ -n "${REUSE_BUILD_RUN_DIR}" ]]; then
+  [[ "${REUSE_BUILD_RUN_DIR}" == /* ]] || fail "RELEASE_REUSE_BUILD_RUN_DIR must be an absolute path"
+  reuse_run_root="$(appliance_release_run_root_from_run_dir "${REUSE_BUILD_RUN_DIR}" || true)"
+  [[ -n "${reuse_run_root}" ]] || fail "RELEASE_REUSE_BUILD_RUN_DIR must be under .run/appliance-release"
+  [[ -d "${REUSE_BUILD_RUN_DIR}" ]] || fail "reusable build run directory not found: ${REUSE_BUILD_RUN_DIR}"
+  [[ -f "${REUSE_BUILD_RUN_DIR}/metadata/build-publish.json" ]] || fail "reusable build run is missing build metadata: ${REUSE_BUILD_RUN_DIR}"
+  if [[ "$(resolve_install_bundle_transport "${INSTALL_CONFIG}")" == "devhost_scp" ]]; then
+    [[ -d "${REUSE_BUILD_RUN_DIR}/artifacts/export" ]] || fail "reusable build run is missing collected bundle export: ${REUSE_BUILD_RUN_DIR}/artifacts/export"
+  fi
+  RUN_DIR="${REUSE_BUILD_RUN_DIR}"
+else
+  RUN_DIR="$(config_get_optional "${DEVHOST_CONFIG}" "report.run_dir" || true)"
+fi
+
 COLLECT_BUNDLE_EXPORT="false"
 if [[ -n "${INSTALL_CONFIG}" && "$(resolve_install_bundle_transport "${INSTALL_CONFIG}")" == "devhost_scp" ]]; then
   COLLECT_BUNDLE_EXPORT="true"
 fi
 
-RUN_DIR="$(config_get_optional "${DEVHOST_CONFIG}" "report.run_dir" || true)"
 # Full build/publish leaves multi-GB OCI copies under .run/appliance-release.
 # Wipe prior runs before creating this run's directory so disk does not grow
 # across retries (build host HOME/.run is cleaned separately over SSH).
-if [[ -n "${BUILD_PUBLISH_CONFIG}" ]]; then
+if [[ -n "${BUILD_PUBLISH_CONFIG}" && -z "${REUSE_BUILD_RUN_DIR}" ]]; then
   if [[ -n "${RUN_DIR}" ]]; then
     _run_root="$(appliance_release_run_root_from_run_dir "${RUN_DIR}" || true)"
     if [[ -n "${_run_root}" ]]; then
@@ -159,13 +173,16 @@ if [[ -z "${RUN_DIR}" ]]; then
 fi
 ensure_release_run_dirs "${RUN_DIR}"
 log "run-dir=${RUN_DIR}"
+if [[ -n "${REUSE_BUILD_RUN_DIR}" ]]; then
+  log "reusing previously verified build/publish artifacts from ${RUN_DIR}"
+fi
 
 FINAL_OK="false"
 if [[ -n "$(config_get_optional "${DEVHOST_CONFIG}" "report.final_ok" || true)" ]]; then
   FINAL_OK="$(config_require_bool "${DEVHOST_CONFIG}" "report.final_ok")"
 fi
 
-if [[ -n "${BUILD_PUBLISH_CONFIG}" ]]; then
+if [[ -n "${BUILD_PUBLISH_CONFIG}" && -z "${REUSE_BUILD_RUN_DIR}" ]]; then
   log "── buildPublish"
   build_publish_args=( \
     --config "${DEVHOST_CONFIG}" \
@@ -176,6 +193,8 @@ if [[ -n "${BUILD_PUBLISH_CONFIG}" ]]; then
     build_publish_args+=(--collect-bundle-export)
   fi
   bash "${SCRIPT_DIR}/run-build-and-publish-on-build-host.sh" "${build_publish_args[@]}"
+elif [[ -n "${REUSE_BUILD_RUN_DIR}" ]]; then
+  log "── buildPublish: skipped (reusing existing build/publish artifacts)"
 fi
 
 if [[ -n "${INSTALL_CONFIG}" ]]; then

@@ -258,7 +258,15 @@ def test_run_install_patches_image_pull_and_dns() -> None:
     assert "clean-reinstall-recovery.json" in text
     assert '"bootstrapPhase"' in text
     assert 'PENDING_RECOVERY_RESUMED="true"' in text
+    assert 'if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then' in text
     assert 'EMBEDDED_ETCD_OPERATION="finalize"' in text
+    assert 'EMBEDDED_ETCD_OPERATION="stage"' in text
+    assert "could not inspect pending clean-reinstall recovery sets" in text
+    assert "could not read the target lifecycle receipts" in text
+    assert "factory-reset removes the bootstrap receipt and K3s" in text
+    clean_branch = text.split('if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then', 1)[1].split('elif [[ "${target_bootstrap_phase}" == "server-ready" ]]', 1)[0]
+    assert 'EMBEDDED_ETCD_OPERATION="stage"' in clean_branch
+    assert 'EMBEDDED_ETCD_OPERATION="finalize"' not in clean_branch
     assert 'BOOTSTRAP_MODE="restore-recovery-set"' in text
     assert 'set_assign(text, \\\"RECOVERY_SET_PATH\\\"' in text
     assert "server-ready embedded-etcd stage but no installed receipt" in text

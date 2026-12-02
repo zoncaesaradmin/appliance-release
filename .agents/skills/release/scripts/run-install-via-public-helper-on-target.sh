@@ -494,9 +494,10 @@ print(max(candidates,key=lambda path:path.name) if candidates else "")'
   release_version_q="$(shell_quote "${RELEASE_VERSION}")"
   pending_recovery_cmd="set -euo pipefail
 printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' python3 -c $(shell_quote "${recovery_discovery_python}") ${release_version_q}"
-  if run_ssh_captured "${TARGET_BOOTSTRAP_HOST}" "${pending_recovery_log}" "${pending_recovery_cmd}"; then
-    pending_recovery_path="$(awk 'NF { value=$0 } END { print value }' "${pending_recovery_log}")"
+  if ! run_ssh_captured "${TARGET_BOOTSTRAP_HOST}" "${pending_recovery_log}" "${pending_recovery_cmd}"; then
+    fail "could not inspect pending clean-reinstall recovery sets; no lifecycle operation selected"
   fi
+  pending_recovery_path="$(awk 'NF { value=$0 } END { print value }' "${pending_recovery_log}")"
   if [[ "${pending_recovery_path}" == "/var/lib/zon/recovery/clean-reinstall-${RELEASE_VERSION}-"* ]]; then
     RECOVERY_SET_REMOTE="${pending_recovery_path}"
     PENDING_RECOVERY_RESUMED="true"
@@ -653,12 +654,15 @@ PY
 )"
   TARGET_INSTALLED_VERSION="${target_installed_version}"
   TARGET_INSTALLED_RELEASE_ID="${target_installed_release_id}"
-  if discover_pending_clean_recovery; then
-    PENDING_RECOVERY_RESUMED="true"
-  fi
-  if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}" || bool_true "${PENDING_RECOVERY_RESUMED}"; then
+  if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then
+    if discover_pending_clean_recovery; then
+      PENDING_RECOVERY_RESUMED="true"
+    fi
     run_clean_reinstall_recovery
-    EMBEDDED_ETCD_OPERATION="finalize"
+    # factory-reset removes the bootstrap receipt and K3s. Recreate the
+    # substrate first; the coordinator finalizes it afterwards and restores
+    # the pending recovery set during that finalization.
+    EMBEDDED_ETCD_OPERATION="stage"
     APPLICATION_ONLY_REFRESH="0"
   elif [[ "${target_bootstrap_phase}" == "server-ready" ]]; then
     [[ -n "${target_installed_version}" ]] || fail "target has a server-ready embedded-etcd stage but no installed receipt or verified pending recovery set; rerun with --clean-reinstall-preserve-data to create a protected recovery set"
@@ -687,11 +691,7 @@ PY
     fi
   fi
 else
-  if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then
-    fail "could not read the target installed receipt; clean reinstall stopped before any reset"
-  fi
-  EMBEDDED_ETCD_OPERATION="stage"
-  APPLICATION_ONLY_REFRESH="0"
+  fail "could not read the target lifecycle receipts; no lifecycle operation selected"
 fi
 
 # A coordinated embedded-etcd upgrade must preserve the registry configuration

@@ -99,7 +99,12 @@ run_release() {
   if bool_true "$CLEAN_REINSTALL_PRESERVE_DATA"; then
     args+=(--clean-reinstall-preserve-data)
   fi
-  run_logged "$log_path" bash "$RELEASE_RUNNER" "${args[@]}"
+  if [[ -n "${REUSE_BUILD_RUN_DIR:-}" ]]; then
+    RELEASE_REUSE_BUILD_RUN_DIR="${REUSE_BUILD_RUN_DIR}" \
+      run_logged "$log_path" bash "$RELEASE_RUNNER" "${args[@]}"
+  else
+    run_logged "$log_path" bash "$RELEASE_RUNNER" "${args[@]}"
+  fi
 }
 
 run_repair() {
@@ -117,8 +122,22 @@ is_seedable_failure() {
   # the deterministic repair hook handle it instead of wasting a seed retry.
   grep -Eiq 'archive-release-input: unknown argument:' "$log_path" && return 1
   grep -Eiq \
-    'build-and-publish|seed-build-deps|build-cache|dependency|OCI image|image source|not found|make: \*\*|npm source' \
+    'OFFLINE_BUILD=1.*LAN build-cache (miss|unreachable)|missing LAN build-cache|LAN build-cache (miss|unreachable)|unable to resolve seeded image|manifest unknown|pull access denied|authentication required|unauthorized.*(registry|repository)' \
     "$log_path"
+}
+
+reusable_build_run_dir() {
+  local log_path=$1
+  [[ -f "$log_path" ]] || return 1
+  grep -Fq '── install' "$log_path" || return 1
+  local candidate=""
+  candidate="$(awk -F= '/run-dir=/{value=$2} END {print value}' "$log_path")"
+  [[ -n "$candidate" ]] || return 1
+  [[ -f "$candidate/metadata/build-publish.json" ]] || return 1
+  if [[ "$(resolve_install_bundle_transport "$INSTALL_CONFIG")" == "devhost_scp" ]]; then
+    [[ -d "$candidate/artifacts/export" ]] || return 1
+  fi
+  printf '%s\n' "$candidate"
 }
 
 run_seed_deps() {
@@ -211,6 +230,7 @@ done < <(collect_build_publish_env_names "$BUILD_PUBLISH_CONFIG")
 
 MAX_ATTEMPTS=3
 SEED_ATTEMPTED=false
+REUSE_BUILD_RUN_DIR=""
 RUN_ROOT="$HOME/.run/appliance-release-loop"
 [[ -d "$RELEASE_ROOT" ]] || die "release_root does not exist: $RELEASE_ROOT"
 case "$RUN_ROOT/" in
@@ -265,6 +285,7 @@ for ((ATTEMPT=1; ATTEMPT<=MAX_ATTEMPTS; ATTEMPT++)); do
   fi
 
   if run_repair "$RELEASE_LOG" "$ATTEMPT_DIR/repair.log"; then
+    REUSE_BUILD_RUN_DIR=""
     echo "attempt=$ATTEMPT stage=repair status=applied" >>"$ATTEMPT_DIR/status"
     log "attempt $ATTEMPT: applied deterministic source repair; retrying release"
     continue
@@ -277,6 +298,7 @@ for ((ATTEMPT=1; ATTEMPT<=MAX_ATTEMPTS; ATTEMPT++)); do
   fi
 
   if [[ "$SEED_ATTEMPTED" == false ]] && is_seedable_failure "$RELEASE_LOG"; then
+    REUSE_BUILD_RUN_DIR=""
     log "attempt $ATTEMPT: offline dependency inputs look incomplete; running seed-build-deps on $BUILD_HOST"
     if ! run_seed_deps "$ATTEMPT_DIR/deps.log"; then
       echo "attempt=$ATTEMPT stage=deps status=failed" >>"$ATTEMPT_DIR/status"
@@ -284,6 +306,15 @@ for ((ATTEMPT=1; ATTEMPT<=MAX_ATTEMPTS; ATTEMPT++)); do
     fi
     SEED_ATTEMPTED=true
     continue
+  fi
+
+  if [[ -z "${REUSE_BUILD_RUN_DIR}" ]]; then
+    if candidate_run_dir="$(reusable_build_run_dir "$RELEASE_LOG")"; then
+      REUSE_BUILD_RUN_DIR="$candidate_run_dir"
+      echo "attempt=$ATTEMPT stage=build-reuse status=selected run_dir=$REUSE_BUILD_RUN_DIR" >>"$ATTEMPT_DIR/status"
+      log "attempt $ATTEMPT: build/publish succeeded; retrying install with the same signed bundle at $REUSE_BUILD_RUN_DIR"
+      continue
+    fi
   fi
 
   die "release failed; inspect $RELEASE_LOG, fix the source/config issue, and rerun the same three-config command"

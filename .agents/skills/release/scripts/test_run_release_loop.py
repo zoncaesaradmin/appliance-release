@@ -10,6 +10,7 @@ from pathlib import Path
 
 
 SCRIPT = Path(__file__).with_name("run-release-loop.sh")
+RUNNER = SCRIPT.with_name("run-release-from-devhost.sh")
 
 
 def write_executable(path: Path, text: str) -> None:
@@ -56,7 +57,7 @@ def run_case() -> None:
             "n=0; [[ -f \"$RELEASE_COUNT\" ]] && n=$(cat \"$RELEASE_COUNT\")\n"
             "n=$((n + 1)); printf '%s' \"$n\" > \"$RELEASE_COUNT\"\n"
             "printf '%s\\n' \"$*\" >> \"$RUNNER_ARGS\"\n"
-            "if [[ ! -f \"$SEEDED\" ]]; then echo 'build-and-publish: dependency missing' >&2; exit 7; fi\n"
+            "if [[ ! -f \"$SEEDED\" ]]; then echo 'build-full-bundle: OFFLINE_BUILD=1 and LAN build-cache miss for postgis' >&2; exit 7; fi\n"
             "echo release-success\n",
         )
         ssh = fake_bin / "ssh"
@@ -132,6 +133,17 @@ def run_case() -> None:
         assert seeded.exists()
 
 
+def test_install_retry_reuses_build_artifacts() -> None:
+    loop_text = SCRIPT.read_text(encoding="utf-8")
+    runner_text = RUNNER.read_text(encoding="utf-8")
+    assert "reusable_build_run_dir" in loop_text
+    assert "RELEASE_REUSE_BUILD_RUN_DIR" in loop_text
+    assert "same signed bundle" in loop_text
+    assert "reusing previously verified build/publish artifacts" in runner_text
+    assert "buildPublish: skipped (reusing existing build/publish artifacts)" in runner_text
+
+
 if __name__ == "__main__":
     run_case()
+    test_install_retry_reuses_build_artifacts()
     print("run-release-loop smoke test passed")
