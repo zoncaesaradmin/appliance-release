@@ -235,6 +235,7 @@ SCRIPT_PATH="/tmp/install-release-${RELEASE_VERSION}.sh"
 RECOVERY_RUN_ID="$(basename "${RUN_DIR}" | tr -cd 'A-Za-z0-9._-')"
 [[ -n "${RECOVERY_RUN_ID}" ]] || fail "could not derive a safe recovery run identifier"
 RECOVERY_SET_REMOTE="/var/lib/zon/recovery/clean-reinstall-${RELEASE_VERSION}-${RECOVERY_RUN_ID}"
+resumed_recovery_path=""
 if [[ -f "${RUN_DIR}/metadata/clean-reinstall-recovery.json" ]]; then
   resumed_recovery_path="$(python3 - "${RUN_DIR}/metadata/clean-reinstall-recovery.json" "${RELEASE_VERSION}" <<'PY'
 import json
@@ -254,13 +255,22 @@ PY
   if [[ "${resumed_recovery_path}" != "/var/lib/zon/recovery/clean-reinstall-${RELEASE_VERSION}-"* ]]; then
     fail "clean reinstall recovery metadata contains an invalid target path"
   fi
-  CLEAN_REINSTALL_PRESERVE_DATA="true"
-  RECOVERY_SET_REMOTE="${resumed_recovery_path}"
-  log "using pending clean-reinstall recovery set ${RECOVERY_SET_REMOTE}"
 fi
 
 target_sudo_password="$(resolve_secret "APPLIANCE_TARGET_SUDO_PASSWORD" "Target host sudo password")"
 quoted_sudo_password="$(shell_quote "${target_sudo_password}")"
+if [[ -n "${resumed_recovery_path}" ]]; then
+  recovery_metadata_validation_log="${RUN_DIR}/logs/target-clean-reinstall-recovery-metadata-validation.log"
+  recovery_metadata_validation_cmd="set -euo pipefail
+printf '%s\n' ${quoted_sudo_password} | sudo -S -p '' test -f $(shell_quote "${resumed_recovery_path}/manifest.json")"
+  if run_ssh_captured "${TARGET_BOOTSTRAP_HOST}" "${recovery_metadata_validation_log}" "${recovery_metadata_validation_cmd}"; then
+    CLEAN_REINSTALL_PRESERVE_DATA="true"
+    RECOVERY_SET_REMOTE="${resumed_recovery_path}"
+    log "using pending clean-reinstall recovery set ${RECOVERY_SET_REMOTE}"
+  else
+    log "ignoring stale clean-reinstall recovery metadata at ${resumed_recovery_path}; target manifest is absent"
+  fi
+fi
 log "embedded-etcd stage/finalize kind=${TARGET_CLUSTER_KIND} bootstrap=${TARGET_BOOTSTRAP_HOST}"
 log "bundle-transport=${BUNDLE_TRANSPORT}"
 emit_embedded_etcd_stage_plan | tee -a "${embedded_etcd_log}"

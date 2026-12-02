@@ -538,6 +538,10 @@ run_clean_reinstall_recovery() {
   if discover_pending_clean_recovery; then
     return 0
   fi
+  # A previous retry may have recorded a recovery path that was consumed or
+  # removed during reset/finalization. Discovery is authoritative; never let
+  # stale metadata override the fresh recovery set created below.
+  rm -f -- "${CLEAN_REINSTALL_RECOVERY_METADATA}"
   [[ -n "${TARGET_INSTALLED_VERSION}" ]] || fail "--clean-reinstall-preserve-data requires an existing installed embedded-etcd receipt or a complete pending recovery set from a prior failed clean reinstall"
   [[ "${TARGET_INSTALLED_VERSION}" == "${RELEASE_VERSION}" ]] || fail "--clean-reinstall-preserve-data requires the incoming bundle version (${RELEASE_VERSION}) to match the installed version (${TARGET_INSTALLED_VERSION}); use a normal coordinated upgrade for a version change"
   [[ ! -e "${RECOVERY_SET_LOCAL}" ]] || fail "recovery-set destination already exists: ${RECOVERY_SET_LOCAL}"
