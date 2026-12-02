@@ -256,6 +256,14 @@ def test_run_install_patches_image_pull_and_dns() -> None:
     assert "target-clean-reinstall-recovery-discovery.log" in text
     assert '"mode": "resume-pending-recovery-set"' in text
     assert "clean-reinstall-recovery.json" in text
+    assert '"bootstrapPhase"' in text
+    assert 'PENDING_RECOVERY_RESUMED="true"' in text
+    assert 'EMBEDDED_ETCD_OPERATION="finalize"' in text
+    assert 'BOOTSTRAP_MODE="restore-recovery-set"' in text
+    assert 'set_assign(text, \\\"RECOVERY_SET_PATH\\\"' in text
+    assert "server-ready embedded-etcd stage but no installed receipt" in text
+    assert "finalized embedded-etcd bootstrap receipt but no installed receipt" in text
+    assert '\\\"finalize\\\" ]]' in text
     assert "factory-reset --output json" in text
     assert "verified recovery set" in text
     assert "RECOVERY_SET_TRANSFER_REMOTE" in text
@@ -339,7 +347,7 @@ def test_resume_gate_is_escaped_inside_generated_remote_command() -> None:
     """The remote command is an outer double-quoted shell string."""
     text = RUN_INSTALL.read_text(encoding="utf-8")
     assert (
-        r'if [[ \"\${embedded_etcd_operation}\" == \"stage\" || \"\${embedded_etcd_operation}\" == \"upgrade\" ]] && printf '
+        r'if [[ \"\${embedded_etcd_operation}\" == \"stage\" || \"\${embedded_etcd_operation}\" == \"upgrade\" || \"\${embedded_etcd_operation}\" == \"finalize\" ]] && printf '
         r"'%s\\n' ${quoted_sudo_password} | sudo -S -p '' test -f "
         r'\"$(default_appliance_state_dir)/cluster-bootstrap-state.json\"; then'
     ) in text

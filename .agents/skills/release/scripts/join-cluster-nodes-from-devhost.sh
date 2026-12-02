@@ -235,7 +235,7 @@ SCRIPT_PATH="/tmp/install-release-${RELEASE_VERSION}.sh"
 RECOVERY_RUN_ID="$(basename "${RUN_DIR}" | tr -cd 'A-Za-z0-9._-')"
 [[ -n "${RECOVERY_RUN_ID}" ]] || fail "could not derive a safe recovery run identifier"
 RECOVERY_SET_REMOTE="/var/lib/zon/recovery/clean-reinstall-${RELEASE_VERSION}-${RECOVERY_RUN_ID}"
-if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}" && [[ -f "${RUN_DIR}/metadata/clean-reinstall-recovery.json" ]]; then
+if [[ -f "${RUN_DIR}/metadata/clean-reinstall-recovery.json" ]]; then
   resumed_recovery_path="$(python3 - "${RUN_DIR}/metadata/clean-reinstall-recovery.json" "${RELEASE_VERSION}" <<'PY'
 import json
 import sys
@@ -254,6 +254,7 @@ PY
   if [[ "${resumed_recovery_path}" != "/var/lib/zon/recovery/clean-reinstall-${RELEASE_VERSION}-"* ]]; then
     fail "clean reinstall recovery metadata contains an invalid target path"
   fi
+  CLEAN_REINSTALL_PRESERVE_DATA="true"
   RECOVERY_SET_REMOTE="${resumed_recovery_path}"
   log "using pending clean-reinstall recovery set ${RECOVERY_SET_REMOTE}"
 fi

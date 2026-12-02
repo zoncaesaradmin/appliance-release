@@ -365,6 +365,7 @@ RECOVERY_SET_REMOTE="/var/lib/zon/recovery/clean-reinstall-${RELEASE_VERSION}-${
 RECOVERY_SET_TRANSFER_REMOTE="/tmp/zon-recovery-set-${RELEASE_VERSION}-${RECOVERY_RUN_ID}"
 RECOVERY_SET_PARENT_REMOTE="$(dirname "${RECOVERY_SET_REMOTE}")"
 CLEAN_REINSTALL_RECOVERY_METADATA="${RUN_DIR}/metadata/clean-reinstall-recovery.json"
+PENDING_RECOVERY_RESUMED="false"
 
 log "target-host=${TARGET_HOST} cluster-kind=${TARGET_CLUSTER_KIND} advertised-node=${BOOTSTRAP_NODE_NAME}"
 log "bundle-transport=${BUNDLE_TRANSPORT}"
@@ -454,6 +455,15 @@ discover_pending_clean_recovery() {
   recovery_discovery_python='import hashlib,json,pathlib,sys
 v=sys.argv[1]
 root=pathlib.Path("/var/lib/zon/recovery")
+state_root=pathlib.Path("/var/lib/zon/state")
+try:
+    current=json.loads((state_root/"installed-state.json").read_text(encoding="utf-8")) if (state_root/"installed-state.json").is_file() else {}
+    bootstrap=json.loads((state_root/"cluster-bootstrap-state.json").read_text(encoding="utf-8")) if (state_root/"cluster-bootstrap-state.json").is_file() else {}
+except (OSError,TypeError,ValueError):
+    current,bootstrap={},{}
+if current.get("installedVersion")==v and bootstrap.get("phase")=="finalized":
+    print("")
+    raise SystemExit(0)
 def digest(path):
     h=hashlib.sha256()
     with path.open("rb") as f:
@@ -489,6 +499,7 @@ printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' python3 -c $(shell_quote 
   fi
   if [[ "${pending_recovery_path}" == "/var/lib/zon/recovery/clean-reinstall-${RELEASE_VERSION}-"* ]]; then
     RECOVERY_SET_REMOTE="${pending_recovery_path}"
+    PENDING_RECOVERY_RESUMED="true"
     python3 - "${CLEAN_REINSTALL_RECOVERY_METADATA}" "${RELEASE_VERSION}" "${RECOVERY_SET_REMOTE}" <<'PY'
 import json
 import sys
@@ -520,6 +531,9 @@ run_clean_reinstall_recovery() {
   # Prefer a complete protected recovery set whenever one exists. This makes
   # retries deterministic even if the prior run removed installed-state before
   # failing during coordinated finalization.
+  if bool_true "${PENDING_RECOVERY_RESUMED}"; then
+    return 0
+  fi
   if discover_pending_clean_recovery; then
     return 0
   fi
@@ -591,7 +605,7 @@ printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' chmod -R u=rwX,go= $(shel
       fail "clean reinstall reset failed on ${alias}; the verified recovery set remains available at ${RECOVERY_SET_REMOTE}"
     fi
   done
-  log "verified recovery set captured at ${RECOVERY_SET_LOCAL}; continuing with clean embedded-etcd staging"
+  log "verified recovery set captured at ${RECOVERY_SET_LOCAL}; continuing with clean embedded-etcd lifecycle"
 }
 
 # Read only the durable receipt to select the lifecycle path. The signed
@@ -599,8 +613,9 @@ printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' chmod -R u=rwX,go= $(shel
 target_upgrade_probe_log="${RUN_DIR}/logs/target-upgrade-probe.log"
 TARGET_INSTALLED_VERSION=""
 TARGET_INSTALLED_RELEASE_ID=""
+target_bootstrap_phase=""
 target_upgrade_probe_cmd="set -euo pipefail
-printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' python3 -c 'import json, pathlib; p=pathlib.Path(\"$(default_appliance_state_dir)/installed-state.json\"); print(json.dumps({\"installedVersion\": json.loads(p.read_text()).get(\"installedVersion\", \"\"), \"installedReleaseId\": json.loads(p.read_text()).get(\"installedReleaseId\", \"\")} if p.is_file() else {}))'
+printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' python3 -c 'import json, pathlib; root=pathlib.Path(\"$(default_appliance_state_dir)\"); p=root/\"installed-state.json\"; b=root/\"cluster-bootstrap-state.json\"; installed=json.loads(p.read_text()) if p.is_file() else {}; bootstrap=json.loads(b.read_text()) if b.is_file() else {}; print(json.dumps({\"installedVersion\": installed.get(\"installedVersion\", \"\"), \"installedReleaseId\": installed.get(\"installedReleaseId\", \"\"), \"bootstrapPhase\": bootstrap.get(\"phase\", \"\")}))'
 "
 if run_ssh_captured "${TARGET_HOST}" "${target_upgrade_probe_log}" "${target_upgrade_probe_cmd}"; then
   target_installed_version="$(python3 - "${target_upgrade_probe_log}" <<'PY'
@@ -625,12 +640,34 @@ except (OSError, ValueError):
 print(str(data.get("installedReleaseId", "") or "").strip())
 PY
 )"
+  target_bootstrap_phase="$(python3 - "${target_upgrade_probe_log}" <<'PY'
+import json
+import sys
+from pathlib import Path
+try:
+    data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+except (OSError, ValueError):
+    data = {}
+print(str(data.get("bootstrapPhase", "") or "").strip())
+PY
+)"
   TARGET_INSTALLED_VERSION="${target_installed_version}"
   TARGET_INSTALLED_RELEASE_ID="${target_installed_release_id}"
-  if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then
+  if discover_pending_clean_recovery; then
+    PENDING_RECOVERY_RESUMED="true"
+  fi
+  if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}" || bool_true "${PENDING_RECOVERY_RESUMED}"; then
     run_clean_reinstall_recovery
-    EMBEDDED_ETCD_OPERATION="stage"
+    EMBEDDED_ETCD_OPERATION="finalize"
     APPLICATION_ONLY_REFRESH="0"
+  elif [[ "${target_bootstrap_phase}" == "server-ready" ]]; then
+    [[ -n "${target_installed_version}" ]] || fail "target has a server-ready embedded-etcd stage but no installed receipt or verified pending recovery set; rerun with --clean-reinstall-preserve-data to create a protected recovery set"
+    [[ "${target_installed_version}" == "${RELEASE_VERSION}" ]] || fail "target has a server-ready embedded-etcd stage for version ${target_installed_version}; complete or explicitly recover that staged operation before selecting a different release"
+    EMBEDDED_ETCD_OPERATION="finalize"
+    APPLICATION_ONLY_REFRESH="0"
+    log "target has an installed receipt and server-ready bootstrap state; resuming coordinated finalization"
+  elif [[ "${target_bootstrap_phase}" == "finalized" && -z "${target_installed_version}" ]]; then
+    fail "target has a finalized embedded-etcd bootstrap receipt but no installed receipt; refusing to start a fresh install over an ambiguous appliance state"
   elif bool_true "${FORCE_APPLICATION_REFRESH}" && [[ -n "${target_installed_version}" ]]; then
     EMBEDDED_ETCD_OPERATION="upgrade"
     APPLICATION_ONLY_REFRESH="1"
@@ -682,6 +719,14 @@ fi
 stage_bundle_for_target
 
 # Fully concrete remote command: no permanent target env; sudo auth from this job only.
+BOOTSTRAP_MODE="fresh"
+RECOVERY_SET_PATH=""
+RECOVERY_CONFIRM=""
+if bool_true "${PENDING_RECOVERY_RESUMED}"; then
+  BOOTSTRAP_MODE="restore-recovery-set"
+  RECOVERY_SET_PATH="${RECOVERY_SET_REMOTE}"
+  RECOVERY_CONFIRM="restore-recovery-set"
+fi
 image_pull_exports=""
 sudo_preserve=""
 if [[ -n "${IMAGE_PULL_REGISTRY}" ]]; then
@@ -803,6 +848,9 @@ geo_snapshot_credentials_file=$(shell_quote "${GEO_SNAPSHOT_CREDENTIALS_PATCH}")
 embedded_etcd_operation=$(shell_quote "${EMBEDDED_ETCD_OPERATION}")
 application_only_refresh=$(shell_quote "${APPLICATION_ONLY_REFRESH}")
 cluster_inventory_file=$(shell_quote "${CLUSTER_INVENTORY_REMOTE}")
+bootstrap_mode=$(shell_quote "${BOOTSTRAP_MODE}")
+recovery_set_path=$(shell_quote "${RECOVERY_SET_PATH}")
+recovery_confirm=$(shell_quote "${RECOVERY_CONFIRM}")
 ${image_pull_exports}
 
 # Never turn a new embedded-etcd installation into an implicit destructive
@@ -812,7 +860,7 @@ ${image_pull_exports}
 # like an unrelated appliance. Every other existing zonctl (without the
 # recorded embedded-etcd bootstrap receipt) must go through a separately
 # qualified migration/recovery workflow.
-if [[ \"\${embedded_etcd_operation}\" == \"stage\" || \"\${embedded_etcd_operation}\" == \"upgrade\" ]] && printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' test -f \"$(default_appliance_state_dir)/cluster-bootstrap-state.json\"; then
+if [[ \"\${embedded_etcd_operation}\" == \"stage\" || \"\${embedded_etcd_operation}\" == \"upgrade\" || \"\${embedded_etcd_operation}\" == \"finalize\" ]] && printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' test -f \"$(default_appliance_state_dir)/cluster-bootstrap-state.json\"; then
   echo \"resuming an existing embedded-etcd lifecycle operation: \${embedded_etcd_operation}\"
 elif command -v zonctl >/dev/null 2>&1 || [[ -x /usr/local/bin/zonctl ]]; then
   echo \"target has an existing zonctl installation; this release will not factory-reset it. Use the qualified migration/recovery workflow.\" >&2
@@ -836,7 +884,7 @@ export PATCH_GEO_SNAPSHOT_PREFIX=\"\${geo_snapshot_prefix}\"
 export PATCH_GEO_SNAPSHOT_CREDENTIALS_FILE=\"\${geo_snapshot_credentials_file}\"
 export PATCH_APPLICATION_ONLY_REFRESH=\"\${application_only_refresh}\"
 
-python3 - \"\${script_path}\" \"\${base_url}\" \"\${bearer}\" \"\${tls_insecure}\" \"\${version}\" \"\${prefix}\" \"\${dns_zone}\" \"\${extra_tls_sans}\" \"\${out_dir}\" \"\${image_pull_registry}\" \"\${image_pull_username_env}\" \"\${image_pull_token_env}\" \"\${image_pull_tls_verify_env}\" \"\${node_name}\" \"\${cluster_init}\" \"\${force_adopt}\" \"\${auth_service_otp_delivery_mode}\" \"\${embedded_etcd_operation}\" \"\${cluster_inventory_file}\" <<'PY'
+python3 - \"\${script_path}\" \"\${base_url}\" \"\${bearer}\" \"\${tls_insecure}\" \"\${version}\" \"\${prefix}\" \"\${dns_zone}\" \"\${extra_tls_sans}\" \"\${out_dir}\" \"\${image_pull_registry}\" \"\${image_pull_username_env}\" \"\${image_pull_token_env}\" \"\${image_pull_tls_verify_env}\" \"\${node_name}\" \"\${cluster_init}\" \"\${force_adopt}\" \"\${auth_service_otp_delivery_mode}\" \"\${embedded_etcd_operation}\" \"\${cluster_inventory_file}\" \"\${bootstrap_mode}\" \"\${recovery_set_path}\" \"\${recovery_confirm}\" <<'PY'
 from pathlib import Path
 import json
 import os
@@ -863,7 +911,10 @@ import sys
     auth_service_otp_delivery_mode,
     embedded_etcd_operation,
     cluster_inventory_file,
-) = sys.argv[1:22]
+    bootstrap_mode,
+    recovery_set_path,
+    recovery_confirm,
+) = sys.argv[1:25]
 public_origin = os.environ[\"PATCH_PUBLIC_ORIGIN\"]
 channel_integration_origin = os.environ[\"PATCH_CHANNEL_INTEGRATION_ORIGIN\"]
 tls_termination = os.environ[\"PATCH_TLS_TERMINATION\"]
@@ -923,6 +974,9 @@ text = set_assign(text, \"GEO_SNAPSHOT_PREFIX\", geo_snapshot_prefix)
 text = set_assign(text, \"GEO_SNAPSHOT_CREDENTIALS_FILE\", geo_snapshot_credentials_file)
 text = set_assign(text, \"EMBEDDED_ETCD_OPERATION\", embedded_etcd_operation)
 text = set_assign(text, \"CLUSTER_INVENTORY_FILE\", cluster_inventory_file)
+text = set_assign(text, \"BOOTSTRAP_MODE\", bootstrap_mode)
+text = set_assign(text, \"RECOVERY_SET_PATH\", recovery_set_path)
+text = set_assign(text, \"CONFIRM\", recovery_confirm)
 text = set_assign(text, \"APPLICATION_ONLY_REFRESH\", application_only_refresh)
 Path(path).write_text(text, encoding=\"utf-8\")
 PY
