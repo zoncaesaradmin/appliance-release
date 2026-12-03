@@ -182,6 +182,27 @@ service_config() {
   esac
 }
 
+target_running_version() {
+  local remote_query version_json password
+  printf -v remote_query 'set -e
+if command -v k3s >/dev/null 2>&1; then
+  kubectl_cmd="k3s kubectl"
+else
+  kubectl_cmd="kubectl"
+fi
+pod="$($kubectl_cmd -n %q get pods -l app.kubernetes.io/name=controlplane -o jsonpath="{.items[0].metadata.name}")"
+test -n "$pod"
+version_json="$($kubectl_cmd -n %q exec "$pod" -c %q -- curl -fsS http://127.0.0.1:8081/version 2>/dev/null || $kubectl_cmd -n %q exec "$pod" -c %q -- wget -qO- http://127.0.0.1:8081/version)"
+printf "%%s\\n" "$version_json" | sed -n "s/.*\\"version\\":\\"\\([^\\"]*\\)\\".*/\\1/p"' \
+    "$DEPLOY_NAMESPACE" "$DEPLOY_NAMESPACE" "$CONTAINER_NAME" "$DEPLOY_NAMESPACE" "$CONTAINER_NAME"
+  if ssh -T -o BatchMode=yes "$TARGET_HOST" "sudo -n -p '' true" >/dev/null 2>&1; then
+    ssh -T -o BatchMode=yes "$TARGET_HOST" "sudo -n -p '' sh -c $(printf '%q' "$remote_query")"
+  else
+    password="$(<"$SUDO_PASSWORD_FILE")"
+    printf '%s\n' "$password" | ssh -T -o BatchMode=yes "$TARGET_HOST" "sudo -S -p '' sh -c $(printf '%q' "$remote_query")"
+  fi
+}
+
 target_software_version() {
   local jsonpath remote_query current_image software_version password
   printf -v jsonpath '{.spec.template.spec.containers[?(@.name=="%s")].image}' "$CONTAINER_NAME"
@@ -195,9 +216,16 @@ target_software_version() {
     current_image="$(printf '%s\n' "$password" | ssh -T -o BatchMode=yes "$TARGET_HOST" "sudo -S -p '' sh -c $(printf '%q' "$remote_query")")"
   fi
   current_image="${current_image//$'\n'/}"
-  software_version="${current_image##*:}"
+  # The running binary is the source of truth. The deployment image may be
+  # digest-pinned, and a mutable tag can disagree with the binary metadata.
+  if software_version="$(target_running_version 2>/dev/null)" && \
+    [[ "$software_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+    :
+  else
+    software_version="${current_image##*:}"
+  fi
   [[ "$software_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] || \
-    die "current $SERVICE_KEY image does not contain a valid product version: $current_image"
+    die "could not determine a valid product version for $SERVICE_KEY from image $current_image"
   printf '%s' "$software_version"
 }
 
@@ -471,7 +499,14 @@ run_build() {
   local payload build_log software_version quoted_ref quoted_repo quoted_registry quoted_arch quoted_service_key quoted_service_dir quoted_image_name quoted_runtime_image_name quoted_transport quoted_version
   payload="$(build_payload)"
   build_log="$STATE_DIR/logs/$RUN_ID-build.log"
-  software_version="$(target_software_version)"
+  if [[ "$SERVICE_KEY" == controlplane ]]; then
+    software_version="$(target_software_version)"
+  else
+    # Only controlplane loads the version-matched appliance metadata bundle.
+    # Other refreshable services still receive a valid development build
+    # version while retaining their unique image-refresh tag.
+    software_version="0.0.0-dev"
+  fi
   printf -v quoted_version '%q' "$software_version"
   printf -v quoted_ref '%q' "$SOURCE_REF"
   printf -v quoted_repo '%q' "$BUILD_REPO"
