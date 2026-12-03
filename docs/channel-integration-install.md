@@ -17,7 +17,7 @@ do not put it in Git, the release bundle, shell history, or support bundles:
   "graph_api_version": "v21.0",
   "otp_template_name": "your_approved_authentication_template",
   "otp_template_language": "en_US",
-  "tenant_id": "zonited-solutions",
+  "tenant_id": "default-tenant",
   "channel_id": "customer-whatsapp"
 }
 ```
@@ -29,7 +29,7 @@ account first.
 
 `tenant_id` and `channel_id` are provider-neutral application identity
 bindings. They are optional for the first customer endpoint and default to
-`zonited-solutions` and `customer-whatsapp`; use a distinct stable channel ID for each
+`default-tenant` and `customer-whatsapp`; use a distinct stable channel ID for each
 additional platform number after that channel has been provisioned in the
 identity store. The adapter verifies Meta's signature first, then resolves the
 sender through the internal identity contract. It never forwards a WhatsApp
@@ -58,9 +58,9 @@ does not send WhatsApp; retrieve a pending code from the Auth Service pod's
 private socket instead:
 
 ```sh
-SOCKET=$(sudo kubectl -n ace-app-core exec deploy/auth-service -- \
+SOCKET=$(sudo kubectl -n ace-core exec deploy/auth-service -- \
   sh -c 'find /var/run/zon-auth -name inbox.sock -print -quit')
-sudo kubectl -n ace-app-core exec deploy/auth-service -- \
+sudo kubectl -n ace-core exec deploy/auth-service -- \
   /auth-service take-code --socket "$SOCKET" --phone +919876543210
 ```
 

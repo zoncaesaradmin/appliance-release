@@ -103,7 +103,7 @@ The appliance console remains an operator-only SPA surface. The application
 PWA is a separate audience and must not reuse the console's login, bearer
 tokens, roles, or navigation as an end-user authorization mechanism.
 
-Future customer, vendor, and zone-administration PWA entrypoints select an
+Future customer, provider, and microzone-administration PWA entrypoints select an
 application channel/audience, but their path is never itself an authorization
 grant. Their APIs must consume the generic application principal and enforce
 tenant, role, service, and zone scope server-side. The complete model and
@@ -628,7 +628,7 @@ Relevant Cisco references reviewed during planning:
   `https://www.cisco.com/site/us/en/products/networking/cloud-networking/nexus-platform/index.html`
 
 These references are design inspiration only. The Zon UI should remain its own
-product and should not copy vendor-specific branding or information
+product and should not copy provider-specific branding or information
 architecture mechanically.
 
 ## Remaining Discussion Topics

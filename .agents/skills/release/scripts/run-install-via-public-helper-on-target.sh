@@ -24,7 +24,7 @@
 # --force-application-refresh selects the application-only coordinated upgrade
 # for an already-installed embedded-etcd appliance, even when the incoming
 # version and release ID match. It refreshes every application-owned
-# Deployment in ace-control, ace-app-core, ace-apps, and enabled ace-app-geo;
+# Deployment in ace-control, ace-core, ace-apps, and enabled ace-app-geo;
 # it never uninstalls namespaces or resets data.
 # Target needs no permanent env. Sudo for zonctl is non-interactive: Mac
 # APPLIANCE_TARGET_SUDO_PASSWORD is injected for this SSH job only.

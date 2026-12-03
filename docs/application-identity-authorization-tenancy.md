@@ -1,7 +1,7 @@
 # Application identity, authorization, and tenancy model
 
 This document records the application-level identity and authorization model
-for customer, vendor, channel, zone, and tenant workflows. It extends the
+for customer, provider, channel, microzone, zonity, and tenant workflows. It extends the
 current mobile identity and commerce slices; it does not replace operator
 authentication, operator RBAC, or the appliance control-plane identity.
 
@@ -9,8 +9,8 @@ authentication, operator RBAC, or the appliance control-plane identity.
 
 This is the approved target model for future application APIs, entrypoints,
 and channel integrations. The first executable identity slice is now present:
-the application identity service has a fixed `zonited-solutions` tenant for
-the current operating company, server-side
+the application identity service has a technical `default-tenant` for the
+current operating company (display name `Zonited Solutions`), server-side
 channel policies, keyed channel-subject mappings, channel-bound short-lived
 sessions, and an authenticated internal principal-resolution contract. The
 channel integration has an opt-in client for that contract, while memberships,
@@ -19,23 +19,23 @@ work.
 
 The model is intentionally generic before implementation. It defines the
 stable nouns and enforcement points that new services must use, without
-requiring every customer, vendor, zone, or tenant workflow to be built in the
+requiring every customer, provider, microzone, zonity, or tenant workflow to be built in the
 first slice.
 
 ## Non-negotiable invariants
 
 1. Application identity is separate from appliance operator identity. An
    application user can never acquire appliance-console authority through a
-   customer, vendor, web, or WhatsApp session.
+   customer, provider, web, or WhatsApp session.
 2. A raw phone number, WhatsApp sender value, HTTP header supplied by a
    caller, UI route, or channel name is never an authorization grant.
 3. Every privileged action is evaluated server-side against tenant, role,
-   service, and zone scope. Hiding a UI control is not enforcement.
-4. A user may exist and receive general application access without a zone,
-   vendor, or tenant-administration membership.
+   offering, and microzone scope. Hiding a UI control is not enforcement.
+4. A user may exist and receive general application access without a microzone,
+   provider, or tenant-administration membership.
 5. A channel adapter translates provider data into a generic principal. No
    application domain API depends on Meta/WhatsApp payload fields.
-6. A role is always scoped. In particular, zone administrator, vendor, and
+6. A role is always scoped. In particular, microzone administrator, provider, and
    tenant administrator are not global roles.
 7. Session credentials are transport-specific and revocable. A browser cookie
    must not be repurposed as a long-lived credential held by a channel adapter.
@@ -46,12 +46,12 @@ first slice.
 | --- | --- | --- | --- | --- |
 | Customer web | Phone OTP | Identified application user and `customer-web` session | General discovery, city/group rental views, public/read APIs | Active customer-zone membership for zone services; scoped zone-admin grant for administration |
 | Customer WhatsApp | Valid provider-signed message to a configured customer endpoint | Identified application user and server-side `customer-whatsapp` interaction session | Same general discovery/read access and zone-joining conversation | Active customer-zone membership for zone services |
-| Vendor web | Registration link, approved invitation, or another reviewed onboarding proof | Vendor prospect or registered applicant and `vendor-web` session | Business preview, registration status, permitted onboarding actions | Approved vendor-zone/service assignment |
-| Vendor WhatsApp | Valid provider-signed message to a configured vendor endpoint | Vendor prospect or existing vendor-channel subject | Business preview and registration guidance only | Existing approved vendor-zone/service assignment |
+| Provider web | Registration link, approved invitation, or another reviewed onboarding proof | Provider prospect or registered applicant and `partner-web` session | Business preview, registration status, permitted onboarding actions | Approved provider-zone/service assignment |
+| Provider WhatsApp | Valid provider-signed message to a configured provider endpoint | Provider prospect or existing provider-channel subject | Business preview and registration guidance only | Existing approved provider-zone/service assignment |
 | Zone administration web | Authenticated application user in an explicit zone-admin entrypoint | Normal application session with an administrator audience | No elevated rights merely from the URL | Scoped zone-admin grant for the selected tenant and zone |
 | Appliance console | Operator login only | Operator session | Appliance operations only | Existing operator RBAC; never application memberships |
 
-The customer and vendor web entrypoints may eventually have distinct paths and
+The customer and provider web entrypoints may eventually have distinct paths and
 PWA shells, but their path is an audience selection, not a permission grant.
 
 ## Design decision
@@ -65,9 +65,9 @@ The platform must support all of these at the same time:
 - A general identified user with no zone membership.
 - A customer with memberships in one or more zones.
 - A customer who is also an administrator or operator for a particular zone.
-- A vendor who serves different services in different zones.
+- A provider who serves different services in different zones.
 - A user with different roles, scopes, or memberships across tenants and zones.
-- A vendor prospect who can see a limited business view before approval.
+- A provider prospect who can see a limited business view before approval.
 
 Do not encode any of these states in a phone number, a single global role, or
 the name of a channel.
@@ -80,7 +80,7 @@ An application user is a durable, opaque `application_user_id`. The identity
 store may use a verified phone number as one login attribute, but the phone
 number is not an authorization key and is not a substitute for the user ID.
 
-The same user may be a customer in one zone and a vendor representative in
+The same user may be a customer in one zone and a provider representative in
 another zone.
 
 ### Channel
@@ -88,9 +88,9 @@ another zone.
 A channel is an application entrypoint or communication endpoint. Examples:
 
 - `customer-web`
-- `vendor-web`
+- `partner-web`
 - `customer-whatsapp-main`
-- `vendor-whatsapp-main`
+- `partner-whatsapp-main`
 
 For WhatsApp, `channel_id` identifies the configured platform receiving number
 (the Meta `phone_number_id` is mapped to a stable product channel ID). The
@@ -112,21 +112,32 @@ to an application user:
 
 The mapping must not be inferred from an unverified phone string alone.
 
-### Zone
+### Geo microzone and zonity
 
-A zone is a managed service area (the product may display a branded name for
-it). A user can have no zone membership, one membership, or many memberships.
-All zone-scoped access must check the requested `zone_id` against the user's
-grants.
+A Geo microzone is the physical area and authoritative geometry supplied by
+GeoData. In the current application model it is the geographic identity of a
+zonity. A user can have no zonity membership, one membership, or many
+memberships. All microzone-scoped access must check the requested compatibility
+`zone_id` (the Geo-created zone/microzone ID) against the user's grants.
+
+The physical Geo zone stores the zonity `zone_type` and `tenant_id` together.
+The initial values are `residential` and `commercial`, with `residential` as
+the default at creation. Identity keeps a synchronized reference for
+onboarding and membership responses. This classification is not inferred from
+geometry or a submitted location. Authorized tenant/platform administration
+must explicitly choose `commercial` when creating or classifying a zonity.
+
+The user-facing application uses the zonity name. It does not need to expose a
+separate `zonity_id` or the technical microzone ID.
 
 ### Tenant
 
 A tenant is the top-level authority and isolation boundary for application
 configuration, policies, managed zones, and tenant-scoped memberships. It is
-not synonymous with a user, vendor, channel, or zone.
+not synonymous with a user, provider, channel, or zone.
 
 The first release has one explicit operating-company tenant:
-`zonited-solutions`, displayed as `Zonited Solutions`. This identifies the
+`default-tenant`, displayed as `Zonited Solutions`. This identifies the
 organization currently managing the application policies and services. Do not
 omit `tenant_id` merely because there is only one tenant today.
 
@@ -134,17 +145,17 @@ Future deployments may distinguish:
 
 - the tenant that manages a zone;
 - the tenant that hosts the service or infrastructure; and
-- a vendor or other business that participates in the zone.
+- a provider or other business that participates in the zone.
 
 Those relationships must be modeled explicitly rather than treating every
-vendor or host as the tenant.
+provider or host as the tenant.
 
-### Tenant, zone, vendor, and service relationship
+### Tenant, microzone, provider, and offering relationship
 
 The default topology is deliberately simple:
 
 ```text
-Zonited Solutions operating-company tenant
+Default operating-company tenant (`default-tenant`)
   -> manages every initial zone
   -> owns the default policy and channel configuration
 ```
@@ -156,19 +167,20 @@ managing tenant
   -> manages zone
 hosting tenant
   -> hosts the zone's application deployment
-vendor organization
+provider organization
   -> is approved to offer specific services in that zone
 ```
 
-Tenant, zone, vendor organization, service, and user are independent opaque
-entities. A vendor organization can participate in more than one tenant and
-zone only when explicit assignments allow it. A user can represent a vendor
+Tenant, microzone, provider organization, offering, and user are independent opaque
+entities. A provider organization can participate in more than one tenant and
+zone only when explicit assignments allow it. A user can represent a provider
 organization in one zone and be an ordinary customer in another.
 
 ### Stable IDs and uniqueness
 
-Use generated opaque IDs for `application_user_id`, `tenant_id`, `zone_id`,
-`vendor_organization_id`, `service_id`, `channel_id`, and `session_id`.
+Use generated opaque IDs for `application_user_id`, `tenant_id`,
+`geo_zone_id` (currently carried as `zone_id`), `provider_organization_id`,
+`offering_id`, `channel_id`, and `session_id`.
 
 - A verified phone remains a useful login identity, but it is not the primary
   authorization key.
@@ -194,23 +206,23 @@ channel_subject
 customer_zone_membership
   pending | active | revoked
 
-vendor_registration
+provider_registration
   prospect | registered | rejected
 
-vendor_zone_membership
+provider_zone_membership
   pending | approved | suspended | revoked
 ```
 
 An identified user with no zone membership can still receive general access.
 For example, a customer may read city-wide or group-wide rental discovery APIs
-before choosing a zone. A vendor prospect may read the business-facing
+before choosing a zone. A provider prospect may read the business-facing
 registration and service information without being able to manage inventory,
 orders, or fulfillment.
 
 “Onboarded” is derived from the relevant active or approved membership:
 
 - customer onboarded: at least one active customer-zone membership;
-- vendor onboarded: at least one approved vendor-zone membership.
+- provider onboarded: at least one approved provider-zone membership.
 
 These state names are deliberately domain-neutral and do not use product
 branding.
@@ -225,18 +237,18 @@ Examples include:
 - customer: customer services for permitted zones;
 - zone administrator: customer-side administration for one zone;
 - zone operator: internal operational actions for one zone;
-- vendor representative: vendor actions for explicitly assigned zones;
+- provider representative: provider actions for explicitly assigned zones;
 - tenant administrator: tenant-wide administration;
-- vendor prospect: registration and business-preview APIs only.
+- provider prospect: registration and business-preview APIs only.
 
 A zone administrator is a customer-domain privilege scoped to a specific
-`tenant_id` and `zone_id`; it is not a global operator role. A vendor may have
-different service permissions in different zones, so vendor grants should be
+`tenant_id` and `zone_id`; it is not a global operator role. A provider may have
+different service permissions in different zones, so provider grants should be
 represented as scoped memberships or assignments, for example:
 
 ```text
-vendor_user -> tenant-A -> zone-1 -> service-catalog.manage
-vendor_user -> tenant-A -> zone-2 -> order-fulfillment.read
+provider_user -> tenant-A -> zone-1 -> service-catalog.manage
+provider_user -> tenant-A -> zone-2 -> order-fulfillment.read
 ```
 
 The effective principal for a request is resolved from:
@@ -250,7 +262,7 @@ application user
 ```
 
 Channel selection can constrain an audience, but a channel alone must never
-grant vendor, zone-admin, or tenant-admin privileges.
+grant provider, zone-admin, or tenant-admin privileges.
 
 ### Permission evaluation
 
@@ -278,7 +290,7 @@ effective permission
 ```
 
 For example, a user who is a zone administrator for `zone-A` cannot use that
-grant to administer `zone-B`, and a vendor approved for a delivery service in
+grant to administer `zone-B`, and a provider approved for a delivery service in
 one zone cannot automatically manage catalog data in another.
 
 ### General access versus membership access
@@ -291,13 +303,13 @@ General access is a real authorization tier, not an accidental fallback.
 | Identified | Saved preferences, city/group rental discovery, non-sensitive read APIs | No |
 | Customer member | Zone services, customer orders, resident/member resources | Active customer-zone membership |
 | Zone administrator/operator | Zone administration and internal operations | Scoped role assignment in that zone |
-| Vendor prospect | Registration guidance, business preview, application status | No approved vendor membership |
-| Approved vendor | Service, catalog, fulfillment, or operational APIs | Scoped vendor-zone/service assignment |
+| Provider prospect | Registration guidance, business preview, application status | No approved provider membership |
+| Approved provider | Service, catalog, fulfillment, or operational APIs | Scoped provider-zone/service assignment |
 | Tenant administrator | Tenant policy and cross-zone administration | Scoped tenant role |
 
 An API must declare which tier it serves. “General” APIs must still apply
 tenant visibility policy and prevent enumeration of private tenants, zones,
-vendors, addresses, or user data.
+providers, addresses, or user data.
 
 ## First-use workflows
 
@@ -323,18 +335,18 @@ general identified-user session.
 The web entrypoint uses phone OTP to establish the initial application
 identity, then enters the same general-user and optional zone-joining flow.
 
-### Vendor web or offline onboarding
+### Provider web or offline onboarding
 
-Vendor registration is not granted by a first message. A registration link,
-offline process, or administrator workflow creates a vendor prospect or
-registered vendor record. Approval then creates vendor-zone memberships with
+Provider registration is not granted by a first message. A registration link,
+offline process, or administrator workflow creates a provider prospect or
+registered provider record. Approval then creates provider-zone memberships with
 explicit service scopes.
 
-### Vendor WhatsApp
+### Provider WhatsApp
 
-The vendor channel can expose a limited business preview and registration
-guidance to an unknown sender. Operational vendor APIs require an existing
-approved vendor membership for the requested tenant and zone.
+The provider channel can expose a limited business preview and registration
+guidance to an unknown sender. Operational provider APIs require an existing
+approved provider membership for the requested tenant and zone.
 
 ### Identity linking and account recovery
 
@@ -408,7 +420,7 @@ not parse WhatsApp payloads or know Meta-specific identifiers.
   credentials must not be stored in provider payloads, chat histories, or
   channel configuration.
 - A session is bound to its channel/audience. Reusing a customer-web session
-  as vendor-web or zone-admin authority requires a separate policy evaluation,
+  as partner-web or zone-admin authority requires a separate policy evaluation,
   not a client-side route change.
 - Membership approval, suspension, role removal, channel-subject blocking,
   account suspension, and tenant deactivation take effect on the next
@@ -441,8 +453,8 @@ clear:
 - identity store: users, phone identities, channel subjects, sessions, and
   identity state;
 - customer/commerce store: customer onboarding and zone memberships;
-- vendor store: vendor registration, approval, organization membership, and
-  vendor-zone/service assignments;
+- provider store: provider registration, approval, organization membership, and
+  provider-zone/service assignments;
 - ordering store: offerings, orders, and transaction state.
 
 These stores share opaque IDs such as `application_user_id`, `tenant_id`, and
@@ -456,7 +468,7 @@ metadata. Each endpoint records, at minimum:
 ```text
 channel_id
 tenant_id
-audience                 customer | vendor | administration | other approved audience
+audience                 customer | provider | administration | other approved audience
 provider binding         kept inside the adapter configuration
 enabled/disabled state
 allowed onboarding mode
@@ -470,7 +482,7 @@ adapter mapping; it does not change historical application user, membership,
 or order identities.
 
 One endpoint must not be allowed to claim another tenant's channel ID. A
-tenant's customer and vendor endpoints may have different onboarding and
+tenant's customer and provider endpoints may have different onboarding and
 permission policies even when they use the same provider.
 
 ## Tenant isolation, visibility, and context selection
@@ -486,7 +498,7 @@ tenant-owned resource carries a tenant ID.
 - A zone ID is resolved under its tenant. A caller cannot substitute a zone ID
   from another tenant into an otherwise valid request.
 - Search, suggestions, counts, error messages, and pagination must not reveal
-  the existence of private tenants, zones, vendors, or memberships.
+  the existence of private tenants, zones, providers, or memberships.
 - Tenant deletion, suspension, ownership transfer, or hosting migration must
   revoke or re-evaluate dependent memberships and sessions predictably.
 
@@ -496,9 +508,9 @@ absence as unrestricted access.
 
 ## Organizations, delegation, and approval
 
-A vendor organization is not a user account. It can have multiple
+A provider organization is not a user account. It can have multiple
 representatives, each with independently revocable assignments. Removing one
-representative removes that person's access without deleting the vendor,
+representative removes that person's access without deleting the provider,
 services, historical orders, or other representatives.
 
 Every privileged assignment records at least:
@@ -516,9 +528,9 @@ Default delegation rules:
 
 - A zone administrator can manage only the delegated zone and cannot create
   tenant administrators or grant authority in another zone.
-- A vendor representative cannot approve their own vendor organization or
+- A provider representative cannot approve their own provider organization or
   expand its zone/service scope.
-- Vendor approval and zone/service assignment are tenant-controlled actions.
+- Provider approval and zone/service assignment are tenant-controlled actions.
 - Tenant administrators can delegate only permissions within their tenant.
 - A suspended user, organization, tenant, or zone overrides otherwise active
   grants.
@@ -566,15 +578,15 @@ They must be versioned and migrated deliberately:
 The current application identity service now provides phone OTP plus the first
 generic principal foundation, but it does not yet provide:
 
-- customer-zone or vendor-zone memberships;
-- vendor approval state;
+- customer-zone or provider-zone memberships;
+- provider approval state;
 - application-session support in the existing ForwardAuth path; or
 - downstream application-service calls that enforce the resolved principal.
 
 The channel adapter currently verifies Meta webhooks, resolves an optional
 generic principal, and sends replies. The next implementation must connect
 that principal to application-service gateways without leaking WhatsApp
-concepts into ordering, customer, vendor, or other application APIs.
+concepts into ordering, customer, provider, or other application APIs.
 
 ## Execution plan
 
@@ -583,8 +595,9 @@ concepts into ordering, customer, vendor, or other application APIs.
 - Publish the generic nouns in this document in the API/schema design:
   application user, channel endpoint, channel subject, tenant, zone,
   membership, role assignment, service assignment, session, and principal.
-- Define the initial fixed `zonited-solutions` tenant and its default policies.
-- Define the first customer, vendor, zone-admin, and tenant-admin permission
+- Define the initial fixed `default-tenant` and its default policies (display
+  name `Zonited Solutions`).
+- Define the first customer, provider, zone-admin, and tenant-admin permission
   names, including the general read/discovery tier.
 - Decide visibility, retention, consent, and manual-review defaults before
   storing location, channel identities, or onboarding data.
@@ -607,7 +620,7 @@ Status: initial slice implemented; adapter/gateway integration is still pending.
 
 ### Phase 2: Tenant, zone, and role grants
 
-- Add tenant, zone, customer membership, vendor organization, vendor-zone
+- Add tenant, zone, customer membership, provider organization, provider-zone
   assignment, and scoped role-assignment records with clear service ownership.
 - Seed the explicit Zonited Solutions tenant and permit general users with no
   zone membership.
@@ -626,10 +639,10 @@ Status: initial slice implemented; adapter/gateway integration is still pending.
 
 ### Phase 4: Entry points and onboarding
 
-- Implement customer web, customer WhatsApp, vendor web, and vendor WhatsApp
+- Implement customer web, customer WhatsApp, provider web, and provider WhatsApp
   entrypoint policy using stable channel IDs.
 - Implement general discovery before zone membership, zone discovery and
-  joining, vendor prospect registration, approval, and zone/service assignment.
+  joining, provider prospect registration, approval, and zone/service assignment.
 - Add separate UX shells or routes where helpful, but derive privileges from
   principal grants rather than the route.
 
@@ -640,7 +653,7 @@ Status: initial slice implemented; adapter/gateway integration is still pending.
 - Add audit views, revocation, subject blocking, endpoint rotation, account
   recovery, data retention/erasure, and migration behavior.
 - Test one-to-many and many-to-many cases: one user across channels, zones,
-  vendors, and tenants; one vendor across services and zones; and account-link
+  providers, and tenants; one provider across services and zones; and account-link
   conflict/review cases.
 
 ## Required verification matrix
@@ -654,9 +667,9 @@ Before enabling a privileged application workflow, automated tests must cover:
 | Location submitted by user | Zone suggestions only; no automatic authorization grant |
 | Customer joins one zone | Access only to that zone's customer services |
 | Same user is zone admin in one zone | Administration succeeds only in that zone |
-| Same user is vendor in another zone | Vendor permissions work only for approved service/zone assignments |
-| Unknown vendor WhatsApp sender | Business preview only; no vendor operational API access |
-| Vendor removed/suspended | Existing sessions lose protected access on next check |
+| Same user is provider in another zone | Provider permissions work only for approved service/zone assignments |
+| Unknown provider WhatsApp sender | Business preview only; no provider operational API access |
+| Provider removed/suspended | Existing sessions lose protected access on next check |
 | Cross-tenant zone substitution | Rejected without leaking private-resource existence |
 | Replayed webhook or duplicate message | No duplicate order, membership, or side effect |
 | Channel endpoint rotation | Existing product channel ID and history remain stable |
@@ -671,7 +684,7 @@ invariants above and introduces only the generic primitives it needs. The
 first executable slice should be the generic identity foundation and trusted
 principal contract, not a WhatsApp-specific direct call to ordering.
 
-It is acceptable to defer richer customer, vendor, and zone UI flows, but it
+It is acceptable to defer richer customer, provider, and zone UI flows, but it
 is not acceptable to bypass tenant/channel/scope checks with a temporary
 phone-to-user shortcut. That shortcut would become the major migration gap this
 plan is designed to avoid.
@@ -680,8 +693,8 @@ plan is designed to avoid.
 
 1. Keep operator authentication and operator RBAC separate from application
    identity and application roles.
-2. Do not use a phone number as a role, tenant, zone, or vendor key.
-3. Do not auto-grant vendor or zone-admin privileges from a channel message.
+2. Do not use a phone number as a role, tenant, zone, or provider key.
+3. Do not auto-grant provider or zone-admin privileges from a channel message.
 4. Enforce tenant and zone scopes server-side; UI visibility is not a security
    boundary.
 5. Preserve general identified-user access even when no zone membership exists.
@@ -713,7 +726,7 @@ The first end-to-end customer slice now follows the model above:
    (1 km by default). If a Zonity has an active Zonity admin, the request is
    pending Zonity admin approval. If it has no admin, the request may be
    auto-approved and a membership is created under the no-admin policy.
-   No vendor privilege or unrelated service permission is granted by discovery.
+   No provider privilege or unrelated service permission is granted by discovery.
 
 If no nearby zone exists, the signed-in user can submit a named Zonity creation
 request. This records a request for tenant/platform review only. There is no
@@ -727,7 +740,7 @@ WhatsApp. The current WhatsApp adapter also recognizes location messages, but
 the browser link is still the authoritative location submission path; provider
 location payloads are not trusted as an authorization grant. Zone catalog
 administration, Zonity admin assignment, no-admin outreach, approval/rejection UI,
-confirmation delivery, real SMS delivery, vendor onboarding, and provider
+confirmation delivery, real SMS delivery, provider onboarding, and
 retry/idempotency persistence remain follow-up work.
 
 ### Role wording

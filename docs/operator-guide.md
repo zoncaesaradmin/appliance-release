@@ -11,7 +11,7 @@ state directory is `/var/lib/zon/state` and the installer owns K3s on the host.
 
 The `ace-apps` namespace contains co-packaged UI, host-agent, and Automation
 Runtime components. Shared application prerequisites are isolated in
-`ace-app-core` and are installed before `ace-apps`.
+`ace-core` and are installed before `ace-apps`.
 
 ## Qualified Host Baseline
 

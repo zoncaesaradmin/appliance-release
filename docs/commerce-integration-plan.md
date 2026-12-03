@@ -22,7 +22,7 @@ geocode administration) are follow-up contracts.
 The broader application identity, channel, role, zone, and tenant model is
 captured in [Application identity, authorization, and tenancy model](application-identity-authorization-tenancy.md).
 That model deliberately allows identified users without zone membership and
-keeps customer, zone-administrator, vendor, and tenant privileges scoped to
+keeps customer, zone-administrator, provider, and tenant privileges scoped to
 their relevant memberships.
 
 This slice does not yet claim to implement merchant administration, payments,
@@ -31,7 +31,7 @@ application features built on the same APIs.
 
 The current Ordering gateway integration is a bootstrap contract, not the final
 end-user authorization design. It accepts trusted identity headers emitted by
-the existing operator ForwardAuth path. Customer, vendor, zone-admin, and
+the existing operator ForwardAuth path. Customer, provider, zone-admin, and
 channel-originated requests must move to the generic application principal
 defined in the linked model before they can use Ordering or any later
 application API.
@@ -59,7 +59,7 @@ ace-infra
   blob-storage
   message-broker
 
-ace-app-core
+ace-core
   shared application prerequisites (for example, the authentication service)
 
 ace-apps
@@ -71,7 +71,7 @@ ace-apps
 ```
 
 Fresh installation applies these slices in dependency order: `ace-infra`, the
-control-plane slice in `ace-control`, `ace-app-core`, then `ace-apps`. The
+control-plane slice in `ace-control`, `ace-core`, then `ace-apps`. The
 application-core namespace is intentionally separate so shared application
 prerequisites can become ready before application-facing workloads start.
 
@@ -94,7 +94,7 @@ does not accept a caller-supplied user ID or an application session cookie.
 This remains a safe bootstrap boundary, but it is not sufficient for end-user
 access: the planned application-principal gateway path must add trusted
 channel, tenant, zone-scope, and application-permission context before
-customer or vendor application APIs are exposed.
+customer or provider application APIs are exposed.
 
 ## Delivery model
 
@@ -111,14 +111,14 @@ other application-facing capabilities.
 The `application-auth` capability is separate from `application-identity` and
 is enabled by the same `application-core` profile. Its capability metadata and
 signed `auth-service` runtime image are carried in the mandatory foundation
-pack, while the service is deployed into the `ace-app-core` namespace before
+pack, while the service is deployed into the `ace-core` namespace before
 the application workloads.
 
 `application-identity` is an onboarding/domain service, not an OTP provider.
 Its compatibility auth routes and principal lookups use the
 `APPLICATION_IDENTITY_AUTH_SERVICE_URL` value rendered into its deployment via
 the `application-auth-endpoint` ConfigMap. The default is the in-cluster
-`auth-service.ace-app-core.svc.cluster.local` endpoint; a deployment may set a
+`auth-service.ace-core.svc.cluster.local` endpoint; a deployment may set a
 private external Auth Service URL instead. Remote deployments must also allow
 the Auth Service's private CIDR in the identity egress policy. The current
 shared schema requires Auth Service and Identity to use the same durable

@@ -19,7 +19,7 @@ For an explicitly requested clean reinstall, `finalize` may additionally use
 BOOTSTRAP_MODE=restore-recovery-set with a verified recovery set. The
 coordinator has already created that recovery set before resetting the hosts;
 zonctl restores the PostgreSQL database and blob storage during finalization.
-When APPLICATION_ONLY_REFRESH=1, zonctl refreshes only the ace-app-core and
+When APPLICATION_ONLY_REFRESH=1, zonctl refreshes only the ace-core and
 ace-apps rollout releases; infrastructure and host components are untouched.
 
 Required:
