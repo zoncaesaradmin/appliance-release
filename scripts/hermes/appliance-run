@@ -323,6 +323,10 @@ commit="$(git rev-parse HEAD)"
 short_commit="$(git rev-parse --short=12 HEAD)"
 build_time="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 image_tag="image-refresh-${service_key}-${short_commit}"
+# The refresh tag identifies the temporary container image.  It is not a
+# product/software version: control-plane startup validates VERSION as a
+# semantic version and must not receive the image tag here.
+software_version="0.0.0-dev"
 local_image="localhost/${service_image_name}:${image_tag}"
 remote_image="${registry_host}/appliance-images/${runtime_image_name}:${image_tag}"
 archive_path="/tmp/zon-image-refresh-${service_key}-${short_commit}.oci.tar"
@@ -337,7 +341,7 @@ make -C "$service_dir" image-local \
   DEV_REGISTRY_TLS_VERIFY=false \
   SERVICE_IMAGE_NAME="localhost/${service_image_name}" \
   SERVICE_IMAGE_TAG="$image_tag" \
-  VERSION="$image_tag" \
+  VERSION="$software_version" \
   COMMIT="$short_commit" \
   BUILD_TIME="$build_time" \
   TARGET_ARCH="$target_arch" \
