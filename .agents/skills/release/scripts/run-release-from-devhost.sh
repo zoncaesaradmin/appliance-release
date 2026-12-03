@@ -30,6 +30,8 @@ Export on this Mac as needed:
   APPLIANCE_BUILD_SUDO_PASSWORD  build host
   APPLIANCE_TARGET_SUDO_PASSWORD install + bootstrap + target verify
   APPLIANCE_FIRST_ADMIN_PASSWORD when install.bootstrap_admin is true
+  APPLIANCE_DEFAULT_TENANT_MEMBER_PASSWORD when
+                                 install.bootstrap_default_tenant_member is true
 
   --build-publish-config  → run build/publish
   --install-config        → public install, optional bootstrap, then
@@ -231,6 +233,7 @@ PY
   fi
 
   BOOTSTRAP_ADMIN="false"
+  BOOTSTRAP_DEFAULT_TENANT_MEMBER="false"
   ENABLE_DEFAULT_LICENSE="false"
   APPLIANCE_PROFILE="$(config_get_optional "${INSTALL_CONFIG}" "install.appliance_profile" || true)"
   if [[ -z "${APPLIANCE_PROFILE}" ]]; then
@@ -243,6 +246,9 @@ PY
 
   if [[ -n "$(config_get_optional "${INSTALL_CONFIG}" "install.bootstrap_admin" || true)" ]]; then
     BOOTSTRAP_ADMIN="$(config_require_bool "${INSTALL_CONFIG}" "install.bootstrap_admin")"
+  fi
+  if [[ -n "$(config_get_optional "${INSTALL_CONFIG}" "install.bootstrap_default_tenant_member" || true)" ]]; then
+    BOOTSTRAP_DEFAULT_TENANT_MEMBER="$(config_require_bool "${INSTALL_CONFIG}" "install.bootstrap_default_tenant_member")"
   fi
   if [[ -n "$(config_get_optional "${INSTALL_CONFIG}" "install.enable_default_license" || true)" ]]; then
     ENABLE_DEFAULT_LICENSE="$(config_require_bool "${INSTALL_CONFIG}" "install.enable_default_license")"
@@ -272,6 +278,16 @@ PY
       --run-dir "${RUN_DIR}"
   else
     log "── bootstrapAdmin: skipped (install.bootstrap_admin not true)"
+  fi
+
+  if [[ "${INSTALL_OPERATION}" != "upgrade" ]] && bool_true "${BOOTSTRAP_DEFAULT_TENANT_MEMBER}"; then
+    log "── bootstrapDefaultTenantMember (install.bootstrap_default_tenant_member=true)"
+    bash "${SCRIPT_DIR}/bootstrap-default-tenant-member.sh" \
+      --config "${DEVHOST_CONFIG}" \
+      --install-config "${INSTALL_CONFIG}" \
+      --run-dir "${RUN_DIR}"
+  else
+    log "── bootstrapDefaultTenantMember: skipped (install.bootstrap_default_tenant_member not true)"
   fi
 
   if [[ "${INSTALL_OPERATION}" != "upgrade" ]] && bool_true "${ENABLE_DEFAULT_LICENSE}"; then

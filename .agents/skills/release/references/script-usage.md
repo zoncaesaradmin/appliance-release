@@ -24,6 +24,7 @@ export ONLINE_REGISTRY_TLS_VERIFY=true
 export APPLIANCE_BUILD_SUDO_PASSWORD='caesar'
 export APPLIANCE_TARGET_SUDO_PASSWORD='caesar'
 export APPLIANCE_FIRST_ADMIN_PASSWORD='ins3965!'
+export APPLIANCE_DEFAULT_TENANT_MEMBER_PASSWORD='change-me-after-install'
 ```
 
 Notes:
@@ -57,12 +58,24 @@ Notes:
 - On the build host (product), that is the only sequence. The skill remotes the
   same three scripts. Bootstrap and build always use sudo via the skill
   (`APPLIANCE_BUILD_SUDO_PASSWORD`).
-- `APPLIANCE_FIRST_ADMIN_PASSWORD` is used only when `install.bootstrap_admin` is
-  true (first-admin bootstrap + Mac-side API verification).
-- First-admin bootstrap and client verify are **off by default** in the example
-  config (`install.bootstrap_admin: false`). Set `install.bootstrap_admin: true` to
-  run them. Username comes from `install.bootstrap_admin_username`; password
+- `APPLIANCE_FIRST_ADMIN_PASSWORD` is used when `install.bootstrap_admin` is
+  true (first-admin bootstrap + Mac-side API verification), or when the
+  default-tenant member bootstrap needs to log in as the already-created
+  administrator.
+- `APPLIANCE_DEFAULT_TENANT_MEMBER_PASSWORD` is used only when
+  `install.bootstrap_default_tenant_member` is true. The installer calls the
+  product-owned tenant API, creates the configured member only if that username
+  is absent, and never logs or stores either password.
+- First-admin bootstrap and client verify are **off by default** in minimal
+  configs (`install.bootstrap_admin: false`). Set `install.bootstrap_admin: true`
+  to run them. Username comes from `install.bootstrap_admin_username`; password
   from `APPLIANCE_FIRST_ADMIN_PASSWORD`.
+- Set `install.bootstrap_default_tenant_member: true` to provision the seeded
+  `default-tenant` through the control-plane API. The member username and
+  display name come from `install.bootstrap_default_tenant_member_username` and
+  `install.bootstrap_default_tenant_member_display_name`; its password comes
+  from `APPLIANCE_DEFAULT_TENANT_MEMBER_PASSWORD`. This step is idempotent and
+  runs after administrator bootstrap and before target verification.
 - Default/base license accept is also **off by default**. Set
   `install.enable_default_license: true` to accept the base/free entitlement after
   install (stage `bootstrapDefaultLicense`). Without that, licensing stays
@@ -210,7 +223,8 @@ and Helm applies atomically without deleting namespaces or PVCs.
 - **Step 2** `install` — stage the bootstrap target
 - **Step 2a** `clusterStageFinalize` — stage both peer servers and finalize
   only after the direct-API/embedded-etcd gate passes
-- **Step 2b–2d** bootstrap admin (if `install.bootstrap_admin`), default license
+- **Step 2b–2d** bootstrap admin (if `install.bootstrap_admin`), default tenant
+  member (if `install.bootstrap_default_tenant_member`), default license
   (if `install.enable_default_license`), target verify, client/API verify from the Mac
 - **Step 3** `report` — summarize the run
 

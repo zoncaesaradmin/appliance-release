@@ -24,7 +24,10 @@
 #
 # Runtime secrets (export on the Mac before running):
 #   APPLIANCE_TARGET_SUDO_PASSWORD
-#   APPLIANCE_FIRST_ADMIN_PASSWORD  (when install.bootstrap_admin is true)
+#   APPLIANCE_FIRST_ADMIN_PASSWORD  (when install.bootstrap_admin or
+#                                    install.bootstrap_default_tenant_member is true)
+#   APPLIANCE_DEFAULT_TENANT_MEMBER_PASSWORD (when
+#                                    install.bootstrap_default_tenant_member is true)
 #   DEV_REGISTRY* when downloading via the appliance file API
 
 # ============================================================================
@@ -44,6 +47,10 @@ install:
   # before the destructive reset and restores it during finalization.
   bootstrap_admin: true
   enable_default_license: true
+  # The seeded default-tenant is retained on every install. When enabled, the
+  # installer uses the administrator API to create this tenant member
+  # idempotently; the member then signs in through /geo/login.
+  bootstrap_default_tenant_member: true
 
   # Identity — FQDN becomes <appliance_name>.<dns_zone>
   appliance_name: test-device-1
@@ -124,6 +131,9 @@ install:
 
   # Used when install.bootstrap_admin is true
   bootstrap_admin_username: admin
+  # Used when install.bootstrap_default_tenant_member is true
+  bootstrap_default_tenant_member_username: default-tenant-user
+  bootstrap_default_tenant_member_display_name: Default Tenant User
   # tls_namespace / control_plane_deployment are product-fixed
   # (ace-control / controlplane; zonctl defaultChartNamespace + chart name) — do not set
 
