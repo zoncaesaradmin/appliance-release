@@ -25,7 +25,7 @@ That model deliberately allows identified users without zone membership and
 keeps customer, zone-administrator, provider, and tenant privileges scoped to
 their relevant memberships.
 
-This slice does not yet claim to implement merchant administration, payments,
+This slice does not yet claim to implement provider administration, payments,
 fulfillment, or a complete WhatsApp ordering conversation. Those remain later
 application features built on the same APIs.
 
@@ -156,7 +156,7 @@ controlplane       existing appliance control-plane data
 ```
 
 Ordering does not read control-plane identity tables. Its API receives the
-authenticated user ID from ForwardAuth; merchant/Micro Zone administration and
+authenticated user ID from ForwardAuth; provider/microzone administration and
 membership checks remain a later capability.
 
 Secrets are generated or supplied on the target and copied between namespaces
