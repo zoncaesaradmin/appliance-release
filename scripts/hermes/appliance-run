@@ -182,6 +182,25 @@ service_config() {
   esac
 }
 
+target_software_version() {
+  local jsonpath remote_query current_image software_version password
+  printf -v jsonpath '{.spec.template.spec.containers[?(@.name=="%s")].image}' "$CONTAINER_NAME"
+  printf -v remote_query 'if command -v k3s >/dev/null 2>&1; then k3s kubectl -n %q get deployment %q -o %q; elif command -v kubectl >/dev/null 2>&1; then kubectl -n %q get deployment %q -o %q; else exit 1; fi' \
+    "$DEPLOY_NAMESPACE" "$DEPLOYMENT_NAME" "jsonpath=${jsonpath}" \
+    "$DEPLOY_NAMESPACE" "$DEPLOYMENT_NAME" "jsonpath=${jsonpath}"
+  if ssh -T -o BatchMode=yes "$TARGET_HOST" "sudo -n -p '' true" >/dev/null 2>&1; then
+    current_image="$(ssh -T -o BatchMode=yes "$TARGET_HOST" "sudo -n -p '' sh -c $(printf '%q' "$remote_query")")"
+  else
+    password="$(<"$SUDO_PASSWORD_FILE")"
+    current_image="$(printf '%s\n' "$password" | ssh -T -o BatchMode=yes "$TARGET_HOST" "sudo -S -p '' sh -c $(printf '%q' "$remote_query")")"
+  fi
+  current_image="${current_image//$'\n'/}"
+  software_version="${current_image##*:}"
+  [[ "$software_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] || \
+    die "current $SERVICE_KEY image does not contain a valid product version: $current_image"
+  printf '%s' "$software_version"
+}
+
 check_password_file() {
   [[ -f "$SUDO_PASSWORD_FILE" ]] || die "sudo password file not found: $SUDO_PASSWORD_FILE"
   [[ -r "$SUDO_PASSWORD_FILE" ]] || die "sudo password file is not readable: $SUDO_PASSWORD_FILE"
@@ -311,6 +330,7 @@ service_dir="$6"
 service_image_name="$7"
 runtime_image_name="$8"
 transport="$9"
+software_version="${10}"
 auth_file="${HOME}/.config/containers/auth.json"
 
 [[ -d "$build_repo/.git" ]] || { echo "build repo not found: $build_repo" >&2; exit 1; }
@@ -323,10 +343,6 @@ commit="$(git rev-parse HEAD)"
 short_commit="$(git rev-parse --short=12 HEAD)"
 build_time="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 image_tag="image-refresh-${service_key}-${short_commit}"
-# The refresh tag identifies the temporary container image.  It is not a
-# product/software version: control-plane startup validates VERSION as a
-# semantic version and must not receive the image tag here.
-software_version="0.0.0-dev"
 local_image="localhost/${service_image_name}:${image_tag}"
 remote_image="${registry_host}/appliance-images/${runtime_image_name}:${image_tag}"
 archive_path="/tmp/zon-image-refresh-${service_key}-${short_commit}.oci.tar"
@@ -452,9 +468,11 @@ EOF
 }
 
 run_build() {
-  local payload build_log quoted_ref quoted_repo quoted_registry quoted_arch quoted_service_key quoted_service_dir quoted_image_name quoted_runtime_image_name quoted_transport
+  local payload build_log software_version quoted_ref quoted_repo quoted_registry quoted_arch quoted_service_key quoted_service_dir quoted_image_name quoted_runtime_image_name quoted_transport quoted_version
   payload="$(build_payload)"
   build_log="$STATE_DIR/logs/$RUN_ID-build.log"
+  software_version="$(target_software_version)"
+  printf -v quoted_version '%q' "$software_version"
   printf -v quoted_ref '%q' "$SOURCE_REF"
   printf -v quoted_repo '%q' "$BUILD_REPO"
   printf -v quoted_registry '%q' "$REGISTRY_HOST"
@@ -466,7 +484,7 @@ run_build() {
   printf -v quoted_transport '%q' "$TRANSPORT"
   echo "image-refresh: service=$SERVICE_KEY starting build on $BUILD_HOST"
   if ! ssh -T -o BatchMode=yes "$BUILD_HOST" \
-      "bash -s -- $quoted_ref $quoted_repo $quoted_registry $quoted_arch $quoted_service_key $quoted_service_dir $quoted_image_name $quoted_runtime_image_name $quoted_transport" <<<"$payload" | tee "$build_log"; then
+      "bash -s -- $quoted_ref $quoted_repo $quoted_registry $quoted_arch $quoted_service_key $quoted_service_dir $quoted_image_name $quoted_runtime_image_name $quoted_transport $quoted_version" <<<"$payload" | tee "$build_log"; then
     die "remote $SERVICE_KEY build failed; log: $build_log"
   fi
   IMAGE_REF="$(sed -n 's/^IMAGE_REF=//p' "$build_log" | tail -n 1)"
