@@ -106,8 +106,8 @@ class FakeApplianceHandler(BaseHTTPRequestHandler):
         if self.path == "/api/v1/auth/session":
             self._write_json(200, {"username": "admin", "authMethod": "session"})
             return
-        if self.path == "/api/v1/users":
-            self._write_json(200, {"users": [{"username": "admin"}]})
+        if self.path == "/api/v1/operators":
+            self._write_json(200, {"operators": [{"username": "admin"}]})
             return
         self._write_json(404, {"code": "not_found"})
 

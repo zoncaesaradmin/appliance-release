@@ -162,9 +162,9 @@ make_temp_payload_file LOGIN_PAYLOAD_FILE "client-login-payload"
 SESSION_BODY_FILE="${RUN_DIR}/logs/client-session-body.json"
 SESSION_META_FILE="${RUN_DIR}/logs/client-session-meta.txt"
 SESSION_REQUEST_FILE="${RUN_DIR}/logs/client-session-request.json"
-USERS_BODY_FILE="${RUN_DIR}/logs/client-users-body.json"
-USERS_META_FILE="${RUN_DIR}/logs/client-users-meta.txt"
-USERS_REQUEST_FILE="${RUN_DIR}/logs/client-users-request.json"
+OPERATORS_BODY_FILE="${RUN_DIR}/logs/client-operators-body.json"
+OPERATORS_META_FILE="${RUN_DIR}/logs/client-operators-meta.txt"
+OPERATORS_REQUEST_FILE="${RUN_DIR}/logs/client-operators-request.json"
 BUILDER_ENABLED="false"
 BUILDER_EXPECT_DISABLED="false"
 ARTIFACT_ENABLED="$(config_get_optional "${INSTALL_CONFIG}" "client_verification.artifact.enabled" || true)"
@@ -285,7 +285,7 @@ client_curl \
   -D "${SESSION_META_FILE}" \
   "${BASE_URL}/api/v1/auth/session"
 
-python3 - "${USERS_REQUEST_FILE}" "${BASE_URL}/api/v1/users" <<'PY'
+python3 - "${OPERATORS_REQUEST_FILE}" "${BASE_URL}/api/v1/operators" <<'PY'
 import json
 from pathlib import Path
 import sys
@@ -303,12 +303,12 @@ payload = {
 Path(out_path).write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 PY
 
-log "running client users check"
+log "running client operators check"
 client_curl \
   -H "Authorization: Bearer ${TOKEN}" \
-  -o "${USERS_BODY_FILE}" \
-  -D "${USERS_META_FILE}" \
-  "${BASE_URL}/api/v1/users"
+  -o "${OPERATORS_BODY_FILE}" \
+  -D "${OPERATORS_META_FILE}" \
+  "${BASE_URL}/api/v1/operators"
 
 if ! bool_true "${BUILDER_ENABLED}" && bool_true "${BUILDER_EXPECT_DISABLED}"; then
   python3 - "${DISABLED_BUILD_PROFILES_REQUEST_FILE}" "${BASE_URL}/api/v1/work-profiles" <<'PY'
@@ -557,7 +557,7 @@ PY
 
 fi
 
-python3 - "${RUN_DIR}/metadata/client-verify.json" "${SCRIPT_DIR}" "${INSTALL_CONFIG}" "${BASE_URL}" "${USERNAME}" "${BUILDER_ENABLED}" "${BUILDER_EXPECT_DISABLED}" "${LOGIN_BODY_FILE}" "${LOGIN_META_FILE}" "${LOGIN_REQUEST_FILE}" "${SESSION_BODY_FILE}" "${SESSION_META_FILE}" "${SESSION_REQUEST_FILE}" "${USERS_BODY_FILE}" "${USERS_META_FILE}" "${USERS_REQUEST_FILE}" "${DISABLED_BUILD_PROFILES_BODY_FILE}" "${DISABLED_BUILD_PROFILES_META_FILE}" "${DISABLED_BUILD_PROFILES_REQUEST_FILE}" "${DISABLED_MCP_INITIALIZE_BODY_FILE}" "${DISABLED_MCP_INITIALIZE_META_FILE}" "${DISABLED_MCP_INITIALIZE_REQUEST_FILE}" "${DISABLED_MCP_TOOLS_BODY_FILE}" "${DISABLED_MCP_TOOLS_META_FILE}" "${DISABLED_MCP_TOOLS_REQUEST_FILE}" "${DISABLED_MCP_CALL_BODY_FILE}" "${DISABLED_MCP_CALL_META_FILE}" "${DISABLED_MCP_CALL_REQUEST_FILE}" "${BUILDER_PROFILES_BODY_FILE}" "${BUILDER_PROFILES_META_FILE}" "${BUILDER_PROFILES_REQUEST_FILE}" "${MCP_INITIALIZE_BODY_FILE}" "${MCP_INITIALIZE_META_FILE}" "${MCP_INITIALIZE_REQUEST_FILE}" "${MCP_TOOLS_BODY_FILE}" "${MCP_TOOLS_META_FILE}" "${MCP_TOOLS_REQUEST_FILE}" <<'PY'
+python3 - "${RUN_DIR}/metadata/client-verify.json" "${SCRIPT_DIR}" "${INSTALL_CONFIG}" "${BASE_URL}" "${USERNAME}" "${BUILDER_ENABLED}" "${BUILDER_EXPECT_DISABLED}" "${LOGIN_BODY_FILE}" "${LOGIN_META_FILE}" "${LOGIN_REQUEST_FILE}" "${SESSION_BODY_FILE}" "${SESSION_META_FILE}" "${SESSION_REQUEST_FILE}" "${OPERATORS_BODY_FILE}" "${OPERATORS_META_FILE}" "${OPERATORS_REQUEST_FILE}" "${DISABLED_BUILD_PROFILES_BODY_FILE}" "${DISABLED_BUILD_PROFILES_META_FILE}" "${DISABLED_BUILD_PROFILES_REQUEST_FILE}" "${DISABLED_MCP_INITIALIZE_BODY_FILE}" "${DISABLED_MCP_INITIALIZE_META_FILE}" "${DISABLED_MCP_INITIALIZE_REQUEST_FILE}" "${DISABLED_MCP_TOOLS_BODY_FILE}" "${DISABLED_MCP_TOOLS_META_FILE}" "${DISABLED_MCP_TOOLS_REQUEST_FILE}" "${DISABLED_MCP_CALL_BODY_FILE}" "${DISABLED_MCP_CALL_META_FILE}" "${DISABLED_MCP_CALL_REQUEST_FILE}" "${BUILDER_PROFILES_BODY_FILE}" "${BUILDER_PROFILES_META_FILE}" "${BUILDER_PROFILES_REQUEST_FILE}" "${MCP_INITIALIZE_BODY_FILE}" "${MCP_INITIALIZE_META_FILE}" "${MCP_INITIALIZE_REQUEST_FILE}" "${MCP_TOOLS_BODY_FILE}" "${MCP_TOOLS_META_FILE}" "${MCP_TOOLS_REQUEST_FILE}" <<'PY'
 import json
 from pathlib import Path
 import sys
@@ -576,9 +576,9 @@ import sys
     session_body,
     session_meta,
     session_request,
-    users_body,
-    users_meta,
-    users_request,
+    operators_body,
+    operators_meta,
+    operators_request,
     disabled_build_profiles_body,
     disabled_build_profiles_meta,
     disabled_build_profiles_request,
@@ -618,8 +618,8 @@ def summarize_json(path: str):
       summary = {"keys": sorted(data.keys())}
       if "accessToken" in data:
         summary["hasAccessToken"] = True
-      if "users" in data and isinstance(data["users"], list):
-        summary["userCount"] = len(data["users"])
+      if "operators" in data and isinstance(data["operators"], list):
+        summary["operatorCount"] = len(data["operators"])
       if "tools" in data and isinstance(data["tools"], list):
         summary["toolNames"] = sorted(item.get("name", "") for item in data["tools"] if isinstance(item, dict))
       result = data.get("result")
@@ -671,18 +671,18 @@ payload = {
             "bodyLog": session_body,
             "metaLog": session_meta,
         },
-        "users": {
-            "request": load_request(users_request),
-            "requestLog": users_request,
-            "statusCode": status_code(users_meta),
-            "summary": summarize_json(users_body),
-            "bodyLog": users_body,
-            "metaLog": users_meta,
+        "operators": {
+            "request": load_request(operators_request),
+            "requestLog": operators_request,
+            "statusCode": status_code(operators_meta),
+            "summary": summarize_json(operators_body),
+            "bodyLog": operators_body,
+            "metaLog": operators_meta,
         },
     },
 }
 
-for key in ("login", "session", "users"):
+for key in ("login", "session", "operators"):
     code = payload["checks"][key]["statusCode"]
     if code is not None and code >= 400:
         raise SystemExit(f"{key} returned HTTP {code}")
