@@ -32,7 +32,7 @@ Use this index to find the one canonical document for your task.
 
 ## Specialized / Internal
 
-- Action Runtime architecture and metadata contract:
+- Automation Runtime architecture and metadata contract:
 - PostgreSQL control-plane migration and deployment-profile implementation:
   [internal/postgresql-deployment-profile-plan.md](internal/postgresql-deployment-profile-plan.md)
 - Configuration archive, PostgreSQL recovery, and install bootstrap plan:
@@ -44,5 +44,5 @@ Use this index to find the one canonical document for your task.
 
 - Bundle assembly examples live under
   [examples](examples).
-- Action Runtime metadata bundle contract fixture lives under
+- Automation Runtime metadata bundle contract fixture lives under
   [examples/metadata-bundle-contract](examples/metadata-bundle-contract).

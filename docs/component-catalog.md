@@ -88,7 +88,7 @@ Today or planned next, that payload may include:
   schemas executed by the already-installed software runtime
 
 Dynamic capability definitions ship through the signed metadata bundle. The
-Go-native Action Runtime image and chart ship in the foundation.
+Go-native Automation Runtime image and chart ship in the foundation.
 
 The release-side contract fixture for this metadata layout lives under
 `docs/examples/metadata-bundle-contract/`.

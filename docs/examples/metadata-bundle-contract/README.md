@@ -1,6 +1,6 @@
 # Metadata Bundle Contract Fixture
 
-This example is the release-side contract fixture for the Action Runtime
+This example is the release-side contract fixture for the Automation Runtime
 metadata bundle layout.
 
 It is intentionally small and illustrative:

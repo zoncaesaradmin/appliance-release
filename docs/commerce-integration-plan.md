@@ -64,7 +64,7 @@ ace-core
 
 ace-apps
   ui-server
-  action-runtime
+  automation-runtime
   channel-integration
   ordering
   application-identity
