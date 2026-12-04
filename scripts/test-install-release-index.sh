@@ -27,10 +27,10 @@ architecture: amd64
 packs:
   - id: foundation
     filename: appliance-0.1.0-foundation-amd64.tar.gz
-    capabilities: [base, actions, lan-discovery, files, video, guest-access, focus-content, plaintext-http, application-auth]
+    capabilities: [base, automations, lan-discovery, files, video, guest-access, focus-content, plaintext-http, application-auth]
 capabilityPacks:
   base: foundation
-  actions: foundation
+  automations: foundation
   lan-discovery: foundation
   files: foundation
   video: foundation
@@ -44,15 +44,15 @@ capabilityPacks:
   future: future-package
 profiles:
   core:
-    capabilities: [base, actions, lan-discovery, files]
+    capabilities: [base, automations, lan-discovery, files]
   training:
-    capabilities: [base, actions, lan-discovery, files, video, guest-access, focus-content, plaintext-http]
+    capabilities: [base, automations, lan-discovery, files, video, guest-access, focus-content, plaintext-http]
   storage-landns:
-    capabilities: [base, actions, lan-discovery, files, artifact, dns]
+    capabilities: [base, automations, lan-discovery, files, artifact, dns]
   lanllm:
-    capabilities: [base, actions, lan-discovery, inference]
+    capabilities: [base, automations, lan-discovery, inference]
   future-profile:
-    capabilities: [base, actions, lan-discovery, future]
+    capabilities: [base, automations, lan-discovery, future]
   application-core:
     capabilities: [base, channel-integrations, commerce, application-auth]
 EOF
@@ -63,7 +63,7 @@ architecture: amd64
 packs:
   - id: foundation
     filename: appliance-0.1.0-foundation-amd64.tar.gz
-    capabilities: [base, actions, lan-discovery, files, video, guest-access, focus-content, plaintext-http, application-auth]
+    capabilities: [base, automations, lan-discovery, files, video, guest-access, focus-content, plaintext-http, application-auth]
   - id: app-stack
     filename: appliance-0.1.0-app-stack-amd64.tar.gz
     capabilities: [channel-integrations, commerce, application-identity]
@@ -84,7 +84,7 @@ packs:
     capabilities: [inference]
 capabilityPacks:
   base: foundation
-  actions: foundation
+  automations: foundation
   lan-discovery: foundation
   files: foundation
   video: foundation
@@ -106,13 +106,13 @@ capabilityPacks:
   geo-zone-editor: geo-stack
 profiles:
   core:
-    capabilities: [base, actions, lan-discovery, files]
+    capabilities: [base, automations, lan-discovery, files]
   training:
-    capabilities: [base, actions, lan-discovery, files, video, guest-access, focus-content, plaintext-http]
+    capabilities: [base, automations, lan-discovery, files, video, guest-access, focus-content, plaintext-http]
   storage-landns:
-    capabilities: [base, actions, lan-discovery, files, artifact, dns]
+    capabilities: [base, automations, lan-discovery, files, artifact, dns]
   lanllm:
-    capabilities: [base, actions, lan-discovery, inference]
+    capabilities: [base, automations, lan-discovery, inference]
   application-core:
     capabilities: [base, channel-integrations, commerce, application-identity, application-auth, provider-management, geo-spatial-store, geo-data-api, geo-basemap, geo-zone-editor]
 EOF
