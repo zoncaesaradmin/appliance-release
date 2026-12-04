@@ -17,7 +17,7 @@ do not put it in Git, the release bundle, shell history, or support bundles:
   "graph_api_version": "v21.0",
   "otp_template_name": "your_approved_authentication_template",
   "otp_template_language": "en_US",
-  "tenant_id": "default-tenant",
+  "operator_account_id": "default-operator-account",
   "channel_id": "customer-whatsapp"
 }
 ```
@@ -27,9 +27,9 @@ whose body accepts the six-digit code parameter. The installer does not create
 or approve Meta templates; configure that template in the WhatsApp Business
 account first.
 
-`tenant_id` and `channel_id` are provider-neutral application identity
+`operator_account_id` and `channel_id` are provider-neutral application identity
 bindings. They are optional for the first customer endpoint and default to
-`default-tenant` and `customer-whatsapp`; use a distinct stable channel ID for each
+`default-operator-account` and `customer-whatsapp`; use a distinct stable channel ID for each
 additional platform number after that channel has been provisioned in the
 identity store. The adapter verifies Meta's signature first, then resolves the
 sender through the internal identity contract. It never forwards a WhatsApp
