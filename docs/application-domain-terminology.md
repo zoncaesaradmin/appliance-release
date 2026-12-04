@@ -1,8 +1,8 @@
 # Application domain terminology
 
 > Superseded for appliance scope by
-> [operator-scope-terminology.md](operator-scope-terminology.md). The product
-> has one operator scope; references to tenants below are historical planning
+> [operator-account-terminology.md](operator-account-terminology.md). The product
+> has one operator account; references to tenants below are historical planning
 > material and must not be used for new APIs, UI, or installer workflows.
 
 This document is the terminology contract for the customer and provider sides
