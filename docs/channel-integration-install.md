@@ -1,8 +1,10 @@
 # Channel integration installation
 
-The signed `application-core` profile enables the `channel-integrations`
-capability. The capability is delivered in the app-stack bundle and renders
-one `channel-integration` Deployment and ClusterIP Service in `ace-apps`.
+The signed `application-core` profile enables the `channel-integrations` and
+provider-management capabilities. Channel integration is delivered in the
+app-stack bundle; provider management is delivered in the provider-stack
+bundle. Together they render the customer/provider channel adapter and
+provider-domain workloads in `ace-apps`.
 
 The adapter is optional at runtime, but its protected Meta/WhatsApp descriptor
 is required for an `application-core` install. Prepare it on the target host;
@@ -167,9 +169,10 @@ install:
   # cloudflare_tunnel_token_file: /absolute/path/cloudflare-tunnel.token
 ```
 
-The build/publish YAML must publish both `foundation` and `app-stack` (or use
-`all`). The `application-core` profile maps its application capabilities to the
-`app-stack` pack, so the installer downloads that optional pack automatically.
+The build/publish YAML must publish `foundation`, `app-stack`,
+`provider-stack`, and `geo-stack` (or use `all`). The `application-core`
+profile maps its application, provider, and Geo capabilities to those packs,
+so the installer downloads the required optional packs automatically.
 The runner copies the protected
 files to the target only for finalization, passes their paths and external
 origin settings to `zonctl`, and removes the temporary target copies afterward.

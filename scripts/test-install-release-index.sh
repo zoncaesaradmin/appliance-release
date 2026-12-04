@@ -67,6 +67,9 @@ packs:
   - id: app-stack
     filename: appliance-0.1.0-app-stack-amd64.tar.gz
     capabilities: [channel-integrations, commerce, application-identity]
+  - id: provider-stack
+    filename: appliance-0.1.0-provider-stack-amd64.tar.gz
+    capabilities: [provider-management]
   - id: geo-stack
     filename: appliance-0.1.0-geo-stack-amd64.tar.gz
     capabilities: [geo-spatial-store, geo-data-api, geo-basemap, geo-zone-editor]
@@ -96,6 +99,7 @@ capabilityPacks:
   commerce: app-stack
   application-identity: app-stack
   application-auth: foundation
+  provider-management: provider-stack
   geo-spatial-store: geo-stack
   geo-data-api: geo-stack
   geo-basemap: geo-stack
@@ -110,14 +114,14 @@ profiles:
   lanllm:
     capabilities: [base, actions, lan-discovery, inference]
   application-core:
-    capabilities: [base, channel-integrations, commerce, application-identity, application-auth, geo-spatial-store, geo-data-api, geo-basemap, geo-zone-editor]
+    capabilities: [base, channel-integrations, commerce, application-identity, application-auth, provider-management, geo-spatial-store, geo-data-api, geo-basemap, geo-zone-editor]
 EOF
 
 got="$(published_pack_ids_from_index "${TMP}/foundation-only.yaml")"
 [[ "${got}" == "foundation" ]] || fail "foundation-only index: got '${got}'"
 
 got="$(published_pack_ids_from_index "${TMP}/all-packs.yaml")"
-[[ "${got}" == "foundation app-stack geo-stack storage-network deviceuser std-llm" ]] || fail "all-packs index: got '${got}'"
+[[ "${got}" == "foundation app-stack provider-stack geo-stack storage-network deviceuser std-llm" ]] || fail "all-packs index: got '${got}'"
 
 pack_id_is_published foundation "${got}" || fail "foundation should be published"
 pack_id_is_published storage-network "${got}" || fail "storage-network should be published"
@@ -125,7 +129,7 @@ pack_id_is_published deviceuser "${got}" || fail "deviceuser should be published
 pack_id_is_published std-llm "foundation" && fail "std-llm must not be published in foundation-only set"
 
 req="$(required_packs_for_profile_from_index "${TMP}/all-packs.yaml" "application-core" | tr '\n' ' ' | sed 's/[[:space:]]*$//')"
-[[ "${req}" == "app-stack geo-stack" ]] || fail "application-core packs: '${req}'"
+[[ "${req}" == "app-stack geo-stack provider-stack" ]] || fail "application-core packs: '${req}'"
 
 archive="$(pack_filename_from_index "${TMP}/all-packs.yaml" "storage-network")"
 [[ "${archive}" == "appliance-0.1.0-storage-network-amd64.tar.gz" ]] || fail "storage-network archive: '${archive}'"

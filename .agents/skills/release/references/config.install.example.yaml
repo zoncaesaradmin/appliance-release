@@ -6,7 +6,7 @@
 # Must agree with build-publish on values (roles are never merged):
 #   product version (release.version optional; else configs/default-product-version)
 #   bundle_store download base (from the build-publish file)
-#   published packs must cover the profile (e.g. application-core needs foundation+app-stack+geo-stack;
+#   published packs must cover the profile (e.g. application-core needs foundation+app-stack+provider-stack+geo-stack;
 #   lanllm needs foundation+std-llm;
 #   private-ai / chat showcase also needs open-webui)
 #
@@ -62,8 +62,9 @@ install:
   # verification (+ client_verification) instead of flipping only the profile.
   appliance_profile: storage-landns
 
-  # application-core includes Geo zone editing. Publish
-  # build_flow.appliance_packs: foundation,app-stack,geo-stack. Employees open
+  # application-core includes provider workflows and Geo zone editing. Publish
+  # build_flow.appliance_packs: foundation,app-stack,provider-stack,geo-stack.
+  # Providers open /provider/login on the provider host; employees open
   # /geo/login on the app host; / stays /app/login.
 
   # External application origin is independent from the internal appliance
