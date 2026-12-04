@@ -386,7 +386,7 @@ if [[ -z "${USER_ARTIFACT_SERVER_SOURCE_IMAGE}" ]]; then
   ARTIFACT_SERVER_SOURCE_IMAGE="ghcr.io/project-zot/zot-linux-${TARGET_ARCH}:v${ARTIFACT_SERVER_VERSION}"
 fi
 
-# Pack selection (default all = foundation + app-stack + storage-network + deviceuser + std-llm;
+# Pack selection (default all = foundation + app-stack + provider-stack + storage-network + deviceuser + std-llm;
 # open-webui stays opt-in even for all).
 APPLIANCE_PACKS="${USER_APPLIANCE_PACKS:-${APPLIANCE_PACKS:-all}}"
 appliance_packs_resolve
@@ -522,6 +522,7 @@ GENERATED_DIR="${WORKSPACE}/generated"
 CONFIG_OUT="${GENERATED_DIR}/product-bundle.env"
 BUNDLE_DIR="${WORKSPACE}/out/appliance-${PRODUCT_VERSION}-foundation"
 APP_STACK_BUNDLE_DIR="${WORKSPACE}/out/appliance-${PRODUCT_VERSION}-app-stack"
+PROVIDER_STACK_BUNDLE_DIR="${WORKSPACE}/out/appliance-${PRODUCT_VERSION}-provider-stack"
 GEO_STACK_BUNDLE_DIR="${WORKSPACE}/out/appliance-${PRODUCT_VERSION}-geo-stack"
 STORAGE_NETWORK_BUNDLE_DIR="${WORKSPACE}/out/appliance-${PRODUCT_VERSION}-storage-network"
 DEVICEUSER_BUNDLE_DIR="${WORKSPACE}/out/appliance-${PRODUCT_VERSION}-deviceuser"
@@ -530,6 +531,7 @@ ACC_LLM_BUNDLE_DIR="${WORKSPACE}/out/appliance-${PRODUCT_VERSION}-acc-llm"
 OPEN_WEBUI_BUNDLE_DIR="${WORKSPACE}/out/appliance-${PRODUCT_VERSION}-open-webui"
 BUNDLE_ARCHIVE="${EXPORT_DIR}/$(appliance_pack_archive_name "${PRODUCT_VERSION}" foundation)"
 APP_STACK_ARCHIVE="${EXPORT_DIR}/$(appliance_pack_archive_name "${PRODUCT_VERSION}" app-stack)"
+PROVIDER_STACK_ARCHIVE="${EXPORT_DIR}/$(appliance_pack_archive_name "${PRODUCT_VERSION}" provider-stack)"
 GEO_STACK_ARCHIVE="${EXPORT_DIR}/$(appliance_pack_archive_name "${PRODUCT_VERSION}" geo-stack)"
 STORAGE_NETWORK_ARCHIVE="${EXPORT_DIR}/$(appliance_pack_archive_name "${PRODUCT_VERSION}" storage-network)"
 DEVICEUSER_ARCHIVE="${EXPORT_DIR}/$(appliance_pack_archive_name "${PRODUCT_VERSION}" deviceuser)"
@@ -2017,6 +2019,9 @@ CHANNEL_INTEGRATION_IMAGE_REF=""
 OFFERING_SVC_IMAGE_OUT="/workspace/.run/offering-svc-image.tar"
 OFFERING_SVC_IMAGE_REF_FILE="/workspace/.run/offering-svc-image.reference"
 OFFERING_SVC_IMAGE_REF=""
+PROVIDER_SVC_IMAGE_OUT="/workspace/.run/provider-svc-image.tar"
+PROVIDER_SVC_IMAGE_REF_FILE="/workspace/.run/provider-svc-image.reference"
+PROVIDER_SVC_IMAGE_REF=""
 APPLICATION_IDENTITY_IMAGE_OUT="/workspace/.run/application-identity-image.tar"
 APPLICATION_IDENTITY_IMAGE_REF_FILE="/workspace/.run/application-identity-image.reference"
 APPLICATION_IDENTITY_IMAGE_REF=""
@@ -2462,6 +2467,8 @@ CHANNEL_INTEGRATION_PACKAGE_LINES=""
 CHANNEL_INTEGRATION_ARCHIVE_ARG_LINES=""
 OFFERING_SVC_PACKAGE_LINES=""
 OFFERING_SVC_ARCHIVE_ARG_LINES=""
+PROVIDER_SVC_PACKAGE_LINES=""
+PROVIDER_SVC_ARCHIVE_ARG_LINES=""
 APPLICATION_IDENTITY_PACKAGE_LINES=""
 APPLICATION_IDENTITY_ARCHIVE_ARG_LINES=""
 AUTH_SERVICE_PACKAGE_LINES=""
@@ -2495,6 +2502,22 @@ OFFERING_SVC_EOF
   OFFERING_SVC_ARCHIVE_ARG_LINES='BUNDLED_IMAGE_ARGS+=(
   --extra-oci-image "${OFFERING_SVC_IMAGE_OUT}"
   --extra-oci-image-reference "${OFFERING_SVC_IMAGE_REF}"
+)
+'
+fi
+if [[ "${NEED_PROVIDER_SVC_IMAGE:-0}" == "1" ]] && ! bool_true "${FREEZE_THIRD_PARTY_ONLY}"; then
+  PROVIDER_SVC_PACKAGE_LINES=$(cat <<PROVIDER_SVC_EOF
+make package-provider-svc-image-archive OUT_FILE="\${PROVIDER_SVC_IMAGE_OUT}" IMAGE_TAG="\${CODE_VERSION}" \\
+  REFERENCE_OUT_FILE="\${PROVIDER_SVC_IMAGE_REF_FILE}" \\
+  GO_IMAGE=$(shell_quote "${CP_GO_IMAGE}") \\
+  RUNTIME_IMAGE=$(shell_quote "${CP_RUNTIME_IMAGE}") \\
+  RUNTIME_PREBAKED=$(shell_quote "${RUNTIME_PACKAGES_INSTALLED}")
+PROVIDER_SVC_IMAGE_REF="\$(tr -d '\r\n' < "\${PROVIDER_SVC_IMAGE_REF_FILE}")"
+PROVIDER_SVC_EOF
+)
+  PROVIDER_SVC_ARCHIVE_ARG_LINES='BUNDLED_IMAGE_ARGS+=(
+  --extra-oci-image "${PROVIDER_SVC_IMAGE_OUT}"
+  --extra-oci-image-reference "${PROVIDER_SVC_IMAGE_REF}"
 )
 '
 fi
@@ -2547,6 +2570,7 @@ ${HOST_AGENTD_PACKAGE_LINES}
 ${HOST_AGENT_IMAGE_PACKAGE_LINES}
 ${CHANNEL_INTEGRATION_PACKAGE_LINES}
 ${OFFERING_SVC_PACKAGE_LINES}
+${PROVIDER_SVC_PACKAGE_LINES}
 ${APPLICATION_IDENTITY_PACKAGE_LINES}
 ${AUTH_SERVICE_PACKAGE_LINES}
 PRODUCT_EOF
@@ -2577,6 +2601,7 @@ METADATA_BUNDLE_ARCHIVE_FOR_DEV="\$(bash ./scripts/package/generate-metadata-bun
 ${BUNDLED_IMAGE_ARG_LINES}
 ${CHANNEL_INTEGRATION_ARCHIVE_ARG_LINES}
 ${OFFERING_SVC_ARCHIVE_ARG_LINES}
+${PROVIDER_SVC_ARCHIVE_ARG_LINES}
 ${APPLICATION_IDENTITY_ARCHIVE_ARG_LINES}
 ${AUTH_SERVICE_ARCHIVE_ARG_LINES}
 
@@ -2637,6 +2662,9 @@ CHANNEL_INTEGRATION_IMAGE_REF=""
 OFFERING_SVC_IMAGE_OUT="/workspace/.run/offering-svc-image.tar"
 OFFERING_SVC_IMAGE_REF_FILE="/workspace/.run/offering-svc-image.reference"
 OFFERING_SVC_IMAGE_REF=""
+PROVIDER_SVC_IMAGE_OUT="/workspace/.run/provider-svc-image.tar"
+PROVIDER_SVC_IMAGE_REF_FILE="/workspace/.run/provider-svc-image.reference"
+PROVIDER_SVC_IMAGE_REF=""
 APPLICATION_IDENTITY_IMAGE_OUT="/workspace/.run/application-identity-image.tar"
 APPLICATION_IDENTITY_IMAGE_REF_FILE="/workspace/.run/application-identity-image.reference"
 APPLICATION_IDENTITY_IMAGE_REF=""
@@ -2866,6 +2894,10 @@ if appliance_pack_wanted app-stack; then
   create_gzip_tarball "${APP_STACK_ARCHIVE}" "$(dirname "${APP_STACK_BUNDLE_DIR}")" "$(basename "${APP_STACK_BUNDLE_DIR}")"
   EXPORTED_ARCHIVES+=("${APP_STACK_ARCHIVE}")
 fi
+if appliance_pack_wanted provider-stack; then
+  create_gzip_tarball "${PROVIDER_STACK_ARCHIVE}" "$(dirname "${PROVIDER_STACK_BUNDLE_DIR}")" "$(basename "${PROVIDER_STACK_BUNDLE_DIR}")"
+  EXPORTED_ARCHIVES+=("${PROVIDER_STACK_ARCHIVE}")
+fi
 if appliance_pack_wanted geo-stack; then
   create_gzip_tarball "${GEO_STACK_ARCHIVE}" "$(dirname "${GEO_STACK_BUNDLE_DIR}")" "$(basename "${GEO_STACK_BUNDLE_DIR}")"
   EXPORTED_ARCHIVES+=("${GEO_STACK_ARCHIVE}")
@@ -2899,6 +2931,7 @@ python3 "${SCRIPT_DIR}/write-release-index.py" "${RELEASE_INDEX}" "${PRODUCT_VER
   ${APPLIANCE_PACKS_RESOLVED} \
   "$(basename "${BUNDLE_ARCHIVE}")" \
   "$(basename "${APP_STACK_ARCHIVE}")" \
+  "$(basename "${PROVIDER_STACK_ARCHIVE}")" \
   "$(basename "${GEO_STACK_ARCHIVE}")" \
   "$(basename "${STORAGE_NETWORK_ARCHIVE}")" \
   "$(basename "${DEVICEUSER_ARCHIVE}")" \
@@ -2930,6 +2963,9 @@ if appliance_pack_wanted foundation; then
 fi
 if appliance_pack_wanted app-stack; then
   echo "  ${APP_STACK_BUNDLE_DIR}"
+fi
+if appliance_pack_wanted provider-stack; then
+  echo "  ${PROVIDER_STACK_BUNDLE_DIR}"
 fi
 if appliance_pack_wanted storage-network; then
   echo "  ${STORAGE_NETWORK_BUNDLE_DIR}"

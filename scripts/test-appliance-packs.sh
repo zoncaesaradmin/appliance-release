@@ -21,11 +21,11 @@ assert_eq() {
 APPLIANCE_PACKS=""
 appliance_packs_resolve
 assert_eq "${APPLIANCE_PACKS}" "all" "empty defaults to all token"
-assert_eq "${APPLIANCE_PACKS_RESOLVED}" "foundation app-stack storage-network deviceuser std-llm" "empty → all packs"
+assert_eq "${APPLIANCE_PACKS_RESOLVED}" "foundation app-stack provider-stack storage-network deviceuser std-llm" "empty → all packs"
 
 APPLIANCE_PACKS="all"
 appliance_packs_resolve
-assert_eq "${APPLIANCE_PACKS_RESOLVED}" "foundation app-stack storage-network deviceuser std-llm" "all"
+assert_eq "${APPLIANCE_PACKS_RESOLVED}" "foundation app-stack provider-stack storage-network deviceuser std-llm" "all"
 
 APPLIANCE_PACKS="foundation"
 appliance_packs_resolve
@@ -46,6 +46,11 @@ APPLIANCE_PACKS="app-stack"
 appliance_packs_resolve
 assert_eq "${APPLIANCE_PACKS_RESOLVED}" "foundation app-stack" "app-stack auto-includes foundation"
 appliance_pack_wanted app-stack || fail "app-stack should be wanted"
+
+APPLIANCE_PACKS="provider-stack"
+appliance_packs_resolve
+assert_eq "${APPLIANCE_PACKS_RESOLVED}" "foundation provider-stack" "provider-stack auto-includes foundation"
+appliance_pack_wanted provider-stack || fail "provider-stack should be wanted"
 
 APPLIANCE_PACKS="std-llm"
 appliance_packs_resolve

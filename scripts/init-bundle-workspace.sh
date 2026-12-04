@@ -501,6 +501,7 @@ product_version = str(config.get("bundleVersion", "0.0.0"))
 pack_specs = (
     ("foundation", f"appliance-{product_version}-foundation", "foundation"),
     ("app-stack", f"appliance-{product_version}-app-stack", "app-stack"),
+    ("provider-stack", f"appliance-{product_version}-provider-stack", "provider-stack"),
     ("geo-stack", f"appliance-{product_version}-geo-stack", "geo-stack"),
     ("storage-network", f"appliance-{product_version}-storage-network", "storage-network"),
     ("deviceuser", f"appliance-{product_version}-deviceuser", "deviceuser"),
@@ -528,6 +529,7 @@ This workspace is the handoff point between the two repos:
 4. \`appliance-release\` assembles signed packs using:
    \`${WORKDIR}/bundle-assembly.foundation.json\`
    \`${WORKDIR}/bundle-assembly.app-stack.json\`
+   \`${WORKDIR}/bundle-assembly.provider-stack.json\`
    \`${WORKDIR}/bundle-assembly.geo-stack.json\`
    \`${WORKDIR}/bundle-assembly.storage-network.json\`
    \`${WORKDIR}/bundle-assembly.deviceuser.json\`
@@ -562,6 +564,7 @@ echo "  config: ${CONFIG_PATH}"
 echo "  pack configs:"
 echo "    ${WORKDIR}/bundle-assembly.foundation.json"
 echo "    ${WORKDIR}/bundle-assembly.app-stack.json"
+echo "    ${WORKDIR}/bundle-assembly.provider-stack.json"
 echo "    ${WORKDIR}/bundle-assembly.storage-network.json"
 echo "    ${WORKDIR}/bundle-assembly.deviceuser.json"
 echo "    ${WORKDIR}/bundle-assembly.std-llm.json"
