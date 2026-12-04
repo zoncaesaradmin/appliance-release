@@ -1,5 +1,10 @@
 # Application domain terminology
 
+> Superseded for appliance scope by
+> [operator-scope-terminology.md](operator-scope-terminology.md). The product
+> has one operator scope; references to tenants below are historical planning
+> material and must not be used for new APIs, UI, or installer workflows.
+
 This document is the terminology contract for the customer and provider sides
 of Zonited. It is a naming and ownership contract only. It does not add
 provider onboarding behavior.
