@@ -194,14 +194,14 @@ Exit gate:
 Implementation in `appliance-code`:
 
 - Add a pinned PostgreSQL driver and a dedicated `storage/postgres` adapter.
-- Maintain PostgreSQL-native migration files and migration-history checks;
-  do not execute the SQLite migration files against PostgreSQL.
+- Maintain one PostgreSQL-native current schema for clean installation; do not
+  execute SQLite schema files against PostgreSQL.
 - Map SQL failures consistently to `storage.ErrNotFound`,
   `storage.ErrConflict`, and explicit unavailable/timeout errors.
 - Add bounded connection-pool, connection lifetime, query timeout, and
   transaction settings to typed configuration.
-- Acquire a database migration/advisory lock so later control-plane replicas
-  cannot apply migrations concurrently.
+- Ensure the single clean-install schema is applied before the service becomes
+  ready; no in-place schema upgrade path is part of this release.
 - Ensure readiness verifies usable database connectivity, not only an open
   TCP port.
 - Preserve fixed IDs, timestamp precision, audit hash-chain contents, binary

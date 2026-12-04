@@ -299,10 +299,10 @@ while omitting the control-plane database.
 
 - Publish the inclusion matrix above as product/API contract and settle the
   licensing/identity policy.
-- Complete the native PostgreSQL repository set and native migration history;
-  remove production dependence on the SQLite-named compatibility adapter.
-- Add migration/advisory locking, dirty/newer schema refusal, bounded query
-  timeouts, and PostgreSQL integration tests.
+- Complete the native PostgreSQL repository set and current schema; remove
+  production dependence on the SQLite-named compatibility adapter.
+- Add clean-schema initialization, bounded query timeouts, and PostgreSQL
+  integration tests.
 
 **Exit gate:** every current repository contract passes against native
 PostgreSQL and no production PostgreSQL code path uses SQLite migrations or
