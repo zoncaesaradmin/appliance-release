@@ -32,7 +32,7 @@ KNOWN_ARTIFACTS = (
     "message-broker-image",
     "message-broker-chart",
     "channel-integration-image",
-    "ordering-image",
+    "offering-svc-image",
     "application-identity-image",
     "auth-service-image",
     "host-agent-daemon",
