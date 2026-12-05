@@ -24,6 +24,7 @@ export ONLINE_REGISTRY_TLS_VERIFY=true
 export APPLIANCE_BUILD_SUDO_PASSWORD='caesar'
 export APPLIANCE_TARGET_SUDO_PASSWORD='caesar'
 export APPLIANCE_FIRST_ADMIN_PASSWORD='ins3965!'
+export APPLIANCE_FIRST_OPERATOR_PASSWORD='change-me-after-install'
 export APPLIANCE_DEFAULT_TENANT_MEMBER_PASSWORD='change-me-after-install'
 ```
 
@@ -62,6 +63,10 @@ Notes:
   true (first-admin bootstrap + Mac-side API verification), or when the
   default-tenant member bootstrap needs to log in as the already-created
   administrator.
+- `APPLIANCE_FIRST_OPERATOR_PASSWORD` is used only when
+  `install.bootstrap_operator` is true. The freshly bootstrapped administrator
+  creates the configured operator through `POST /api/v1/operators`; the
+  password is never stored in YAML, Git, release artifacts, logs, or metadata.
 - `APPLIANCE_DEFAULT_TENANT_MEMBER_PASSWORD` is used only when
   `install.bootstrap_default_tenant_member` is true. The installer calls the
   product-owned tenant API, creates the configured member only if that username
@@ -70,6 +75,12 @@ Notes:
   configs (`install.bootstrap_admin: false`). Set `install.bootstrap_admin: true`
   to run them. Username comes from `install.bootstrap_admin_username`; password
   from `APPLIANCE_FIRST_ADMIN_PASSWORD`.
+- Test operator bootstrap is **off by default**. Set
+  `install.bootstrap_operator: true` together with
+  `install.bootstrap_operator_username` and `install.bootstrap_admin: true` to
+  create the operator after administrator bootstrap. The step is idempotent,
+  runs only during fresh-install finalization, and keeps an existing username
+  unchanged.
 - Set `install.bootstrap_default_tenant_member: true` to provision the seeded
   `default-tenant` through the control-plane API. The member username and
   display name come from `install.bootstrap_default_tenant_member_username` and
@@ -223,9 +234,10 @@ and Helm applies atomically without deleting namespaces or PVCs.
 - **Step 2** `install` — stage the bootstrap target
 - **Step 2a** `clusterStageFinalize` — stage both peer servers and finalize
   only after the direct-API/embedded-etcd gate passes
-- **Step 2b–2d** bootstrap admin (if `install.bootstrap_admin`), default tenant
-  member (if `install.bootstrap_default_tenant_member`), default license
-  (if `install.enable_default_license`), target verify, client/API verify from the Mac
+- **Step 2b–2d** bootstrap admin (if `install.bootstrap_admin`), optional test
+  operator (if `install.bootstrap_operator`), default tenant member (if
+  `install.bootstrap_default_tenant_member`), default license (if
+  `install.enable_default_license`), target verify, client/API verify from the Mac
 - **Step 3** `report` — summarize the run
 
 One config file today; stages are ordered so build/publish and install/verify

@@ -30,6 +30,7 @@ Export on this Mac as needed:
   APPLIANCE_BUILD_SUDO_PASSWORD  build host
   APPLIANCE_TARGET_SUDO_PASSWORD install + bootstrap + target verify
   APPLIANCE_FIRST_ADMIN_PASSWORD when install.bootstrap_admin is true
+  APPLIANCE_FIRST_OPERATOR_PASSWORD when install.bootstrap_operator is true
   APPLIANCE_DEFAULT_TENANT_MEMBER_PASSWORD when
                                  install.bootstrap_default_tenant_member is true
 
@@ -233,6 +234,7 @@ PY
   fi
 
   BOOTSTRAP_ADMIN="false"
+  BOOTSTRAP_OPERATOR="false"
   BOOTSTRAP_DEFAULT_TENANT_MEMBER="false"
   ENABLE_DEFAULT_LICENSE="false"
   APPLIANCE_PROFILE="$(config_get_optional "${INSTALL_CONFIG}" "install.appliance_profile" || true)"
@@ -247,11 +249,17 @@ PY
   if [[ -n "$(config_get_optional "${INSTALL_CONFIG}" "install.bootstrap_admin" || true)" ]]; then
     BOOTSTRAP_ADMIN="$(config_require_bool "${INSTALL_CONFIG}" "install.bootstrap_admin")"
   fi
+  if [[ -n "$(config_get_optional "${INSTALL_CONFIG}" "install.bootstrap_operator" || true)" ]]; then
+    BOOTSTRAP_OPERATOR="$(config_require_bool "${INSTALL_CONFIG}" "install.bootstrap_operator")"
+  fi
   if [[ -n "$(config_get_optional "${INSTALL_CONFIG}" "install.bootstrap_default_tenant_member" || true)" ]]; then
     BOOTSTRAP_DEFAULT_TENANT_MEMBER="$(config_require_bool "${INSTALL_CONFIG}" "install.bootstrap_default_tenant_member")"
   fi
   if [[ -n "$(config_get_optional "${INSTALL_CONFIG}" "install.enable_default_license" || true)" ]]; then
     ENABLE_DEFAULT_LICENSE="$(config_require_bool "${INSTALL_CONFIG}" "install.enable_default_license")"
+  fi
+  if bool_true "${BOOTSTRAP_OPERATOR}" && ! bool_true "${BOOTSTRAP_ADMIN}"; then
+    fail "install.bootstrap_operator requires install.bootstrap_admin=true"
   fi
   # An embedded-etcd install is only an appliance after the peer stages and
   # bootstrap finalization have passed. Bootstrap product accounts/licenses
@@ -278,6 +286,16 @@ PY
       --run-dir "${RUN_DIR}"
   else
     log "── bootstrapAdmin: skipped (install.bootstrap_admin not true)"
+  fi
+
+  if [[ "${INSTALL_OPERATION}" != "upgrade" ]] && bool_true "${BOOTSTRAP_OPERATOR}"; then
+    log "── bootstrapOperator (install.bootstrap_operator=true)"
+    bash "${SCRIPT_DIR}/bootstrap-operator-on-target.sh" \
+      --config "${DEVHOST_CONFIG}" \
+      --install-config "${INSTALL_CONFIG}" \
+      --run-dir "${RUN_DIR}"
+  else
+    log "── bootstrapOperator: skipped (install.bootstrap_operator not true)"
   fi
 
   if [[ "${INSTALL_OPERATION}" != "upgrade" ]] && bool_true "${BOOTSTRAP_DEFAULT_TENANT_MEMBER}"; then

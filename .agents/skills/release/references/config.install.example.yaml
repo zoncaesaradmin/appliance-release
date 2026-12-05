@@ -26,6 +26,7 @@
 #   APPLIANCE_TARGET_SUDO_PASSWORD
 #   APPLIANCE_FIRST_ADMIN_PASSWORD  (when install.bootstrap_admin or
 #                                    install.bootstrap_default_tenant_member is true)
+#   APPLIANCE_FIRST_OPERATOR_PASSWORD (when install.bootstrap_operator is true)
 #   APPLIANCE_DEFAULT_TENANT_MEMBER_PASSWORD (when
 #                                    install.bootstrap_default_tenant_member is true)
 #   DEV_REGISTRY* when downloading via the appliance file API
@@ -132,6 +133,11 @@ install:
 
   # Used when install.bootstrap_admin is true
   bootstrap_admin_username: admin
+  # Optional test-only bootstrap. When enabled, the freshly bootstrapped
+  # administrator creates this separate operator through the normal API. It
+  # requires bootstrap_admin=true and is skipped when this block is absent.
+  # bootstrap_operator: true
+  # bootstrap_operator_username: operator
   # Used when install.bootstrap_default_tenant_member is true
   bootstrap_default_tenant_member_username: default-tenant-user
   bootstrap_default_tenant_member_display_name: Default Tenant User

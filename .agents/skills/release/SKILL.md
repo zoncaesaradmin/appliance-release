@@ -147,7 +147,8 @@ changes, and unknown ownership remain fail-closed.
 Secrets stay in the Mac shell as env vars **named** by config `*_env` keys
 (`DEV_*`, online `DOCKERHUB_USER` / `DOCKERHUB_TOKEN`,
 `APPLIANCE_BUILD_SUDO_PASSWORD`, `APPLIANCE_TARGET_SUDO_PASSWORD`,
-`APPLIANCE_FIRST_ADMIN_PASSWORD` when `install.bootstrap_admin` is true).
+`APPLIANCE_FIRST_ADMIN_PASSWORD` when `install.bootstrap_admin` is true,
+`APPLIANCE_FIRST_OPERATOR_PASSWORD` when `install.bootstrap_operator` is true).
 
 Important rules:
 
