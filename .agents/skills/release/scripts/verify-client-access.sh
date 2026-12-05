@@ -75,6 +75,9 @@ if [[ -z "${RUN_DIR}" ]]; then
 fi
 BASE_URL="$(config_get_optional "${INSTALL_CONFIG}" "client_verification.base_url" || true)"
 USERNAME="$(config_get_optional "${INSTALL_CONFIG}" "client_verification.username" || true)"
+if [[ -z "${USERNAME}" ]]; then
+  USERNAME="$(config_get_optional "${INSTALL_CONFIG}" "install.bootstrap_admin_username" || true)"
+fi
 if [[ -z "${BASE_URL}" ]]; then
   if BASE_URL="$(derive_client_base_url_from_install "${INSTALL_CONFIG}" 2>/dev/null)"; then
     log "derived client_verification.base_url from install.appliance_name + install.dns_zone: ${BASE_URL}"

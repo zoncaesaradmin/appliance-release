@@ -182,7 +182,9 @@ client_verification:
   # orchestrator has target_host.alias as user@IPv4 (curl --resolve is applied).
   # Optional override: connect_ip: 192.168.1.151
   base_url: https://192.168.1.151
-  username: admin
+  # Optional username override. When omitted, client verification uses
+  # install.bootstrap_admin_username and then falls back to admin.
+  # username: admin
   artifact:
     enabled: true
     expect_denied_scope: false

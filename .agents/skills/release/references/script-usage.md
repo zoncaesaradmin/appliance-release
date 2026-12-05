@@ -389,6 +389,10 @@ does **not** use the appliance as a recursive DNS server, so when
 client verify maps the FQDN with `curl --resolve` / a forced connect IP. You can
 also set `client_verification.connect_ip` or pass `--connect-ip`.
 
+The login username comes from `client_verification.username` when explicitly
+configured. Otherwise it follows `install.bootstrap_admin_username`, with
+`admin` retained only as the final legacy fallback.
+
 This script checks:
 
 - `POST /api/v1/auth/login`
