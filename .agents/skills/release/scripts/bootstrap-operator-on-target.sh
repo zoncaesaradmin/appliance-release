@@ -10,7 +10,9 @@ usage() {
 usage: bootstrap-operator-on-target.sh [options]
 
 Create the configured test operator through the administrator-facing
-control-plane API. Safe to rerun: an existing username is kept unchanged.
+control-plane API. Safe to rerun when the username already belongs to an
+operator user; a collision with an ordinary control-plane user fails rather
+than silently treating that user as operator staff.
 
 Options:
   --config PATH            Devhost config (target_host.alias -> connect IP)

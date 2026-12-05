@@ -195,7 +195,7 @@ Product-owned install helper: `scripts/install-release.sh`
 **Install path**
 
 - `scripts/run-install-via-public-helper-on-target.sh` — Mac: curl published helper on target
-- `scripts/bootstrap-admin-on-target.sh` / `bootstrap-default-tenant-member.sh` /
+- `scripts/bootstrap-admin-on-target.sh` / `bootstrap-operator-on-target.sh` /
   `bootstrap-default-license-on-target.sh` — optional product-owned bootstrap
 - `scripts/verify-target.sh` / `verify-client-access.sh` / `verify-artifact-access.py`
 

@@ -1,5 +1,12 @@
 # Application identity, authorization, and tenancy model
 
+> Superseded for the appliance fresh-install contract by
+> `docs/operator-account-terminology.md`. The appliance now uses the persisted
+> `default-operator-account` boundary; references below to `default-tenant`,
+> tenant administration, or `tenant_id` are historical application-domain
+> planning material and must not be used for new appliance APIs, UI, or
+> installer bootstrap steps.
+
 This document records the application-level identity and authorization model
 for customer, provider, channel, microzone, zonity, and tenant workflows. It extends the
 current mobile identity and commerce slices; it does not replace operator
