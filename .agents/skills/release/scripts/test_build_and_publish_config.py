@@ -45,11 +45,19 @@ def write(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
+def isolated_env(tmp: Path) -> dict[str, str]:
+    env = os.environ.copy()
+    home = tmp / "home"
+    home.mkdir(exist_ok=True)
+    env["HOME"] = str(home)
+    return env
+
+
 def run_build_publish_config(config: Path, run_dir: Path) -> subprocess.CompletedProcess[str]:
     # These tests exercise config validation. They must never inherit an
     # operator's build-host sudo credential or terminal: an absent secret must
     # fail closed rather than prompt and hang an interactive verification run.
-    env = os.environ.copy()
+    env = isolated_env(config.parent)
     env.pop("APPLIANCE_BUILD_SUDO_PASSWORD", None)
     return subprocess.run(
         [
@@ -97,7 +105,7 @@ def test_dockerhub_source_names_are_not_overwritten_before_lookup() -> None:
         config = tmp / "config.yaml"
         run_dir = tmp / "run"
         write(config, MINIMAL_VALID_CONFIG)
-        env = os.environ.copy()
+        env = isolated_env(tmp)
         env.pop("APPLIANCE_BUILD_SUDO_PASSWORD", None)
         env.update(
             {
@@ -209,7 +217,7 @@ def test_static_http_worker_does_not_require_bundle_store_credentials() -> None:
             "  publish_directory: /home/build/releases\n",
         )
         write(config, static_config)
-        env = os.environ.copy()
+        env = isolated_env(tmp)
         for name in ("DEV_REGISTRY", "DEV_REGISTRY_USER", "DEV_REGISTRY_TOKEN", "DEV_REGISTRY_TLS_VERIFY", "APPLIANCE_BUILD_SUDO_PASSWORD"):
             env.pop(name, None)
         env.update(

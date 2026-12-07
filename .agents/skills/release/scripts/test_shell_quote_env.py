@@ -32,6 +32,49 @@ def run_bash(script: str, env: dict[str, str] | None = None) -> subprocess.Compl
     )
 
 class ShellQuoteEnvTests(unittest.TestCase):
+    def test_resolve_secret_reads_direct_startup_file_assignment_without_sourcing(self) -> None:
+        script = f"""
+set -euo pipefail
+set +H
+home_dir="$HOME/.codex-secret-test-$$"
+mkdir -p "$home_dir"
+trap 'rm -rf "$home_dir"' EXIT
+cat >"$home_dir/.zshrc" <<'EOF'
+export APPLIANCE_TEST_SECRET='Kama@123'
+touch "$home_dir/should-not-run"
+EOF
+HOME="$home_dir" APPLIANCE_TEST_SECRET= bash -c '
+  source {COMMON.as_posix()!r}
+  got="$(resolve_secret APPLIANCE_TEST_SECRET "test secret")"
+  [[ "$got" == "Kama@123" ]]
+  [[ ! -e "$HOME/should-not-run" ]]
+'
+printf 'ok\\n'
+"""
+        result = run_bash(script)
+        self.assertEqual(result.returncode, 0, msg=f"stdout={result.stdout!r} stderr={result.stderr!r}")
+        self.assertEqual(result.stdout.strip(), "ok")
+
+    def test_resolve_secret_checks_bashrc_and_bash_profile_after_zshrc(self) -> None:
+        script = f"""
+set -euo pipefail
+set +H
+home_dir="$HOME/.codex-secret-test-$$"
+mkdir -p "$home_dir"
+trap 'rm -rf "$home_dir"' EXIT
+printf '%s\\n' 'APPLIANCE_TEST_SECRET="from-bashrc"' >"$home_dir/.bashrc"
+printf '%s\\n' 'export APPLIANCE_TEST_SECRET=from-profile' >"$home_dir/.bash_profile"
+HOME="$home_dir" APPLIANCE_TEST_SECRET= bash -c '
+  source {COMMON.as_posix()!r}
+  got="$(resolve_secret APPLIANCE_TEST_SECRET "test secret")"
+  [[ "$got" == "from-bashrc" ]]
+'
+printf 'ok\\n'
+"""
+        result = run_bash(script)
+        self.assertEqual(result.returncode, 0, msg=f"stdout={result.stdout!r} stderr={result.stderr!r}")
+        self.assertEqual(result.stdout.strip(), "ok")
+
     def test_append_env_assignment_survives_metacharacters(self) -> None:
         cases = [
             "plain-token",

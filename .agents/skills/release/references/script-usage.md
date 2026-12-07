@@ -27,6 +27,13 @@ export APPLIANCE_FIRST_ADMIN_PASSWORD='ins3965!'
 export APPLIANCE_FIRST_OPERATOR_PASSWORD='change-me-after-install'
 ```
 
+When the command is run from a non-interactive `bash` process, the release
+scripts also look for a direct assignment of the requested secret in
+`~/.zshrc`, `~/.bashrc`, and `~/.bash_profile` (in that order). They do not
+source those files. Keep secrets in the environment when possible; startup
+file lookup supports simple `export NAME=value` or `NAME=value` assignments
+without executing arbitrary shell code.
+
 Notes:
 
 - Pass three configs explicitly:

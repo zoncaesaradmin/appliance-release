@@ -32,6 +32,21 @@ resolve_secret() {
     return 0
   fi
 
+  # Release commands are normally invoked with `bash`, so the user's
+  # interactive shell startup files are not loaded. Read only direct
+  # assignments for the requested variable from the common local startup
+  # files. Do not source them: startup files can run arbitrary commands and
+  # may contain unrelated side effects. The parser intentionally supports
+  # simple `export NAME=value` / `NAME=value` forms only.
+  local startup_file startup_value
+  for startup_file in "${HOME}/.zshrc" "${HOME}/.bashrc" "${HOME}/.bash_profile"; do
+    startup_value="$(secret_from_startup_file "${startup_file}" "${env_name}" || true)"
+    if [[ -n "${startup_value}" ]]; then
+      printf '%s' "${startup_value}"
+      return 0
+    fi
+  done
+
   if [[ -t 0 ]]; then
     local entered
     read -r -s -p "${prompt_text}: " entered
@@ -41,6 +56,46 @@ resolve_secret() {
   fi
 
   fail "missing secret ${env_name}; export it or run interactively"
+}
+
+secret_from_startup_file() {
+  local file="$1"
+  local env_name="$2"
+  local line value
+
+  [[ -r "${file}" ]] || return 1
+  [[ "${env_name}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || return 1
+
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    if [[ "${line}" =~ ^[[:space:]]*export[[:space:]]+${env_name}[[:space:]]*=(.*)$ ]]; then
+      value="${BASH_REMATCH[1]}"
+    elif [[ "${line}" =~ ^[[:space:]]*${env_name}[[:space:]]*=(.*)$ ]]; then
+      value="${BASH_REMATCH[1]}"
+    else
+      continue
+    fi
+
+    value="${value#"${value%%[![:space:]]*}"}"
+    value="${value%"${value##*[![:space:]]}"}"
+    case "${value}" in
+      \"*\")
+        value="${value:1:${#value}-2}"
+        value="${value//\\\"/\"}"
+        value="${value//\\\\/\\}"
+        ;;
+      \'*\')
+        value="${value:1:${#value}-2}"
+        ;;
+      *)
+        value="${value%%[[:space:]]*}"
+        ;;
+    esac
+    [[ -n "${value}" ]] || continue
+    printf '%s' "${value}"
+    return 0
+  done < "${file}"
+
+  return 1
 }
 
 resolve_env_value() {
