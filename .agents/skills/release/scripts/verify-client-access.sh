@@ -74,9 +74,12 @@ if [[ -z "${RUN_DIR}" ]]; then
   RUN_DIR="$(default_release_run_dir)"
 fi
 BASE_URL="$(config_get_optional "${INSTALL_CONFIG}" "client_verification.base_url" || true)"
-USERNAME="$(config_get_optional "${INSTALL_CONFIG}" "client_verification.username" || true)"
+# A fresh-install client check must authenticate as the administrator that the
+# bootstrap stage actually created.  A stale client_verification.username
+# (often the old default "admin") must not override that account name.
+USERNAME="$(config_get_optional "${INSTALL_CONFIG}" "install.bootstrap_admin_username" || true)"
 if [[ -z "${USERNAME}" ]]; then
-  USERNAME="$(config_get_optional "${INSTALL_CONFIG}" "install.bootstrap_admin_username" || true)"
+  USERNAME="$(config_get_optional "${INSTALL_CONFIG}" "client_verification.username" || true)"
 fi
 if [[ -z "${BASE_URL}" ]]; then
   if BASE_URL="$(derive_client_base_url_from_install "${INSTALL_CONFIG}" 2>/dev/null)"; then
