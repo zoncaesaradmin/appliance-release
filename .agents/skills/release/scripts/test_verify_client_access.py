@@ -117,6 +117,7 @@ class FakeApplianceHandler(BaseHTTPRequestHandler):
         payload = json.loads(raw.decode("utf-8") or "{}")
 
         if self.path == "/api/v1/auth/login":
+            self.server.login_username = payload.get("username")
             self._write_json(200, {"accessToken": "fake-access-token"})
             return
         if self.path == "/api/v1/tokens" and getattr(self.server, "artifact_enabled", False):
@@ -388,6 +389,55 @@ def test_verify_client_access_defaults_admin_denied_scope_to_informational() -> 
             raise AssertionError(artifact)
         if artifact["deniedScopeGranted"] is not True:
             raise AssertionError(artifact)
+
+
+def test_verify_client_access_prefers_bootstrap_admin_username() -> None:
+    with tempfile.TemporaryDirectory(prefix="verify-client-access-") as tmp_dir:
+        tmp = Path(tmp_dir)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), FakeApplianceHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            config_path = tmp / "config.json"
+            run_dir = tmp / "run"
+            config_path.write_text(
+                json.dumps(
+                    {
+                        "install": {"bootstrap_admin_username": "platform-admin"},
+                        "client_verification": {
+                            "base_url": f"http://127.0.0.1:{server.server_port}",
+                            "username": "admin",
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            env = os.environ.copy()
+            env["APPLIANCE_FIRST_ADMIN_PASSWORD"] = "fake-password"
+            result = subprocess.run(
+                [
+                    "bash",
+                    str(SCRIPT),
+                    "--config",
+                    str(config_path),
+                    "--run-dir",
+                    str(run_dir),
+                    "--final-ok",
+                ],
+                cwd=ROOT,
+                env=env,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+            )
+        finally:
+            server.shutdown()
+            server.server_close()
+
+        if result.returncode != 0:
+            raise AssertionError(result.stdout)
+        if getattr(server, "login_username", None) != "platform-admin":
+            raise AssertionError(f"login used stale username: {getattr(server, 'login_username', None)!r}")
 
 
 def test_artifact_access_fails_when_denied_scope_is_enforced() -> None:
