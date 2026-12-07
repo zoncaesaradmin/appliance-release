@@ -245,7 +245,6 @@ def test_run_install_patches_image_pull_and_dns() -> None:
     assert "--clean-reinstall-preserve-data" in text
     assert "--clean-reinstall-discard-data" in text
     assert "--force-data-loss" in text
-    assert "--force-geo-data-loss" in text
     assert "backup --output json" in text
     assert "--recovery-data-only" in text
     assert "prepare_recovery_zonctl" in text

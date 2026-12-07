@@ -649,7 +649,7 @@ run_clean_reinstall_discard_data() {
     [[ -n "${alias}" ]] || continue
     node_name="$(target_node_name_for_alias "${alias}")"
     log "discarding appliance data and resetting ${alias}"
-    reset_cmd="set -euo pipefail; printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' /usr/local/bin/zonctl factory-reset --output json --confirm clean-reinstall-discard-data --acknowledge-data-loss --force-data-loss --force-geo-data-loss"
+    reset_cmd="set -euo pipefail; printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' /usr/local/bin/zonctl factory-reset --output json --confirm clean-reinstall-discard-data --acknowledge-data-loss --force-data-loss"
     if ! run_ssh_captured "${alias}" "${RUN_DIR}/logs/target-clean-reinstall-discard-reset-${node_name}.log" "${reset_cmd}"; then
       fail "clean reinstall data-discard reset failed on ${alias}"
     fi
