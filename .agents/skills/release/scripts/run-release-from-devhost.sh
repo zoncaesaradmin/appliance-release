@@ -22,7 +22,7 @@ usage: run-release-from-devhost.sh \
   [--build-publish-config PATH] \
   [--install-config PATH] \
   [--force-application-refresh] \
-  [--clean-reinstall-preserve-data]
+  [--clean-reinstall-preserve-data | --clean-reinstall-discard-data]
 
 Export on this Mac as needed:
   DEV_*                          build/publish + bundle download URLs
@@ -52,6 +52,11 @@ Export on this Mac as needed:
                             PostgreSQL database and blob storage.
                             Recovery inputs are created internally; never uses
                             --force-data-loss.
+  --clean-reinstall-discard-data
+                          → explicitly discard appliance data, reset the
+                            existing embedded-etcd hosts, and reinstall the
+                            complete signed bundle. The runner supplies the
+                            required factory-reset confirmations internally.
 
 Examples:
   full e2e:   … --config … --build-publish-config … --install-config …
@@ -74,6 +79,7 @@ RELEASE_RUN_DIR="${RELEASE_RUN_DIR:-}"
 REUSE_BUILD_RUN_DIR="${RELEASE_REUSE_BUILD_RUN_DIR:-}"
 FORCE_APPLICATION_REFRESH="false"
 CLEAN_REINSTALL_PRESERVE_DATA="false"
+CLEAN_REINSTALL_DISCARD_DATA="false"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -95,6 +101,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --clean-reinstall-preserve-data)
       CLEAN_REINSTALL_PRESERVE_DATA="true"
+      shift 1
+      ;;
+    --clean-reinstall-discard-data)
+      CLEAN_REINSTALL_DISCARD_DATA="true"
       shift 1
       ;;
     --help|-h)
@@ -120,8 +130,14 @@ fi
 if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}" && [[ -z "${INSTALL_CONFIG}" ]]; then
   fail "--clean-reinstall-preserve-data requires --install-config"
 fi
-if bool_true "${FORCE_APPLICATION_REFRESH}" && bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then
-  fail "--force-application-refresh and --clean-reinstall-preserve-data are mutually exclusive"
+if bool_true "${CLEAN_REINSTALL_DISCARD_DATA}" && [[ -z "${INSTALL_CONFIG}" ]]; then
+  fail "--clean-reinstall-discard-data requires --install-config"
+fi
+if bool_true "${FORCE_APPLICATION_REFRESH}" && (bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}" || bool_true "${CLEAN_REINSTALL_DISCARD_DATA}"); then
+  fail "--force-application-refresh cannot be combined with a clean-reinstall flag"
+fi
+if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}" && bool_true "${CLEAN_REINSTALL_DISCARD_DATA}"; then
+  fail "--clean-reinstall-preserve-data and --clean-reinstall-discard-data are mutually exclusive"
 fi
 
 DEVHOST_CONFIG="$(require_config_path "${DEVHOST_CONFIG}")"
@@ -216,6 +232,9 @@ if [[ -n "${INSTALL_CONFIG}" ]]; then
   fi
   if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then
     install_args+=(--clean-reinstall-preserve-data)
+  fi
+  if bool_true "${CLEAN_REINSTALL_DISCARD_DATA}"; then
+    install_args+=(--clean-reinstall-discard-data)
   fi
   bash "${SCRIPT_DIR}/run-install-via-public-helper-on-target.sh" "${install_args[@]}"
 

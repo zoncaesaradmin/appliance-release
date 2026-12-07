@@ -18,7 +18,7 @@ usage: run-release-loop.sh \
   --config PATH \
   --build-publish-config PATH \
   --install-config PATH \
-  [--force-application-refresh | --clean-reinstall-preserve-data]
+  [--force-application-refresh | --clean-reinstall-preserve-data | --clean-reinstall-discard-data]
 
 Run the configured workflow on the current devhost:
   1. commit and push aligned appliance-release/appliance-ctl/appliance-code
@@ -37,9 +37,9 @@ commit/release attempt.
 This command never edits a remote host except through the existing release
 runner and the automatic dependency seed. Other failures stop with preserved
 logs for the agent/operator to inspect and fix before rerunning the same
-three-config command. The optional application-refresh and
-clean-reinstall-preserve-data flags are forwarded to the release runner on
-every retry. They are mutually exclusive and never enabled by default.
+three-config command. The optional application-refresh and clean-reinstall
+flags are forwarded to the release runner on every retry. They are mutually
+exclusive and never enabled by default.
 EOF
 }
 
@@ -98,6 +98,9 @@ run_release() {
   fi
   if bool_true "$CLEAN_REINSTALL_PRESERVE_DATA"; then
     args+=(--clean-reinstall-preserve-data)
+  fi
+  if bool_true "$CLEAN_REINSTALL_DISCARD_DATA"; then
+    args+=(--clean-reinstall-discard-data)
   fi
   # Keep the complete release run outside all three repositories.  The commit
   # helper runs `make clean` in every checkout before each retry, and those
@@ -162,6 +165,7 @@ BUILD_PUBLISH_CONFIG=""
 INSTALL_CONFIG=""
 FORCE_APPLICATION_REFRESH="false"
 CLEAN_REINSTALL_PRESERVE_DATA="false"
+CLEAN_REINSTALL_DISCARD_DATA="false"
 while (($#)); do
   case "$1" in
     --config)
@@ -187,6 +191,10 @@ while (($#)); do
       CLEAN_REINSTALL_PRESERVE_DATA="true"
       shift
       ;;
+    --clean-reinstall-discard-data)
+      CLEAN_REINSTALL_DISCARD_DATA="true"
+      shift
+      ;;
     --help|-h)
       usage
       exit 0
@@ -200,8 +208,11 @@ done
 [[ -n "$DEVHOST_CONFIG" ]] || die "requires --config PATH"
 [[ -n "$BUILD_PUBLISH_CONFIG" ]] || die "requires --build-publish-config PATH"
 [[ -n "$INSTALL_CONFIG" ]] || die "requires --install-config PATH"
-if bool_true "$FORCE_APPLICATION_REFRESH" && bool_true "$CLEAN_REINSTALL_PRESERVE_DATA"; then
-  die "--force-application-refresh and --clean-reinstall-preserve-data are mutually exclusive"
+if bool_true "$FORCE_APPLICATION_REFRESH" && (bool_true "$CLEAN_REINSTALL_PRESERVE_DATA" || bool_true "$CLEAN_REINSTALL_DISCARD_DATA"); then
+  die "--force-application-refresh cannot be combined with a clean-reinstall flag"
+fi
+if bool_true "$CLEAN_REINSTALL_PRESERVE_DATA" && bool_true "$CLEAN_REINSTALL_DISCARD_DATA"; then
+  die "--clean-reinstall-preserve-data and --clean-reinstall-discard-data are mutually exclusive"
 fi
 DEVHOST_CONFIG=$(resolve_path "$DEVHOST_CONFIG")
 BUILD_PUBLISH_CONFIG=$(resolve_path "$BUILD_PUBLISH_CONFIG")
@@ -253,6 +264,7 @@ log "build-publish-config=$BUILD_PUBLISH_CONFIG"
 log "install-config=$INSTALL_CONFIG"
 log "force-application-refresh=$FORCE_APPLICATION_REFRESH"
 log "clean-reinstall-preserve-data=$CLEAN_REINSTALL_PRESERVE_DATA"
+log "clean-reinstall-discard-data=$CLEAN_REINSTALL_DISCARD_DATA"
 log "run-dir=$RUN_DIR"
 log "repo-root=$REPO_ROOT"
 log "build-host=$BUILD_HOST build-mode=$BUILD_FLOW_MODE target-arch=$TARGET_ARCH"
@@ -265,6 +277,7 @@ BUILD_PUBLISH_CONFIG=$(shell_quote "$BUILD_PUBLISH_CONFIG")
 INSTALL_CONFIG=$(shell_quote "$INSTALL_CONFIG")
 FORCE_APPLICATION_REFRESH=$(shell_quote "$FORCE_APPLICATION_REFRESH")
 CLEAN_REINSTALL_PRESERVE_DATA=$(shell_quote "$CLEAN_REINSTALL_PRESERVE_DATA")
+CLEAN_REINSTALL_DISCARD_DATA=$(shell_quote "$CLEAN_REINSTALL_DISCARD_DATA")
 EOF
 
 for ((ATTEMPT=1; ATTEMPT<=MAX_ATTEMPTS; ATTEMPT++)); do

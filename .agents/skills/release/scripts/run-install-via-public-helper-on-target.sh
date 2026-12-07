@@ -21,6 +21,9 @@
 # recovery set before resetting the embedded-etcd hosts. If finalization
 # fails after that reset, a later run reuses the newest complete pending set
 # instead of requiring an installed receipt that the reset intentionally removed.
+# --clean-reinstall-discard-data uses the same coordinated reset sequence but
+# intentionally supplies the data-loss confirmations and does not create a
+# recovery set.
 # --force-application-refresh selects the application-only coordinated upgrade
 # for an already-installed embedded-etcd appliance, even when the incoming
 # version and release ID match. It refreshes every application-owned
@@ -42,7 +45,7 @@ usage: run-install-via-public-helper-on-target.sh \
   --build-publish-config PATH \
   --install-config PATH \
   [--force-application-refresh] \
-  [--clean-reinstall-preserve-data]
+  [--clean-reinstall-preserve-data | --clean-reinstall-discard-data]
 
 The devhost prepares bundle access, identity/profile, and optional
 install.image_pull_registry / dns_zone / additional_tls_sans_csv /
@@ -71,6 +74,9 @@ Export APPLIANCE_TARGET_SUDO_PASSWORD on the Mac (same as other install paths).
 When install.image_pull_registry is set for a fresh stage, also export the
 named DEV_REGISTRY* credential env vars. Coordinated upgrades preserve the
 target's existing registry and do not use this setting.
+--clean-reinstall-discard-data is an explicit destructive operation; the
+runner supplies factory-reset confirmations internally and clears application,
+Geo-Zone, and appliance runtime data before a fresh install.
 EOF
 }
 
@@ -80,6 +86,7 @@ INSTALL_CONFIG=""
 RUN_DIR=""
 FORCE_APPLICATION_REFRESH="false"
 CLEAN_REINSTALL_PRESERVE_DATA="false"
+CLEAN_REINSTALL_DISCARD_DATA="false"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -107,6 +114,10 @@ while [[ $# -gt 0 ]]; do
       CLEAN_REINSTALL_PRESERVE_DATA="true"
       shift 1
       ;;
+    --clean-reinstall-discard-data)
+      CLEAN_REINSTALL_DISCARD_DATA="true"
+      shift 1
+      ;;
     --force-adopt)
       fail "--force-adopt is not supported for the embedded-etcd product; use the explicit migration workflow"
       ;;
@@ -123,8 +134,11 @@ done
 [[ -n "${DEVHOST_CONFIG}" ]] || fail "requires --config PATH"
 [[ -n "${BUILD_PUBLISH_CONFIG}" ]] || fail "requires --build-publish-config PATH"
 [[ -n "${INSTALL_CONFIG}" ]] || fail "requires --install-config PATH"
-if bool_true "${FORCE_APPLICATION_REFRESH}" && bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then
-  fail "--force-application-refresh and --clean-reinstall-preserve-data are mutually exclusive"
+if bool_true "${FORCE_APPLICATION_REFRESH}" && (bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}" || bool_true "${CLEAN_REINSTALL_DISCARD_DATA}"); then
+  fail "--force-application-refresh cannot be combined with a clean-reinstall flag"
+fi
+if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}" && bool_true "${CLEAN_REINSTALL_DISCARD_DATA}"; then
+  fail "--clean-reinstall-preserve-data and --clean-reinstall-discard-data are mutually exclusive"
 fi
 
 DEVHOST_CONFIG="$(require_config_path "${DEVHOST_CONFIG}")"
@@ -619,9 +633,30 @@ target_upgrade_probe_log="${RUN_DIR}/logs/target-upgrade-probe.log"
 TARGET_INSTALLED_VERSION=""
 TARGET_INSTALLED_RELEASE_ID=""
 target_bootstrap_phase=""
+TARGET_ZONCTL_PRESENT="false"
 target_upgrade_probe_cmd="set -euo pipefail
-printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' python3 -c 'import json, pathlib; root=pathlib.Path(\"$(default_appliance_state_dir)\"); p=root/\"installed-state.json\"; b=root/\"cluster-bootstrap-state.json\"; installed=json.loads(p.read_text()) if p.is_file() else {}; bootstrap=json.loads(b.read_text()) if b.is_file() else {}; print(json.dumps({\"installedVersion\": installed.get(\"installedVersion\", \"\"), \"installedReleaseId\": installed.get(\"installedReleaseId\", \"\"), \"bootstrapPhase\": bootstrap.get(\"phase\", \"\")}))'
+printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' python3 -c 'import json, pathlib; root=pathlib.Path(\"$(default_appliance_state_dir)\"); p=root/\"installed-state.json\"; b=root/\"cluster-bootstrap-state.json\"; installed=json.loads(p.read_text()) if p.is_file() else {}; bootstrap=json.loads(b.read_text()) if b.is_file() else {}; print(json.dumps({\"installedVersion\": installed.get(\"installedVersion\", \"\"), \"installedReleaseId\": installed.get(\"installedReleaseId\", \"\"), \"bootstrapPhase\": bootstrap.get(\"phase\", \"\"), \"zonctlPresent\": pathlib.Path(\"/usr/local/bin/zonctl\").is_file()}))'
 "
+run_clean_reinstall_discard_data() {
+  if [[ -z "${TARGET_INSTALLED_VERSION}" && "${TARGET_ZONCTL_PRESENT}" != "true" && -z "${target_bootstrap_phase}" ]]; then
+    log "target is already clean; proceeding with fresh install for clean-reinstall-discard-data"
+    return 0
+  fi
+  [[ -n "${TARGET_ZONCTL_PRESENT}" && "${TARGET_ZONCTL_PRESENT}" == "true" ]] || fail "--clean-reinstall-discard-data found an incomplete target without zonctl; inspect the target before retrying"
+  stage_bundle_for_target
+  snapshot_newline_list "${TARGET_PEER_SERVER_ALIASES:-}" reset_peers
+  for alias in "${reset_peers[@]:-}" "${TARGET_BOOTSTRAP_HOST}"; do
+    [[ -n "${alias}" ]] || continue
+    node_name="$(target_node_name_for_alias "${alias}")"
+    log "discarding appliance data and resetting ${alias}"
+    reset_cmd="set -euo pipefail; printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' /usr/local/bin/zonctl factory-reset --output json --confirm clean-reinstall-discard-data --acknowledge-data-loss --force-data-loss --force-geo-data-loss"
+    if ! run_ssh_captured "${alias}" "${RUN_DIR}/logs/target-clean-reinstall-discard-reset-${node_name}.log" "${reset_cmd}"; then
+      fail "clean reinstall data-discard reset failed on ${alias}"
+    fi
+  done
+  log "appliance data discarded after explicit clean-reinstall-discard-data request"
+}
+
 if run_ssh_captured "${TARGET_HOST}" "${target_upgrade_probe_log}" "${target_upgrade_probe_cmd}"; then
   target_installed_version="$(python3 - "${target_upgrade_probe_log}" <<'PY'
 import json
@@ -656,9 +691,25 @@ except (OSError, ValueError):
 print(str(data.get("bootstrapPhase", "") or "").strip())
 PY
 )"
+  target_zonctl_present="$(python3 - "${target_upgrade_probe_log}" <<'PY'
+import json
+import sys
+from pathlib import Path
+try:
+    data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+except (OSError, ValueError):
+    data = {}
+print("true" if data.get("zonctlPresent") else "false")
+PY
+)"
   TARGET_INSTALLED_VERSION="${target_installed_version}"
   TARGET_INSTALLED_RELEASE_ID="${target_installed_release_id}"
-  if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then
+  TARGET_ZONCTL_PRESENT="${target_zonctl_present}"
+  if bool_true "${CLEAN_REINSTALL_DISCARD_DATA}"; then
+    run_clean_reinstall_discard_data
+    EMBEDDED_ETCD_OPERATION="stage"
+    APPLICATION_ONLY_REFRESH="0"
+  elif bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then
     if discover_pending_clean_recovery; then
       PENDING_RECOVERY_RESUMED="true"
     fi
@@ -1027,6 +1078,7 @@ python3 - "${RUN_DIR}/metadata/install.json" \
   "${TARGET_INSTALLED_VERSION}" \
   "${TARGET_INSTALLED_RELEASE_ID}" \
   "${FORCE_APPLICATION_REFRESH}" \
+  "${CLEAN_REINSTALL_DISCARD_DATA}" \
   "${install_log}" <<'PY'
 import json
 import sys
@@ -1057,8 +1109,9 @@ from pathlib import Path
     target_installed_version,
     target_installed_release_id,
     force_application_refresh,
+    clean_reinstall_discard_data,
     install_log,
-) = sys.argv[1:26]
+) = sys.argv[1:27]
 
 payload = {
     "configPath": config_path,
@@ -1086,6 +1139,7 @@ payload = {
     "targetInstalledVersion": target_installed_version or None,
     "targetInstalledReleaseId": target_installed_release_id or None,
     "forceApplicationRefresh": force_application_refresh == "true",
+    "cleanReinstallDiscardData": clean_reinstall_discard_data == "true",
     "log": install_log,
     "status": "passed",
     "exitCode": 0,

@@ -234,6 +234,26 @@ hosts and restores that data during signed bundle finalization. This is a
 destructive reset followed by verified restore; it is not a promise that the
 underlying storage is never temporarily erased.
 
+For a fully destructive clean reinstall, use the release runner's explicit
+discard-data option:
+
+```bash
+bash .agents/skills/release/scripts/run-release-from-devhost.sh \
+  --config ~/ec2-devhost.yaml \
+  --build-publish-config ~/ec2-build-publish.yaml \
+  --install-config ~/ec2-install.yaml \
+  --clean-reinstall-discard-data
+```
+
+This option is mutually exclusive with `--clean-reinstall-preserve-data` and
+the application-refresh option. After the signed bundle is built and
+published, the runner invokes the supported `zonctl factory-reset` path with
+its data-loss confirmations internally, removes control-plane PostgreSQL,
+blob/application data, Geo-Zone data, K3s state, metadata, and models, then
+performs a fresh signed installation. It does not create a recovery set, so
+the discarded data cannot be restored by this workflow. Legacy
+`/data/zon/workspaces` data remains subject to its separate lifecycle policy.
+
 The retired `--wipe-workspaces` option is no longer accepted by the new
 `zonctl`; legacy `/data/zon/workspaces` data is left in place.
 

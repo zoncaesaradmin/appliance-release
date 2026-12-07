@@ -111,6 +111,13 @@ bash .agents/skills/release/scripts/run-release-from-devhost.sh \
   --install-config ~/lab-install.yaml
 ```
 
+For an explicit destructive clean reinstall, append
+`--clean-reinstall-discard-data`. The runner performs the supported target
+factory-reset operation with its required confirmations internally, then
+reinstalls the signed bundle. This option discards appliance data and is
+mutually exclusive with `--clean-reinstall-preserve-data` and
+`--force-application-refresh`.
+
 For a bounded agent-assisted loop that also commits and pushes the three
 repositories and can seed offline dependencies, use the separate
 `appliance-release-loop` skill and its tracked wrapper:

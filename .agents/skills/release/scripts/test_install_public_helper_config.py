@@ -243,6 +243,9 @@ def test_run_install_patches_image_pull_and_dns() -> None:
     assert 'EMBEDDED_ETCD_OPERATION="stage"' in text
     assert "--force-application-refresh" in text
     assert "--clean-reinstall-preserve-data" in text
+    assert "--clean-reinstall-discard-data" in text
+    assert "--force-data-loss" in text
+    assert "--force-geo-data-loss" in text
     assert "backup --output json" in text
     assert "--recovery-data-only" in text
     assert "prepare_recovery_zonctl" in text
@@ -258,6 +261,9 @@ def test_run_install_patches_image_pull_and_dns() -> None:
     assert "clean-reinstall-recovery.json" in text
     assert '"bootstrapPhase"' in text
     assert 'PENDING_RECOVERY_RESUMED="true"' in text
+    assert 'TARGET_ZONCTL_PRESENT="false"' in text
+    assert '"zonctlPresent"' in text
+    assert "target is already clean; proceeding with fresh install" in text
     assert 'if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then' in text
     assert 'EMBEDDED_ETCD_OPERATION="finalize"' in text
     assert 'EMBEDDED_ETCD_OPERATION="stage"' in text
@@ -273,6 +279,11 @@ def test_run_install_patches_image_pull_and_dns() -> None:
     assert "finalized embedded-etcd bootstrap receipt but no installed receipt" in text
     assert '\\\"finalize\\\" ]]' in text
     assert "factory-reset --output json" in text
+    assert "target-clean-reinstall-discard-reset-${node_name}.log" in text
+    assert "appliance data discarded after explicit clean-reinstall-discard-data request" in text
+    discard_branch = text.split('if bool_true "${CLEAN_REINSTALL_DISCARD_DATA}"; then', 1)[1].split('elif bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"', 1)[0]
+    assert 'EMBEDDED_ETCD_OPERATION="stage"' in discard_branch
+    assert 'APPLICATION_ONLY_REFRESH="0"' in discard_branch
     assert "verified recovery set" in text
     assert "RECOVERY_SET_TRANSFER_REMOTE" in text
     assert "recovery-transfer-cleanup" in text
@@ -337,7 +348,7 @@ def test_run_install_patches_image_pull_and_dns() -> None:
     assert 'set_assign(text, \\"EXTRA_TLS_SANS\\"' in text
     assert 'set_assign(text, \\"OUT_DIR\\"' in text
     # The install metadata writer records the operation and both release IDs.
-    assert ") = sys.argv[1:26]" in text
+    assert ") = sys.argv[1:27]" in text
 
 
 def test_existing_install_requires_qualified_migration() -> None:

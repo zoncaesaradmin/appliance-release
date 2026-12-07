@@ -147,6 +147,15 @@ def test_install_retry_reuses_build_artifacts() -> None:
     assert "make clean" in loop_text
 
 
+def test_discard_data_flag_is_forwarded_and_exclusive() -> None:
+    loop_text = SCRIPT.read_text(encoding="utf-8")
+    runner_text = RUNNER.read_text(encoding="utf-8")
+    assert "--clean-reinstall-discard-data" in loop_text
+    assert "--clean-reinstall-discard-data" in runner_text
+    assert "cannot be combined with a clean-reinstall flag" in runner_text
+    assert "--clean-reinstall-preserve-data and --clean-reinstall-discard-data are mutually exclusive" in loop_text
+
+
 if __name__ == "__main__":
     run_case()
     test_install_retry_reuses_build_artifacts()
