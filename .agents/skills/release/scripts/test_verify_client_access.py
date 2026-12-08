@@ -466,22 +466,39 @@ def test_verify_client_access_prefers_bootstrap_admin_username() -> None:
 
 
 def test_optional_bootstrap_verification_scopes() -> None:
-    for case in ("no-accounts", "console-only", "operator-only", "public-failure", "invalid-operator", "required-admin", "required-operator"):
+    origin_cases = ("public-origin", "derived-origin", "cloudflare-origin", "cloudflare-fallback")
+    console_cases = ("console-only", *origin_cases)
+    for case in ("no-accounts", "console-only", "operator-only", *origin_cases, "public-failure", "invalid-operator", "required-admin", "required-operator"):
         with tempfile.TemporaryDirectory(prefix="optional-bootstrap-checks-") as tmp_dir:
             tmp = Path(tmp_dir)
             server = ThreadingHTTPServer(("127.0.0.1", 0), FakeApplianceHandler)
             threading.Thread(target=server.serve_forever, daemon=True).start()
             try:
                 config_path, run_dir = tmp / "config.json", tmp / "run"
-                config_path.write_text(json.dumps({
+                config = {
                     "install": {"appliance_profile": "core", "bootstrap_admin": case == "required-admin",
                                 "bootstrap_operator": case == "required-operator", "bootstrap_operator_username": "operator-1"},
-                    "client_verification": {"base_url": f"http://127.0.0.1:{server.server_port}"}}))
+                    "client_verification": {"base_url": f"http://127.0.0.1:{server.server_port}"}}
+                if case in ("public-origin", "cloudflare-origin"):
+                    config["install"]["public_origin"] = "https://application.fixture.test"
+                if case in ("cloudflare-origin", "cloudflare-fallback"):
+                    config["install"]["tls_termination"] = "cloudflare"
+                if case == "derived-origin":
+                    config["install"].update(appliance_name="fixture-appliance", dns_zone="fixture.test")
+                config_path.write_text(json.dumps(config))
                 env = {**os.environ, **product_fixture(tmp, run_dir), "HOME": str(tmp)}
                 for name in ("APPLIANCE_FIRST_ADMIN_PASSWORD", "APPLIANCE_FIRST_OPERATOR_PASSWORD", "APPLIANCE_ACCESS_TOKEN", "APPLIANCE_OPERATOR_TOKEN"):
                     env.pop(name, None)
-                if case == "console-only":
+                if case in console_cases:
                     env["APPLIANCE_FIRST_ADMIN_PASSWORD"] = "console-password"
+                if case == "public-origin":
+                    env["PRODUCT_EXPECT_BASE_URL"] = config["install"]["public_origin"]
+                if case == "derived-origin":
+                    env["PRODUCT_EXPECT_BASE_URL"] = "https://fixture-appliance.fixture.test"
+                if case == "cloudflare-origin":
+                    env["PRODUCT_EXPECT_BASE_URL"] = "http://application.fixture.test"
+                if case == "cloudflare-fallback":
+                    env["PRODUCT_EXPECT_BASE_URL"] = config["client_verification"]["base_url"]
                 if case in ("operator-only", "invalid-operator"):
                     env["APPLIANCE_FIRST_OPERATOR_PASSWORD"] = "operator-password"
                     env["PRODUCT_EXPECT_OPERATOR_TOKEN"] = "true"
@@ -493,11 +510,13 @@ def test_optional_bootstrap_verification_scopes() -> None:
                 (run_dir / "metadata/client-verify.json").write_text('{"status":"passed"}')
                 result = subprocess.run(["bash", str(SCRIPT), "--config", str(config_path), "--run-dir", str(run_dir)],
                                         stdin=subprocess.DEVNULL, env=env, capture_output=True, text=True, timeout=30)
-                success = case in ("no-accounts", "console-only", "operator-only")
+                success = case in ("no-accounts", "operator-only", *console_cases)
                 assert (result.returncode == 0) == success, (case, result.stderr)
                 client = json.loads((run_dir / "metadata/client-verify.json").read_text())
-                assert client["status"] == ("passed" if case == "console-only" else "warning" if success else "failed"), (case, client)
-                assert hasattr(server, "login_username") == (case == "console-only"), case
+                assert client["status"] == ("passed" if case in console_cases else "warning" if success else "failed"), (case, client)
+                assert hasattr(server, "login_username") == (case in console_cases), case
+                if case in origin_cases:
+                    assert client["checks"]["productAPI"]["baseUrl"] == env["PRODUCT_EXPECT_BASE_URL"]
                 if case in ("no-accounts", "operator-only"):
                     assert client["unrunAuthenticatedChecks"] == ["login", "session", "operators", "builder", "artifact"]
                     product = client["checks"]["productAPI"]

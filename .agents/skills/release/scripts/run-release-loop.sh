@@ -18,6 +18,7 @@ usage: run-release-loop.sh \
   --config PATH \
   --build-publish-config PATH \
   --install-config PATH \
+  [--verify-local] \
   [--force-application-refresh | --clean-reinstall-preserve-data | --clean-reinstall-discard-data]
 
 Run the configured workflow on the current devhost:
@@ -37,9 +38,12 @@ commit/release attempt.
 This command never edits a remote host except through the existing release
 runner and the automatic dependency seed. Other failures stop with preserved
 logs for the agent/operator to inspect and fix before rerunning the same
-three-config command. The optional application-refresh and clean-reinstall
+three-config command. Install-stage failures may reuse verified build artifacts;
+post-install verification failures never trigger another install or reset.
+The optional application-refresh and clean-reinstall
 flags are forwarded to the release runner on every retry. They are mutually
 exclusive and never enabled by default.
+--verify-local opts in to local tests and coverage; deployment skips them by default.
 EOF
 }
 
@@ -93,6 +97,9 @@ run_release() {
     --build-publish-config "$BUILD_PUBLISH_CONFIG"
     --install-config "$INSTALL_CONFIG"
   )
+  if bool_true "$VERIFY_LOCAL"; then
+    args+=(--verify-local)
+  fi
   if bool_true "$FORCE_APPLICATION_REFRESH"; then
     args+=(--force-application-refresh)
   fi
@@ -166,6 +173,7 @@ INSTALL_CONFIG=""
 FORCE_APPLICATION_REFRESH="false"
 CLEAN_REINSTALL_PRESERVE_DATA="false"
 CLEAN_REINSTALL_DISCARD_DATA="false"
+VERIFY_LOCAL="false"
 while (($#)); do
   case "$1" in
     --config)
@@ -185,6 +193,10 @@ while (($#)); do
       ;;
     --force-application-refresh)
       FORCE_APPLICATION_REFRESH="true"
+      shift
+      ;;
+    --verify-local)
+      VERIFY_LOCAL="true"
       shift
       ;;
     --clean-reinstall-preserve-data)
@@ -263,6 +275,7 @@ log "devhost-config=$DEVHOST_CONFIG"
 log "build-publish-config=$BUILD_PUBLISH_CONFIG"
 log "install-config=$INSTALL_CONFIG"
 log "force-application-refresh=$FORCE_APPLICATION_REFRESH"
+log "verify-local=$VERIFY_LOCAL"
 log "clean-reinstall-preserve-data=$CLEAN_REINSTALL_PRESERVE_DATA"
 log "clean-reinstall-discard-data=$CLEAN_REINSTALL_DISCARD_DATA"
 log "run-dir=$RUN_DIR"
@@ -276,6 +289,7 @@ DEVHOST_CONFIG=$(shell_quote "$DEVHOST_CONFIG")
 BUILD_PUBLISH_CONFIG=$(shell_quote "$BUILD_PUBLISH_CONFIG")
 INSTALL_CONFIG=$(shell_quote "$INSTALL_CONFIG")
 FORCE_APPLICATION_REFRESH=$(shell_quote "$FORCE_APPLICATION_REFRESH")
+VERIFY_LOCAL=$(shell_quote "$VERIFY_LOCAL")
 CLEAN_REINSTALL_PRESERVE_DATA=$(shell_quote "$CLEAN_REINSTALL_PRESERVE_DATA")
 CLEAN_REINSTALL_DISCARD_DATA=$(shell_quote "$CLEAN_REINSTALL_DISCARD_DATA")
 EOF
@@ -299,6 +313,11 @@ for ((ATTEMPT=1; ATTEMPT<=MAX_ATTEMPTS; ATTEMPT++)); do
 
   echo "attempt=$ATTEMPT stage=release status=failed" >"$ATTEMPT_DIR/status"
   log "attempt $ATTEMPT failed; release log=$RELEASE_LOG"
+  # Installation has completed by this boundary. Repeating it cannot repair
+  # a verification assertion and may repeat an explicitly destructive reset.
+  if grep -Eq '── (targetVerify|clientVerify)' "$RELEASE_LOG"; then
+    die "post-install verification failed; preserving the installed state. Fix the source/config issue before rerunning; inspect $RELEASE_LOG"
+  fi
   if ((ATTEMPT == MAX_ATTEMPTS)); then
     die "release failed on final attempt; inspect $RELEASE_LOG"
   fi

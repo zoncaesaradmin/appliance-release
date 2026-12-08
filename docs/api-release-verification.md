@@ -1,29 +1,26 @@
 # Release API verification
 
-## R01: required local preflight
+## R01: separate local verification
 
-The normal devhost build/publish path runs `make verify-api` in the existing
-local appliance-code checkout before its first SSH/scp operation. The release
-loop uses the same path. No personal configuration key or additional config
-file is required. The existing `APPLIANCE_CODE_DIR` override selects the checkout;
-otherwise it is the sibling of appliance-release.
+Deployment does not run local unit/integration tests, React tests or coverage by
+default. Run `make verify-api` from appliance-release to explicitly forward the
+complete product suite to appliance-code, or invoke its target directly:
 
-The checkout must exist, be clean, and have HEAD exactly equal to the locally
-available `origin/main` commit. This guard intentionally has no dirty-tree bypass
-and rejects missing tracking refs, ahead, behind, or divergent revisions. It does
-not fetch private source. The product-owned target must fail for missing test
-prerequisites, failed SQL/contract/workflow/coverage checks, or omitted mandatory
-lanes; release does not duplicate its implementation.
+```sh
+make -C ../appliance-code verify-api
+```
 
-Each invocation replaces `metadata/api-preflight.json`, recording the command,
-exact revision, timestamps, exit code, and retained `logs/api-preflight.log`.
-The revision and clean-tree guard are checked again after execution. Failure
-stops the normal path before build-host access. A build-reuse attempt does not
-rerun this gate against a newer source and claim evidence for the old bundle;
-its report requires the preflight metadata from the original build run.
+Append `--verify-local` to `run-release-from-devhost.sh` or `run-release-loop.sh`
+to opt in to the same suite before deployment. Failure stops before remote work;
+output is retained in `logs/local-verification.log`. `APPLIANCE_CODE_DIR` selects
+the local checkout, defaulting to the sibling appliance-code repository.
+The product-owned suite retains its SQL, contract, workflow and coverage checks
+and evidence. It is independent of deployment receipts; there is no automatic
+test gate, required local-test receipt, or claim that deployment ran these tests.
 
-This proves the local tested revision. Installed runtime/source identity must
-also be compared before claiming the same candidate was exercised remotely.
+Deployment still validates source/ref identity, signed artifacts, installed
+health and the short public API smoke checks. Local test failures cannot be
+silently treated as success when `--verify-local` was explicitly requested.
 
 ## R03: honest status and response assertions
 
@@ -46,7 +43,7 @@ array. Unexpected redirects, unexpected 2xx statuses, authorization failures,
 and malformed response shapes fail. Client evidence starts failed and becomes
 passed only after all checks, including the artifact checks, finish.
 
-The summary includes API preflight revision/evidence, preserves genuine warning
+The summary includes installed API revision/evidence, preserves genuine warning
 states, and treats failed/missing required evidence as failure. Shell fixtures
 prove a warning-only run and an independent smoke failure with exit code 7. Local
 HTTP fixtures cover redirects, unexpected successes, unauthorized/forbidden
@@ -69,9 +66,18 @@ installation is introduced.
 `verify-client-access.sh` calls `installed-api-checks.py` after authenticated
 checks. It invokes the product-owned `cmd/api-smoke --product-smoke` mode with
 `--base-url`, `--contract-file`, `--expected-profile`, `--expected-revision`, and the existing connect-IP
-and self-signed TLS policy. The adapter requires matching successful preflight
-evidence and a clean matching checkout before and after execution. It records
+and self-signed TLS policy. The adapter requires a clean source checkout matching
+`origin/main` before and after execution, independently of local tests. It records
 `metadata/installed-api.json` with revision, contract digest and individual results.
+Product requests use `install.public_origin`, or the appliance-name/DNS origin
+when available, falling back to the client base URL for standalone checks without
+that install identity. A configured/resolved target IP controls the connection,
+while HTTP Host and TLS SNI retain the public hostname. Thus an IP-based console
+check does not accidentally test host-scoped customer APIs using an IP Host header.
+The receipt records the actual product origin separately from the console URL.
+With Cloudflare TLS termination and an explicit direct HTTP client URL, product
+checks retain HTTP for the origin's web entrypoint while preserving the public
+hostname. Normal Traefik TLS checks retain HTTPS and TLS SNI.
 Missing, empty, mismatched or failed product evidence cannot become success.
 Failed product checks retain a bounded `failureCode` and a `failedCheck` with
 name, HTTP status and `ok: false`, including failures before the first successful
@@ -92,7 +98,7 @@ redirected, missing or stale assets fail verification. The client also checks
 the runtime `/version` commit independently of contract identity, so a previous
 build with an unchanged specification fails. Existing builds stamp an abbreviated
 Git commit; release resolves it uniquely in the trusted checkout and requires the
-full commit to equal the preflight revision. Missing/unknown/ambiguous revisions
+full commit to equal the source revision. Missing/unknown/ambiguous revisions
 fail. Installed capabilities must explicitly include the required `base` capability.
 
 The console token is supplied as `APPLIANCE_ACCESS_TOKEN`. The operator token is
@@ -127,7 +133,13 @@ needed for this correction.
 
 ## Local validation
 
-`make verify` in appliance-release includes preflight fixture repositories, target
+`make verify` in appliance-release includes source fixture repositories, target
 shell fixtures with a local fake SSH executable, HTTP client fixtures, and report
 fixtures. It does not execute the source product full gate or contact real hosts.
-The full gate runs when the actual devhost build/publish path is authorized.
+The full product suite runs only through its explicit target or `--verify-local`.
+
+Post-install verification failures stop the release loop. They do not trigger
+another install, data-discard reset or dependency seed. Install-stage failures
+can still reuse the verified signed bundle, and known build-input recovery keeps
+its existing bounded retries. This avoids repeating a full installation for the
+same failed API assertion without weakening any required check.

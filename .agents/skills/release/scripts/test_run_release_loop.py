@@ -18,7 +18,7 @@ def write_executable(path: Path, text: str) -> None:
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
 
-def run_case() -> None:
+def run_case(failure_stage="dependency", verify_local=False) -> None:
     with tempfile.TemporaryDirectory(prefix="release-loop-test-") as raw:
         root = Path(raw)
         repos = root / "ws"
@@ -60,6 +60,20 @@ def run_case() -> None:
             "if [[ ! -f \"$SEEDED\" ]]; then echo 'build-full-bundle: OFFLINE_BUILD=1 and LAN build-cache miss for postgis' >&2; exit 7; fi\n"
             "echo release-success\n",
         )
+        if failure_stage != "dependency":
+            write_executable(runner, '''#!/usr/bin/env bash
+set -eu
+n=0; [[ -f "$RELEASE_COUNT" ]] && n=$(cat "$RELEASE_COUNT")
+n=$((n + 1)); printf '%s' "$n" > "$RELEASE_COUNT"
+printf '%s\\n' "$*" >> "$RUNNER_ARGS"
+mkdir -p "$RELEASE_RUN_DIR/metadata" "$RELEASE_RUN_DIR/artifacts/export"
+printf '{}\\n' > "$RELEASE_RUN_DIR/metadata/build-publish.json"
+echo "run-dir=$RELEASE_RUN_DIR"
+echo '── install'
+if [[ "$FAILURE_STAGE" != install ]]; then echo "── $FAILURE_STAGE"; fi
+if [[ "$n" == 1 || "$FAILURE_STAGE" != install ]]; then exit 7; fi
+echo release-success
+''')
         ssh = fake_bin / "ssh"
         write_executable(
             ssh,
@@ -106,7 +120,10 @@ def run_case() -> None:
             "APPLIANCE_BUILD_SUDO_PASSWORD": "test-password",
             "HOME": str(home),
             "PATH": f"{fake_bin}:{os.environ['PATH']}",
+            "FAILURE_STAGE": failure_stage,
         }
+        verification_failure = failure_stage in ("targetVerify", "clientVerify")
+        install_flag = "--clean-reinstall-discard-data" if verification_failure else "--force-application-refresh"
         result = subprocess.run(
             ["bash", str(copied_script_dir / SCRIPT.name),
                 "--config",
@@ -115,22 +132,27 @@ def run_case() -> None:
                 str(root / "build.yaml"),
                 "--install-config",
                 str(root / "install.yaml"),
-                "--force-application-refresh",
+                install_flag,
+                *(["--verify-local"] if verify_local else []),
             ],
             text=True,
             capture_output=True,
             env=env,
             check=False,
         )
-        assert result.returncode == 0, (result.stdout, result.stderr)
-        assert "RELEASE_LOOP_OK" in result.stdout
-        assert release_count.read_text(encoding="utf-8") == "2"
+        assert (result.returncode == 0) != verification_failure, (result.stdout, result.stderr)
+        assert ("RELEASE_LOOP_OK" in result.stdout) != verification_failure
+        attempts = "1" if verification_failure else "2"
+        assert release_count.read_text(encoding="utf-8") == attempts
         assert all(
-            "--force-application-refresh" in line
+            install_flag in line
             for line in runner_args.read_text(encoding="utf-8").splitlines()
         )
-        assert len(commit_log.read_text(encoding="utf-8").splitlines()) == 2
-        assert seeded.exists()
+        assert all(("--verify-local" in line) == verify_local for line in runner_args.read_text().splitlines())
+        assert len(commit_log.read_text(encoding="utf-8").splitlines()) == int(attempts)
+        assert seeded.exists() == (failure_stage == "dependency")
+        if failure_stage == "install":
+            assert "same signed bundle" in result.stdout
 
 
 def test_install_retry_reuses_build_artifacts() -> None:
@@ -158,5 +180,9 @@ def test_discard_data_flag_is_forwarded_and_exclusive() -> None:
 
 if __name__ == "__main__":
     run_case()
+    run_case(verify_local=True)
+    for stage in ("install", "targetVerify", "clientVerify"):
+        run_case(stage)
     test_install_retry_reuses_build_artifacts()
+    test_discard_data_flag_is_forwarded_and_exclusive()
     print("run-release-loop smoke test passed")

@@ -183,6 +183,8 @@ verification:
 client_verification:
   # Preferred: landns product FQDN. Mac-side DNS is not required when the
   # orchestrator has target_host.alias as user@IPv4 (curl --resolve is applied).
+  # Console checks may use this IP URL; product API checks retain public_origin
+  # (or the appliance-name/DNS origin) while connecting to the same target IP.
   # Optional override: connect_ip: 192.168.1.151
   base_url: https://192.168.1.151
   # Optional username override. When omitted, client verification uses

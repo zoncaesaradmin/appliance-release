@@ -9,6 +9,7 @@ VERIFY_HELP_LOG := $(VERIFY_LOG_DIR)/verify-help.log
 VERIFY_JSON_LOG := $(VERIFY_LOG_DIR)/verify-json.log
 VERIFY_RELEASE_ARTIFACTS_LOG := $(VERIFY_LOG_DIR)/verify-release-artifacts.log
 RELEASE_SKILL_SCRIPT_DIR := .agents/skills/release/scripts
+APPLIANCE_CODE_DIR ?= $(abspath $(CURDIR)/../appliance-code)
 
 # Full product sequence for CI: bootstrap → build → publish.
 # Inject DEV_*, RELEASE_WORK_ROOT, PRODUCT_VERSION (optional), etc. in the
@@ -18,6 +19,11 @@ build-and-publish:
 	bash ./scripts/bootstrap-build-host.sh
 	bash ./scripts/build-full-bundle.sh
 	bash ./scripts/publish-release.sh
+
+# Explicit developer/CI suite; release scripts run it only with --verify-local.
+.PHONY: verify-api
+verify-api:
+	$(MAKE) -C "$(APPLIANCE_CODE_DIR)" verify-api
 
 # Offline build-host dependency seeds (deps/*). Online machine → LAN Artifact Server.
 # TARGET_ARCH is required (amd64|arm64) — no default. Each package seeds only that arch.
@@ -163,7 +169,7 @@ verify-release-artifacts:
 	@python3 "$(RELEASE_SKILL_SCRIPT_DIR)/test_summarize_release_run.py"
 	@python3 "$(RELEASE_SKILL_SCRIPT_DIR)/test_verification_results.py"
 	@python3 "$(RELEASE_SKILL_SCRIPT_DIR)/test_verify_target.py"
-	@python3 "$(RELEASE_SKILL_SCRIPT_DIR)/test_api_preflight.py"
+	@python3 "$(RELEASE_SKILL_SCRIPT_DIR)/test_verification_boundary.py"
 	@python3 "$(RELEASE_SKILL_SCRIPT_DIR)/test_installed_api_checks.py"
 	@python3 "$(RELEASE_SKILL_SCRIPT_DIR)/test_verify_client_access.py"
 	@python3 "$(RELEASE_SKILL_SCRIPT_DIR)/test_live_release_repo_preflight.py"

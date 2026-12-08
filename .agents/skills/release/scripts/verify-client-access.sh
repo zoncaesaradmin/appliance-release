@@ -937,7 +937,21 @@ PY
 )"
 fi
 code_repo_dir="${APPLIANCE_CODE_DIR:-$(default_local_sibling_repo_dir "$(skill_release_repo_root "${SCRIPT_DIR}")" appliance-code)}"
-product_args=(--code-dir "${code_repo_dir}" --run-dir "${RUN_DIR}" --base-url "${BASE_URL}"
+# Product APIs may be host-scoped even when console checks use a LAN IP.
+# Keep the installed public hostname (HTTP Host and TLS SNI) and dial the
+# already-resolved target IP; do not change ingress or authorization policy.
+PRODUCT_BASE_URL="$(config_get_optional "${INSTALL_CONFIG}" "install.public_origin" || true)"
+PRODUCT_BASE_URL="$(printf '%s' "${PRODUCT_BASE_URL}" | tr -d '[:space:]')"
+if [[ -z "${PRODUCT_BASE_URL}" ]]; then
+  PRODUCT_BASE_URL="$(derive_client_base_url_from_install "${INSTALL_CONFIG}" 2>/dev/null || printf '%s' "${BASE_URL}")"
+fi
+# With external TLS termination, an explicitly selected direct HTTP client
+# reaches the web entrypoint. Preserve that origin transport and its Host rule.
+if [[ "${PRODUCT_BASE_URL}" == https://* && "${BASE_URL}" == http://* && -n "${CLIENT_CONNECT_IP}" && "$(config_get_optional "${INSTALL_CONFIG}" "install.tls_termination" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')" == "cloudflare" ]]; then
+  PRODUCT_BASE_URL="http://${PRODUCT_BASE_URL#https://}"
+fi
+log "running product API checks against ${PRODUCT_BASE_URL} (target IP: ${CLIENT_CONNECT_IP:-DNS})"
+product_args=(--code-dir "${code_repo_dir}" --run-dir "${RUN_DIR}" --base-url "${PRODUCT_BASE_URL}"
   --expected-profile "${APPLIANCE_PROFILE}" --insecure)
 if [[ -n "${CLIENT_CONNECT_IP}" ]]; then
   product_args+=(--connect-ip "${CLIENT_CONNECT_IP}")

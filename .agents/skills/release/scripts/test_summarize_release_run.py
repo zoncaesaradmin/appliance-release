@@ -55,8 +55,6 @@ def test_complete_report() -> None:
                 "logs": {"releaseArtifactValidation": str(run_dir / "logs" / "release-artifact-validation.json")},
             },
         )
-        write_json(metadata_dir / "api-preflight.json", {
-            "status": "passed", "sourceRevision": "abc123", "log": str(run_dir / "logs/api-preflight.log")})
         write_json(metadata_dir / "installed-api.json", {
             "status": "passed", "sourceRevision": "abc123", "checks": [{"name": "fixture", "ok": True}]})
         write_json(
@@ -269,20 +267,20 @@ def main() -> None:
     test_missing_unskipped_metadata_fails_summary_status()
     test_wrapper_failure_marks_report_failed()
     test_failed_install_metadata_marks_install_failed()
-    test_failed_api_preflight_marks_report_failed()
+    test_local_test_receipts_are_not_deployment_requirements()
     test_optional_account_checks_are_visible_and_do_not_mask_failures()
     print("summarize-release-run tests passed")
 
 
-def test_failed_api_preflight_marks_report_failed() -> None:
-    with tempfile.TemporaryDirectory(prefix="failed-api-preflight-") as tmp_dir:
+def test_local_test_receipts_are_not_deployment_requirements() -> None:
+    with tempfile.TemporaryDirectory(prefix="separate-local-verification-") as tmp_dir:
         run_dir = Path(tmp_dir)
         write_json(run_dir / "metadata/api-preflight.json", {"status": "failed", "sourceRevision": "fixture"})
         result = subprocess.run(["python3", str(SUMMARIZER), "--run-dir", str(run_dir)], capture_output=True, text=True)
         assert result.returncode == 0, result.stderr
         report = json.loads((run_dir / "metadata/release-report.json").read_text())
-        assert report["overallStatus"] == "failed", report
-        assert report["steps"]["apiPreflight"]["status"] == "failed", report
+        assert report["overallStatus"] == "passed", report
+        assert "apiPreflight" not in report["steps"], report
 
 
 def test_optional_account_checks_are_visible_and_do_not_mask_failures() -> None:

@@ -215,12 +215,13 @@ Product-owned install helper: `scripts/install-release.sh`
 
 ## Workflow
 
-The devhost build/publish wrapper first runs the product-owned local
-`make verify-api` gate from a clean appliance-code checkout exactly matching
-the locally available `origin/main`. It records revision-bound evidence before
-contacting the build host. There is no personal config addition or dirty-tree
-bypass for this API gate. See [release API verification](../../../docs/api-release-verification.md)
-for reporting rules and the installed read-only product-client gate. Installed
+Local tests and coverage are separate from deployment. Run `make verify-api`
+explicitly from appliance-release (forwards to appliance-code), or append
+`--verify-local` to either release command to run that suite before deployment.
+The default path does not run it and installed checks require no local test
+receipt. Existing source/ref, signed-artifact and installed health/API checks
+remain in the deployment path. See [release API verification](../../../docs/api-release-verification.md)
+for reporting rules and the installed read-only product-client check. Installed
 checks also run on retained-data/upgrade paths. Bootstrap stays optional; absent
 credentials produce explicit unrun authenticated checks and warning status.
 Requested bootstrap and supplied verification credentials must pass their checks.

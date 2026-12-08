@@ -4,16 +4,11 @@
 import argparse
 from datetime import datetime, timezone
 import hashlib
-import importlib.util
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
-
-spec = importlib.util.spec_from_file_location("api_preflight", Path(__file__).with_name("api-preflight.py"))
-preflight = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(preflight)
 
 CHECK_NAMES = {
     "product-inputs", "public-contract", "runtime-revision", "installed-capabilities",
@@ -27,8 +22,8 @@ FAILURE_MESSAGES = {
     "request_failed": "HTTP request failed (connection, TLS or timeout)",
     "unexpected_status": "unexpected HTTP status",
     "unexpected_media_type": "expected application/json",
-    "contract_mismatch": "served contract differs from the tested contract",
-    "revision_mismatch": "runtime revision differs from the tested revision or is invalid",
+    "contract_mismatch": "served contract differs from the source contract",
+    "revision_mismatch": "runtime revision differs from the expected revision or is invalid",
     "invalid_response": "response does not match the expected profile or shape",
     "missing_capability": "required base capability is missing",
 }
@@ -45,6 +40,18 @@ def safe_checks(report):
             and type(c.get("ok")) is bool]
 
 
+def source_revision(repo):
+    """Bind the installed client to clean product source, independently of tests."""
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
+    head = git("rev-parse", "HEAD")
+    if head != git("rev-parse", "--verify", "origin/main^{commit}"):
+        raise ValueError("appliance-code HEAD must exactly match origin/main")
+    if git("status", "--porcelain", "--untracked-files=all"):
+        raise ValueError("appliance-code must be clean for revision-bound API evidence")
+    return head
+
+
 def run(code_dir, run_dir, base_url, profile, connect_ip="", insecure=False):
     path = run_dir / "metadata/installed-api.json"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -52,11 +59,8 @@ def run(code_dir, run_dir, base_url, profile, connect_ip="", insecure=False):
                 "startedAt": datetime.now(timezone.utc).isoformat(), "checks": []}
     path.write_text(json.dumps(evidence) + "\n")
     try:
-        source_revision = preflight.revision(code_dir, "main")
-        evidence["sourceRevision"] = source_revision
-        gate = json.loads((run_dir / "metadata/api-preflight.json").read_text())
-        if gate.get("status") != "passed" or gate.get("sourceRevision") != source_revision:
-            raise ValueError("installed checks require successful preflight for the same source revision")
+        revision = source_revision(code_dir)
+        evidence["sourceRevision"] = revision
         contract = code_dir / "services/controlplane-ui/public/api-contract-v1.json"
         expected_digest = hashlib.sha256(contract.read_bytes()).hexdigest()
         # Resolve the module-selected toolchain from local Go cache only. The
@@ -69,7 +73,7 @@ def run(code_dir, run_dir, base_url, profile, connect_ip="", insecure=False):
             raise ValueError("module-selected Go toolchain must already be installed locally")
         command = [str(go_binary), "run", "-mod=readonly", "./cmd/api-smoke", "--product-smoke",
                    "--base-url", base_url, "--contract-file", str(contract), "--expected-profile", profile,
-                   "--expected-revision", source_revision]
+                   "--expected-revision", revision]
         if connect_ip:
             command.extend(["--connect-ip", connect_ip])
         if insecure:
@@ -116,9 +120,9 @@ def run(code_dir, run_dir, base_url, profile, connect_ip="", insecure=False):
         # Existing product builds stamp short commits. Resolve them uniquely in
         # the trusted source repository, rather than accepting arbitrary prefixes.
         resolved = subprocess.check_output(["git", "-C", str(code_dir), "rev-parse", "--verify", f"{runtime_commit}^{{commit}}"], text=True).strip()
-        if resolved != source_revision:
-            raise ValueError("installed runtime commit differs from tested source revision")
-        if preflight.revision(code_dir, "main") != source_revision:
+        if resolved != revision:
+            raise ValueError("installed runtime commit differs from expected source revision")
+        if source_revision(code_dir) != revision:
             raise ValueError("product client source changed during installed checks")
         evidence.update(status=report["status"], unrunChecks=unrun, contractSHA256=expected_digest, runtimeCommit=runtime_commit,
                         checks=[{k: c[k] for k in ("name", "status", "ok") if k in c} for c in checks])

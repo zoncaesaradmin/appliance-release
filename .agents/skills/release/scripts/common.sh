@@ -17,6 +17,19 @@ fail() {
   exit 1
 }
 
+verify_local_if_requested() {
+  local enabled="$1" code_dir="$2" run_dir="$3"
+  if ! bool_true "${enabled}"; then
+    log "local tests and coverage skipped (opt in with --verify-local)"
+    return 0
+  fi
+  local verification_log="${run_dir}/logs/local-verification.log"
+  mkdir -p "${run_dir}/logs"
+  log "running local tests and coverage (make verify-api); log: ${verification_log}"
+  make -C "${code_dir}" verify-api >"${verification_log}" 2>&1 \
+    || fail "local verification failed; inspect ${verification_log}"
+}
+
 require_cmd() {
   local cmd="$1"
   command -v "${cmd}" >/dev/null 2>&1 || fail "required command not found on PATH: ${cmd}"

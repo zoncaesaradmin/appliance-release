@@ -21,6 +21,7 @@ usage: run-release-from-devhost.sh \
   --config PATH \
   [--build-publish-config PATH] \
   [--install-config PATH] \
+  [--verify-local] \
   [--force-application-refresh] \
   [--clean-reinstall-preserve-data | --clean-reinstall-discard-data]
 
@@ -45,6 +46,8 @@ Export on this Mac as needed:
                             application-owned Deployments are restarted;
                             K3s, infrastructure, and persistent data are
                             preserved.
+  --verify-local          → opt in to the full local tests/coverage suite before
+                            deployment. Off by default; standalone: make verify-api.
   --clean-reinstall-preserve-data
                           → create and verify a recovery set, reset the
                             existing embedded-etcd hosts, reinstall K3s and
@@ -80,6 +83,7 @@ REUSE_BUILD_RUN_DIR="${RELEASE_REUSE_BUILD_RUN_DIR:-}"
 FORCE_APPLICATION_REFRESH="false"
 CLEAN_REINSTALL_PRESERVE_DATA="false"
 CLEAN_REINSTALL_DISCARD_DATA="false"
+VERIFY_LOCAL="false"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -98,6 +102,10 @@ while [[ $# -gt 0 ]]; do
     --force-application-refresh)
       FORCE_APPLICATION_REFRESH="true"
       shift 1
+      ;;
+    --verify-local)
+      VERIFY_LOCAL="true"
+      shift
       ;;
     --clean-reinstall-preserve-data)
       CLEAN_REINSTALL_PRESERVE_DATA="true"
@@ -203,6 +211,9 @@ FINAL_OK="false"
 if [[ -n "$(config_get_optional "${DEVHOST_CONFIG}" "report.final_ok" || true)" ]]; then
   FINAL_OK="$(config_require_bool "${DEVHOST_CONFIG}" "report.final_ok")"
 fi
+
+code_repo_dir="${APPLIANCE_CODE_DIR:-$(default_local_sibling_repo_dir "$(skill_release_repo_root "${SCRIPT_DIR}")" appliance-code)}"
+verify_local_if_requested "${VERIFY_LOCAL}" "${code_repo_dir}" "${RUN_DIR}"
 
 if [[ -n "${BUILD_PUBLISH_CONFIG}" && -z "${REUSE_BUILD_RUN_DIR}" ]]; then
   log "── buildPublish"

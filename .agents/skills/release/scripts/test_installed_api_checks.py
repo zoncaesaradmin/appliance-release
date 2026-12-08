@@ -31,7 +31,6 @@ def product_fixture(root, run_dir):
     git("update-ref", "refs/remotes/origin/main", "HEAD")
     metadata = run_dir / "metadata"
     metadata.mkdir(parents=True, exist_ok=True)
-    (metadata / "api-preflight.json").write_text(json.dumps({"status": "passed", "sourceRevision": git("rev-parse", "HEAD")}))
     binary_dir = root / "tools/bin"
     binary_dir.mkdir(parents=True)
     go = binary_dir / "go"
@@ -42,6 +41,9 @@ if args == ["env", "GOROOT"]:
     print(pathlib.Path(__file__).resolve().parents[1]); sys.exit(0)
 assert args[:4] == ["run", "-mod=readonly", "./cmd/api-smoke", "--product-smoke"]
 assert os.environ["GOPROXY"] == "off" and os.environ["GOTOOLCHAIN"] == "local"
+if os.environ.get("PRODUCT_EXPECT_BASE_URL"):
+    assert args[args.index("--base-url") + 1] == os.environ["PRODUCT_EXPECT_BASE_URL"]
+    assert args[args.index("--connect-ip") + 1] == "127.0.0.1"
 if os.environ.get("PRODUCT_EXPECT_OPERATOR_TOKEN"):
     assert os.environ.get("APPLIANCE_OPERATOR_TOKEN") == "fake-operator-token"
 mode = os.environ.get("PRODUCT_FIXTURE_FAILURE", "")
@@ -83,13 +85,15 @@ class InstalledClientTest(unittest.TestCase):
                 self.assertEqual(installed.safe_checks({"checks": [check]}), [])
 
     def test_success_and_failures(self):
-        for mode in ["", "short", "no-credentials", "exit", "digest", "empty", "failed-check", "revision", "runtime", "contract404", "unknown-failure", "passed-failure", "zero-status", "skip-supplied", "skip-public", "duplicate-skip"]:
+        for mode in ["", "short", "no-credentials", "exit", "digest", "empty", "failed-check", "revision", "dirty", "runtime", "contract404", "unknown-failure", "passed-failure", "zero-status", "skip-supplied", "skip-public", "duplicate-skip"]:
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 run_dir = root / "run"
                 settings = product_fixture(root, run_dir)
                 if mode == "revision":
-                    (run_dir / "metadata/api-preflight.json").write_text('{"status":"passed","sourceRevision":"wrong"}')
+                    subprocess.run(["git", "-C", settings["APPLIANCE_CODE_DIR"], "update-ref", "-d", "refs/remotes/origin/main"], check=True)
+                if mode == "dirty":
+                    (Path(settings["APPLIANCE_CODE_DIR"]) / "untracked.go").write_text("package fixture\n")
                 env = {**os.environ, **settings, "APPLIANCE_ACCESS_TOKEN": "fixture-secret", "PRODUCT_FIXTURE_FAILURE": mode}
                 if mode == "no-credentials":
                     env.pop("APPLIANCE_ACCESS_TOKEN", None)

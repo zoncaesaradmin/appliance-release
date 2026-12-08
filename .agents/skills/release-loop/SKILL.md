@@ -36,6 +36,9 @@ caller.
 
 The wrapper derives the repository root, commit helper, commit message, build
 host, remote checkout path, target architecture, and retry policy itself.
+Local tests and coverage are off by default. Append `--verify-local` to run the
+full product suite before deployment, or run `make verify-api` separately from
+appliance-release. Installed health/API and signed-artifact checks remain enabled.
 
 ## Failure and repair contract
 
@@ -50,6 +53,11 @@ continued optional arguments, applies the narrow local source repair, and
 retries through the normal commit step. Other failures stop with their logs;
 the agent/operator fixes the source and reruns this same command.
 
+An install-stage failure may reuse its verified build/publish artifacts for a
+bounded install retry. Once `targetVerify` or `clientVerify` starts, failure
+stops the loop with logs and installed state preserved. A post-install check
+cannot cause another reset/reinstall or dependency seed automatically.
+
 The loop stores its attempt directories under
 `$HOME/.run/appliance-release-loop/<run-id>`, outside all three repositories.
 This also keeps the collected signed bundle available when the commit helper
@@ -57,8 +65,8 @@ runs each repository's `make clean` before a retry.
 
 Retries are bounded by three attempts in the tracked wrapper. A repair hook
 must not push: the existing `appliance-three-repo-commit` helper owns review,
-commit, and push. The loop never blindly repeats an unchanged deployment; a
-retry follows either dependency seeding or a verified deterministic repair.
+commit, and push. Retries follow dependency seeding, a verified deterministic
+repair, or reuse of verified build artifacts after an install-stage failure.
 
 Do not use this skill to bypass the release skill's signed-bundle checks,
 offline policy, or real-setup guardrail. A real run requires the operator to

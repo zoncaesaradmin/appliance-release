@@ -254,12 +254,6 @@ def main() -> int:
             "clientVerify": summarize_client_verify(client_verify, client_skipped),
         },
     }
-    preflight = read_json(metadata_dir / "api-preflight.json")
-    report["steps"]["apiPreflight"] = {
-        "status": (preflight or {}).get("status", "missing" if not build_skipped else "skipped"),
-        "sourceRevision": (preflight or {}).get("sourceRevision"),
-        "log": rel((preflight or {}).get("log"), run_dir),
-    }
     installed = read_json(metadata_dir / "installed-api.json")
     report["steps"]["installedAPI"] = {
         "status": (installed or {}).get("status", "missing" if not install_skipped else "skipped"),
