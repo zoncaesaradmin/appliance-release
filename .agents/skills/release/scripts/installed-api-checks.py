@@ -13,7 +13,7 @@ import sys
 CHECK_NAMES = {
     "product-inputs", "public-contract", "runtime-revision", "installed-capabilities",
     "installed-base-capability", "console-session",
-    "provider-audience-required", "commerce-auth-required", "operator-providers",
+    "provider-route-isolated", "commerce-auth-required", "operator-providers",
     "console-cannot-act-as-operator", "operator-offerings",
 }
 AUTH_CHECKS = {"console-session", "operator-providers", "operator-offerings", "console-cannot-act-as-operator"}
