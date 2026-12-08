@@ -319,8 +319,9 @@ run_check_quiet_failure() {
   if run_ssh_captured "${TARGET_HOST}" "${log_file}" "${effective_command}"; then
     log "${name} completed; log: ${log_file}"
     return 0
+  else
+    return "$?"
   fi
-  return 1
 }
 
 run_check() {
@@ -330,97 +331,24 @@ run_check() {
 
   if run_check_quiet_failure "${name}" "${command}"; then
     return 0
+  else
+    local code="$?"
+    log "${name} failed; log: ${log_file}"
+    return "${code}"
   fi
-  log "${name} failed; log: ${log_file}"
-  return 1
-}
-
-status_is_allowed_warning() {
-  local log_file="$1"
-  [[ "${ALLOW_INGRESS_WARNING}" == "true" ]] || return 1
-  python3 - "${log_file}" <<'PY'
-import json
-import sys
-from pathlib import Path
-
-text = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
-for raw_line in text.replace("\r", "\n").splitlines():
-    line = raw_line.strip()
-    if line.startswith("{") and line.endswith("}"):
-        try:
-            data = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        health = data.get("data", {}).get("componentHealth", [])
-        bad = [entry.get("name") for entry in health if isinstance(entry, dict) and not entry.get("healthy", False)]
-        if bad == ["ingress"]:
-            raise SystemExit(0)
-raise SystemExit(1)
-PY
-}
-
-verify_allowed_warning_label() {
-  local log_file="$1"
-  python3 - "${log_file}" "${ALLOW_INGRESS_WARNING}" "${ALLOW_VERIFY_SCHEMA_BUG}" <<'PY'
-import json
-import sys
-from pathlib import Path
-
-text = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
-allow_ingress_warning = sys.argv[2].strip().lower() == "true"
-allow_verify_schema_bug = sys.argv[3].strip().lower() == "true"
-
-if "entriesFailed" in text and "expected array, but got null" in text:
-    if allow_verify_schema_bug:
-        print("allowed schema warning")
-        raise SystemExit(0)
-    raise SystemExit(1)
-
-for raw_line in text.replace("\r", "\n").splitlines():
-    line = raw_line.strip()
-    if not (line.startswith("{") and line.endswith("}")):
-        continue
-    try:
-        data = json.loads(line)
-    except json.JSONDecodeError:
-        continue
-    payload = data.get("data")
-    if not isinstance(payload, dict):
-        continue
-    manifest_valid = payload.get("manifestValid")
-    entries_failed = payload.get("entriesFailed")
-    if manifest_valid is True and entries_failed == []:
-        if allow_ingress_warning:
-            print("allowed ingress warning")
-            raise SystemExit(0)
-        raise SystemExit(1)
-
-raise SystemExit(1)
-PY
 }
 
 if run_check_quiet_failure "status" "${STATUS_CMD}"; then
   status_code="0"
 else
   status_code="$?"
-  if status_is_allowed_warning "${RUN_DIR}/logs/status.log"; then
-    status_code="0"
-    log "status completed with allowed ingress warning; log: ${RUN_DIR}/logs/status.log"
-  else
-    log "status failed; log: ${RUN_DIR}/logs/status.log"
-  fi
+  log "status exited ${status_code}; classification follows from structured evidence"
 fi
 if run_check_quiet_failure "verify" "${VERIFY_CMD}"; then
   verify_code="0"
 else
   verify_code="$?"
-  verify_warning=""
-  if verify_warning="$(verify_allowed_warning_label "${RUN_DIR}/logs/verify.log")"; then
-    verify_code="0"
-    log "verify completed with ${verify_warning}; log: ${RUN_DIR}/logs/verify.log"
-  else
-    log "verify failed; log: ${RUN_DIR}/logs/verify.log"
-  fi
+  log "verify exited ${verify_code}; log: ${RUN_DIR}/logs/verify.log"
 fi
 if run_check "service-health" "${SERVICE_HEALTH_CMD}"; then
   service_health_code="0"
@@ -440,8 +368,9 @@ if [[ -n "${SMOKE_TEST_CMD}" ]]; then
     if run_check "smoke-test" "${SMOKE_TEST_CMD}"; then
       smoke_test_code="0"
       break
+    else
+      smoke_test_code="$?"
     fi
-    smoke_test_code="$?"
     if (( smoke_attempt >= smoke_max_attempts )); then
       break
     fi
@@ -655,7 +584,9 @@ EOF
 fi
 
 overall_failed="false"
-for code in "${status_code}" "${verify_code}" "${service_health_code}" "${app_version_code}"; do
+# Status has one narrowly classified warning exception below. All other
+# failures remain sticky, including nested readiness and cluster checks.
+for code in "${verify_code}" "${service_health_code}" "${app_version_code}"; do
   if [[ "${code}" != "0" ]]; then
     overall_failed="true"
   fi
@@ -687,10 +618,11 @@ fi
 if [[ -n "${dns_readiness_code}" && "${dns_readiness_code}" != "0" ]]; then
   overall_failed="true"
 fi
-final_failed="$(python3 - "${RUN_DIR}/metadata/verify.json" "${INSTALL_CONFIG}" "${DEVHOST_CONFIG}" "${TARGET_HOST}" "${STATUS_CMD}" "${VERIFY_CMD}" "${SERVICE_HEALTH_CMD}" "${APP_VERSION_CMD}" "${SMOKE_TEST_CMD}" "${UI_HOME_CMD}" "${BUILDER_ENABLED}" "${BUILDER_API_CMD}" "${FAILURE_LOG_CMD}" "${status_code}" "${verify_code}" "${service_health_code}" "${app_version_code}" "${smoke_test_code}" "${ui_home_code}" "${builder_api_code}" "${failure_log_code}" "${overall_failed}" "${RUN_DIR}" "${ALLOW_INGRESS_WARNING}" "${ALLOW_VERIFY_SCHEMA_BUG}" <<'PY'
+final_failed="$(PYTHONPATH="$(dirname "${BASH_SOURCE[0]}")" python3 - "${RUN_DIR}/metadata/verify.json" "${INSTALL_CONFIG}" "${DEVHOST_CONFIG}" "${TARGET_HOST}" "${STATUS_CMD}" "${VERIFY_CMD}" "${SERVICE_HEALTH_CMD}" "${APP_VERSION_CMD}" "${SMOKE_TEST_CMD}" "${UI_HOME_CMD}" "${BUILDER_ENABLED}" "${BUILDER_API_CMD}" "${FAILURE_LOG_CMD}" "${status_code}" "${verify_code}" "${service_health_code}" "${app_version_code}" "${smoke_test_code}" "${ui_home_code}" "${builder_api_code}" "${failure_log_code}" "${overall_failed}" "${RUN_DIR}" "${ALLOW_INGRESS_WARNING}" "${ALLOW_VERIFY_SCHEMA_BUG}" <<'PY'
 import json
 from pathlib import Path
 import sys
+from verification_results import classify
 
 (
     out_path,
@@ -731,67 +663,17 @@ def read_log(name: str) -> str:
         return ""
     return path.read_text(encoding="utf-8", errors="replace")
 
-def parse_json_line(text: str):
-    for raw_line in text.replace("\r", "\n").splitlines():
-        line = raw_line.strip()
-        if line.startswith("{") and line.endswith("}"):
-            try:
-                return json.loads(line)
-            except json.JSONDecodeError:
-                continue
-    return None
-
 status_log_text = read_log("status.log")
 verify_log_text = read_log("verify.log")
-status_json = parse_json_line(status_log_text)
-status_unhealthy = []
-if status_json and isinstance(status_json.get("data"), dict):
-    component_health = status_json["data"].get("componentHealth")
-    if isinstance(component_health, list):
-        for entry in component_health:
-            if isinstance(entry, dict) and not entry.get("healthy", False):
-                name = entry.get("name")
-                if name:
-                    status_unhealthy.append(name)
-
-if status_unhealthy:
-    if allow_ingress_warning == "true" and status_unhealthy == ["ingress"]:
-        warnings.append("zonctl status reports ingress unhealthy because no Kubernetes Ingress object was found, but this is treated as a warning for this flow.")
-        known_issues.append("status-ingress-warning")
-        if final_failed and int(status_code) != 0:
-            final_failed = False
-    else:
-        final_failed = True
-elif int(status_code) != 0:
-    final_failed = True
-
-known_verify_schema_bug = (
-    "entriesFailed" in verify_log_text
-    and "expected array, but got null" in verify_log_text
-)
-verify_json = parse_json_line(verify_log_text)
+classification = classify(status_log_text, verify_log_text, int(status_code), int(verify_code), allow_ingress_warning == "true")
+warnings = classification["warnings"]
+known_issues = classification["knownIssues"]
+status_unhealthy = classification["unhealthyComponents"]
+known_verify_schema_bug = "entriesFailed" in verify_log_text and "expected array, but got null" in verify_log_text
 verify_ingress_only_warning = False
-if verify_json and isinstance(verify_json.get("data"), dict):
-    payload = verify_json["data"]
-    if payload.get("manifestValid") is True and payload.get("entriesFailed") == []:
-        verify_ingress_only_warning = True
-
-if known_verify_schema_bug and allow_verify_schema_bug == "true":
-    warnings.append("zonctl verify hit the known entriesFailed schema bug; the wrapper records it as a warning and relies on the other install and API checks.")
-    known_issues.append("verify-entriesFailed-schema-bug")
-elif verify_ingress_only_warning and allow_ingress_warning == "true":
-    warnings.append("zonctl verify reports only the known ingress condition; the wrapper records it as a warning for this flow.")
-    known_issues.append("verify-ingress-warning")
-else:
-    if int(verify_code) != 0:
-        final_failed = True
-
-if int(service_health_code) != 0 or int(app_version_code) != 0:
-    final_failed = True
-if smoke_test_code and int(smoke_test_code) != 0:
-    final_failed = True
-if builder_enabled == "true" and builder_api_cmd and builder_api_code and int(builder_api_code) != 0:
-    final_failed = True
+# Preserve the shell aggregate of every non-status check. Only the status
+# result has a narrowly classified warning exception.
+final_failed = bool(classification["errors"]) or overall_failed == "true"
 payload = {
     "installConfigPath": install_config_path,
     "devhostConfigPath": devhost_config_path,
@@ -799,6 +681,7 @@ payload = {
     "failed": final_failed,
     "warnings": warnings,
     "knownIssues": known_issues,
+    "errors": classification["errors"],
     "checks": {
         "status": {
             "command": status_cmd,

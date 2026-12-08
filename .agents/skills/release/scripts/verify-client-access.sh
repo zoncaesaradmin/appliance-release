@@ -119,6 +119,15 @@ client_curl() {
 }
 
 ensure_release_run_dirs "${RUN_DIR}"
+# Replace prior successful evidence before the first request. A failed rerun
+# must never inherit a green metadata file from an earlier attempt.
+python3 - "${RUN_DIR}/metadata/client-verify.json" "${RUN_DIR}/metadata/installed-api.json" <<'PY'
+import json
+from pathlib import Path
+import sys
+for path in sys.argv[1:]:
+    Path(path).write_text(json.dumps({"status": "failed", "reason": "Client verification did not complete"}) + "\n")
+PY
 
 TEMP_PAYLOAD_FILES=()
 cleanup_temp_payload_files() {
@@ -152,9 +161,12 @@ require_http_success() {
   local body_file="$3"
   local code
   code="$(http_status_code "${meta_file}")"
-  if [[ -z "${code}" || ! "${code}" =~ ^[0-9]+$ || "${code}" -ge 400 ]]; then
-    fail "${name} returned HTTP ${code:-unknown}; body: ${body_file}; metadata: ${meta_file}"
+  if [[ "${code}" != "200" ]]; then
+    fail "${name} returned HTTP ${code:-unknown}; want 200; body: ${body_file}; metadata: ${meta_file}"
   fi
+  local media
+  media="$(awk 'tolower($1)=="content-type:" {value=tolower($2); sub(/\r/,"",value); sub(/;.*/,"",value)} END {print value}' "${meta_file}")"
+  [[ "${media}" == "application/json" ]] || fail "${name} did not return application/json; metadata: ${meta_file}"
 }
 
 is_positive_integer() {
@@ -165,6 +177,8 @@ LOGIN_BODY_FILE="${RUN_DIR}/logs/client-login-body.json"
 LOGIN_META_FILE="${RUN_DIR}/logs/client-login-meta.txt"
 LOGIN_REQUEST_FILE="${RUN_DIR}/logs/client-login-request.json"
 make_temp_payload_file LOGIN_PAYLOAD_FILE "client-login-payload"
+make_temp_payload_file LOGIN_RAW_BODY_FILE "client-login-response"
+make_temp_payload_file LOGIN_RAW_META_FILE "client-login-headers"
 SESSION_BODY_FILE="${RUN_DIR}/logs/client-session-body.json"
 SESSION_META_FILE="${RUN_DIR}/logs/client-session-meta.txt"
 SESSION_REQUEST_FILE="${RUN_DIR}/logs/client-session-request.json"
@@ -221,12 +235,14 @@ MCP_INITIALIZE_REQUEST_FILE="${RUN_DIR}/logs/client-mcp-initialize-request.json"
 MCP_TOOLS_BODY_FILE="${RUN_DIR}/logs/client-mcp-tools-body.json"
 MCP_TOOLS_META_FILE="${RUN_DIR}/logs/client-mcp-tools-meta.txt"
 MCP_TOOLS_REQUEST_FILE="${RUN_DIR}/logs/client-mcp-tools-request.json"
-python3 - "${LOGIN_REQUEST_FILE}" "${LOGIN_PAYLOAD_FILE}" "${BASE_URL}/api/v1/auth/login" "${USERNAME}" "${PASSWORD}" <<'PY'
+CLIENT_LOGIN_PASSWORD="${PASSWORD}" python3 - "${LOGIN_REQUEST_FILE}" "${LOGIN_PAYLOAD_FILE}" "${BASE_URL}/api/v1/auth/login" "${USERNAME}" <<'PY'
 import json
+import os
 from pathlib import Path
 import sys
 
-out_path, payload_path, url, username, password = sys.argv[1:6]
+out_path, payload_path, url, username = sys.argv[1:5]
+password = os.environ["CLIENT_LOGIN_PASSWORD"]
 
 payload = {
     "method": "POST",
@@ -246,25 +262,59 @@ Path(payload_path).write_text(json.dumps({"username": username, "password": pass
 PY
 
 log "running client login check against ${BASE_URL}"
+login_curl_code="0"
 client_curl \
   -H 'Content-Type: application/json' \
   --data-binary "@${LOGIN_PAYLOAD_FILE}" \
-  -o "${LOGIN_BODY_FILE}" \
-  -D "${LOGIN_META_FILE}" \
-  "${BASE_URL}/api/v1/auth/login"
-require_http_success "client login" "${LOGIN_META_FILE}" "${LOGIN_BODY_FILE}"
+  -o "${LOGIN_RAW_BODY_FILE}" \
+  -D "${LOGIN_RAW_META_FILE}" \
+  "${BASE_URL}/api/v1/auth/login" || login_curl_code="$?"
+# Retain only safe diagnostic headers before status/body assertions, including
+# when curl receives partial headers and then fails. Raw cookies stay temporary.
+python3 - "${LOGIN_RAW_META_FILE}" "${LOGIN_META_FILE}" <<'PY'
+from pathlib import Path
+import sys
 
-TOKEN="$(python3 - "${LOGIN_BODY_FILE}" <<'PY'
+lines = []
+for line in Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").splitlines():
+    if line.startswith("HTTP/"):
+        lines.append(" ".join(line.split()[:2]))
+    elif line and not line[0].isspace() and ":" in line:
+        name, value = line.split(":", 1)
+        safe = value.strip() if name.lower() in {"content-type", "content-length"} else "<redacted>"
+        lines.append(f"{name}: {safe}")
+Path(sys.argv[2]).write_text("\n".join(lines) + "\n", encoding="utf-8")
+PY
+[[ "${login_curl_code}" == "0" ]] || fail "client login transport failed; metadata: ${LOGIN_META_FILE}"
+require_http_success "client login" "${LOGIN_META_FILE}" "${LOGIN_RAW_BODY_FILE}"
+
+TOKEN="$(python3 - "${LOGIN_RAW_BODY_FILE}" "${LOGIN_BODY_FILE}" <<'PY'
 import json
+from pathlib import Path
 import sys
 
 data = json.load(open(sys.argv[1], "r", encoding="utf-8"))
 token = data.get("accessToken", "")
 if not token:
     raise SystemExit("missing accessToken in login response")
+redacted = {key: "<redacted>" if any(part in key.lower() for part in ("token", "password", "secret")) else value
+            for key, value in data.items()}
+Path(sys.argv[2]).write_text(json.dumps(redacted) + "\n")
 print(token)
 PY
 )"
+
+make_temp_payload_file CLIENT_AUTH_CONFIG "client-auth"
+CLIENT_SESSION_TOKEN="${TOKEN}" python3 - "${CLIENT_AUTH_CONFIG}" <<'PY'
+import json
+import os
+from pathlib import Path
+import sys
+value = os.environ["CLIENT_SESSION_TOKEN"]
+if "\r" in value or "\n" in value:
+    raise SystemExit("invalid session token")
+Path(sys.argv[1]).write_text("header = " + json.dumps("Authorization: Bearer " + value) + "\n")
+PY
 
 python3 - "${SESSION_REQUEST_FILE}" "${BASE_URL}/api/v1/auth/session" <<'PY'
 import json
@@ -286,10 +336,11 @@ PY
 
 log "running client session check"
 client_curl \
-  -H "Authorization: Bearer ${TOKEN}" \
+  --config "${CLIENT_AUTH_CONFIG}" \
   -o "${SESSION_BODY_FILE}" \
   -D "${SESSION_META_FILE}" \
   "${BASE_URL}/api/v1/auth/session"
+require_http_success "client session" "${SESSION_META_FILE}" "${SESSION_BODY_FILE}"
 
 python3 - "${OPERATORS_REQUEST_FILE}" "${BASE_URL}/api/v1/operators" <<'PY'
 import json
@@ -311,10 +362,11 @@ PY
 
 log "running client operators check"
 client_curl \
-  -H "Authorization: Bearer ${TOKEN}" \
+  --config "${CLIENT_AUTH_CONFIG}" \
   -o "${OPERATORS_BODY_FILE}" \
   -D "${OPERATORS_META_FILE}" \
   "${BASE_URL}/api/v1/operators"
+require_http_success "client operators" "${OPERATORS_META_FILE}" "${OPERATORS_BODY_FILE}"
 
 if ! bool_true "${BUILDER_ENABLED}" && bool_true "${BUILDER_EXPECT_DISABLED}"; then
   python3 - "${DISABLED_BUILD_PROFILES_REQUEST_FILE}" "${BASE_URL}/api/v1/work-profiles" <<'PY'
@@ -334,7 +386,7 @@ PY
 
   log "running disabled build route check"
   client_curl \
-    -H "Authorization: Bearer ${TOKEN}" \
+    --config "${CLIENT_AUTH_CONFIG}" \
     -o "${DISABLED_BUILD_PROFILES_BODY_FILE}" \
     -D "${DISABLED_BUILD_PROFILES_META_FILE}" \
     "${BASE_URL}/api/v1/work-profiles"
@@ -369,7 +421,7 @@ PY
 
   log "running disabled build MCP initialize check"
   client_curl \
-    -H "Authorization: Bearer ${TOKEN}" \
+    --config "${CLIENT_AUTH_CONFIG}" \
     -H 'Content-Type: application/json' \
     -d '{"jsonrpc":"2.0","id":"disabled-1","method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"appliance-release-verify","version":"1.0"}}}' \
     -o "${DISABLED_MCP_INITIALIZE_BODY_FILE}" \
@@ -413,7 +465,7 @@ PY
 
   log "running disabled build MCP tools/list check"
   client_curl \
-    -H "Authorization: Bearer ${TOKEN}" \
+    --config "${CLIENT_AUTH_CONFIG}" \
     -H "Mcp-Session-Id: ${DISABLED_MCP_SESSION_ID}" \
     -H 'Content-Type: application/json' \
     -d '{"jsonrpc":"2.0","id":"disabled-2","method":"tools/list"}' \
@@ -449,7 +501,7 @@ PY
 
   log "running disabled build MCP direct tools/call check"
   client_curl \
-    -H "Authorization: Bearer ${TOKEN}" \
+    --config "${CLIENT_AUTH_CONFIG}" \
     -H "Mcp-Session-Id: ${DISABLED_MCP_SESSION_ID}" \
     -H 'Content-Type: application/json' \
     -d '{"jsonrpc":"2.0","id":"disabled-3","method":"tools/call","params":{"name":"submit_build","arguments":{"targetName":"app"}}}' \
@@ -476,7 +528,7 @@ PY
 
   log "running client builder work-profiles check"
   client_curl \
-    -H "Authorization: Bearer ${TOKEN}" \
+    --config "${CLIENT_AUTH_CONFIG}" \
     -o "${BUILDER_PROFILES_BODY_FILE}" \
     -D "${BUILDER_PROFILES_META_FILE}" \
     "${BASE_URL}/api/v1/work-profiles"
@@ -510,7 +562,7 @@ PY
 
   log "running client MCP initialize check"
   client_curl \
-    -H "Authorization: Bearer ${TOKEN}" \
+    --config "${CLIENT_AUTH_CONFIG}" \
     -H 'Content-Type: application/json' \
     -d '{"jsonrpc":"2.0","id":"1","method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"appliance-release-verify","version":"1.0"}}}' \
     -o "${MCP_INITIALIZE_BODY_FILE}" \
@@ -553,7 +605,7 @@ PY
 
   log "running client MCP tools/list check"
   client_curl \
-    -H "Authorization: Bearer ${TOKEN}" \
+    --config "${CLIENT_AUTH_CONFIG}" \
     -H "Mcp-Session-Id: ${MCP_SESSION_ID}" \
     -H 'Content-Type: application/json' \
     -d '{"jsonrpc":"2.0","id":"2","method":"tools/list"}' \
@@ -624,8 +676,8 @@ def summarize_json(path: str):
       summary = {"keys": sorted(data.keys())}
       if "accessToken" in data:
         summary["hasAccessToken"] = True
-      if "operators" in data and isinstance(data["operators"], list):
-        summary["operatorCount"] = len(data["operators"])
+      if "items" in data and isinstance(data["items"], list):
+        summary["operatorCount"] = len(data["items"])
       if "tools" in data and isinstance(data["tools"], list):
         summary["toolNames"] = sorted(item.get("name", "") for item in data["tools"] if isinstance(item, dict))
       result = data.get("result")
@@ -658,6 +710,7 @@ def summarize_text(path: str):
 
 payload = {
     "installConfigPath": config_path,
+    "status": "failed",
     "baseUrl": base_url,
     "username": username,
     "checks": {
@@ -690,8 +743,15 @@ payload = {
 
 for key in ("login", "session", "operators"):
     code = payload["checks"][key]["statusCode"]
-    if code is not None and code >= 400:
-        raise SystemExit(f"{key} returned HTTP {code}")
+    if code != 200:
+        raise SystemExit(f"{key} returned HTTP {code}; want 200")
+
+session = load_json_object(session_body)
+if session.get("username") != username or session.get("authMethod") != "session":
+    raise SystemExit("session does not identify the requested session user")
+operators = load_json_object(operators_body)
+if not isinstance(operators.get("items"), list):
+    raise SystemExit("operators response must contain an items array")
 
 expected_build_tools = [
     "cancel_job",
@@ -750,8 +810,8 @@ if builder_enabled != "true" and builder_expect_disabled == "true":
         raise SystemExit(f"disabled build route /api/v1/work-profiles returned HTTP {code}; want 404")
     for key in ("mcpInitialize", "mcpToolsList", "mcpDirectToolCall"):
         code = payload["checks"]["disabledBuildRoutes"][key]["statusCode"]
-        if code is not None and code >= 400:
-            raise SystemExit(f"disabled build {key} returned HTTP {code}")
+        if code != 200:
+            raise SystemExit(f"disabled build {key} returned HTTP {code}; want 200")
     tools = payload["checks"]["disabledBuildRoutes"]["mcpToolsList"]["summary"].get("toolNames", [])
     unexpected = sorted(set(expected_build_tools) & set(tools))
     payload["checks"]["disabledBuildRoutes"]["mcpToolsList"]["unexpectedToolNames"] = unexpected
@@ -795,8 +855,8 @@ if builder_enabled == "true":
     }
     for key in ("workProfiles", "mcpInitialize", "mcpToolsList"):
         code = payload["checks"]["builder"][key]["statusCode"]
-        if code is not None and code >= 400:
-            raise SystemExit(f"builder {key} returned HTTP {code}")
+        if code != 200:
+            raise SystemExit(f"builder {key} returned HTTP {code}; want 200")
     expected_tools = expected_build_tools
     payload["checks"]["builder"]["mcpToolsList"]["expectedToolNames"] = expected_tools
     tools = payload["checks"]["builder"]["mcpToolsList"]["summary"].get("toolNames", [])
@@ -827,16 +887,58 @@ if bool_true "${ARTIFACT_EXPECT_DENIED_SCOPE}"; then
 fi
 APPLIANCE_ACCESS_TOKEN="${TOKEN}" python3 "${SCRIPT_DIR}/verify-artifact-access.py" \
   "${artifact_args[@]}" >"${RUN_DIR}/logs/client-artifact-verification.json"
-python3 - "${RUN_DIR}/metadata/client-verify.json" "${RUN_DIR}/metadata/artifact-client-verify.json" <<'PY'
+
+# Keep console and operator audiences distinct. Login creates a session only;
+# the product smoke client itself performs GET requests exclusively.
+OPERATOR_TOKEN="${APPLIANCE_OPERATOR_TOKEN:-}"
+OPERATOR_USERNAME="$(config_get_optional "${INSTALL_CONFIG}" "install.bootstrap_operator_username" || true)"
+if [[ -z "${OPERATOR_TOKEN}" && -n "${OPERATOR_USERNAME}" && -n "${APPLIANCE_FIRST_OPERATOR_PASSWORD:-}" ]]; then
+  make_temp_payload_file OPERATOR_LOGIN_PAYLOAD "operator-client-login"
+  make_temp_payload_file OPERATOR_LOGIN_BODY "operator-client-login-response"
+  make_temp_payload_file OPERATOR_LOGIN_META "operator-client-login-meta"
+  OPERATOR_LOGIN_USERNAME="${OPERATOR_USERNAME}" python3 - "${OPERATOR_LOGIN_PAYLOAD}" <<'PY'
+import json
+import os
+from pathlib import Path
+import sys
+Path(sys.argv[1]).write_text(json.dumps({"username": os.environ["OPERATOR_LOGIN_USERNAME"],
+    "password": os.environ["APPLIANCE_FIRST_OPERATOR_PASSWORD"], "domain": "local"}))
+PY
+  client_curl -H 'Content-Type: application/json' --data-binary "@${OPERATOR_LOGIN_PAYLOAD}" \
+    -o "${OPERATOR_LOGIN_BODY}" -D "${OPERATOR_LOGIN_META}" "${BASE_URL}/api/v1/operator/auth/login"
+  require_http_success "operator client login" "${OPERATOR_LOGIN_META}" "${OPERATOR_LOGIN_BODY}"
+  OPERATOR_TOKEN="$(python3 - "${OPERATOR_LOGIN_BODY}" <<'PY'
+import json
+from pathlib import Path
+import sys
+token = json.loads(Path(sys.argv[1]).read_text()).get("accessToken")
+if not isinstance(token, str) or not token:
+    raise SystemExit("operator login did not return an access token")
+print(token)
+PY
+)"
+fi
+code_repo_dir="${APPLIANCE_CODE_DIR:-$(default_local_sibling_repo_dir "$(skill_release_repo_root "${SCRIPT_DIR}")" appliance-code)}"
+product_args=(--code-dir "${code_repo_dir}" --run-dir "${RUN_DIR}" --base-url "${BASE_URL}"
+  --expected-profile "${APPLIANCE_PROFILE}" --insecure)
+if [[ -n "${CLIENT_CONNECT_IP}" ]]; then
+  product_args+=(--connect-ip "${CLIENT_CONNECT_IP}")
+fi
+APPLIANCE_ACCESS_TOKEN="${TOKEN}" APPLIANCE_OPERATOR_TOKEN="${OPERATOR_TOKEN}" \
+  python3 "${SCRIPT_DIR}/installed-api-checks.py" "${product_args[@]}"
+
+python3 - "${RUN_DIR}/metadata/client-verify.json" "${RUN_DIR}/metadata/artifact-client-verify.json" "${RUN_DIR}/metadata/installed-api.json" <<'PY'
 import json
 from pathlib import Path
 import sys
 
-client_path, artifact_path = map(Path, sys.argv[1:3])
+client_path, artifact_path, product_path = map(Path, sys.argv[1:4])
 client = json.loads(client_path.read_text(encoding="utf-8"))
 client.setdefault("checks", {})["artifact"] = json.loads(
     artifact_path.read_text(encoding="utf-8")
 )
+client["checks"]["productAPI"] = json.loads(product_path.read_text())
+client["status"] = "passed"
 client_path.write_text(json.dumps(client, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 PY
 

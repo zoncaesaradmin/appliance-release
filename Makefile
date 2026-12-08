@@ -121,10 +121,8 @@ freeze-third-party:
 
 .PHONY: verify-shell
 verify-shell:
-	@bash -n $$(find scripts -type f -name '*.sh' | LC_ALL=C sort)
+	@while IFS= read -r script; do bash -n "$$script"; done < <(find scripts deps "$(RELEASE_SKILL_SCRIPT_DIR)" -type f -name '*.sh' | LC_ALL=C sort)
 	@bash -n scripts/hermes/appliance-run
-	@bash -n $$(find deps -type f -name '*.sh' | LC_ALL=C sort)
-	@bash -n $$(find "$(RELEASE_SKILL_SCRIPT_DIR)" -type f -name '*.sh' | LC_ALL=C sort)
 	@bash -n configs/product-bundle.sample.env
 	@bash -n configs/product-bundle.ci.env
 	@PYTHONPYCACHEPREFIX="$(CURDIR)/.run/pycache" python3 -m py_compile $$(find scripts "$(RELEASE_SKILL_SCRIPT_DIR)" -type f -name '*.py' | LC_ALL=C sort)
@@ -163,6 +161,10 @@ verify-release-artifacts:
 	@python3 scripts/lib/resolve_pack_artifacts_test.py
 	@python3 "$(RELEASE_SKILL_SCRIPT_DIR)/test_validate_release_artifacts.py"
 	@python3 "$(RELEASE_SKILL_SCRIPT_DIR)/test_summarize_release_run.py"
+	@python3 "$(RELEASE_SKILL_SCRIPT_DIR)/test_verification_results.py"
+	@python3 "$(RELEASE_SKILL_SCRIPT_DIR)/test_verify_target.py"
+	@python3 "$(RELEASE_SKILL_SCRIPT_DIR)/test_api_preflight.py"
+	@python3 "$(RELEASE_SKILL_SCRIPT_DIR)/test_installed_api_checks.py"
 	@python3 "$(RELEASE_SKILL_SCRIPT_DIR)/test_verify_client_access.py"
 	@python3 "$(RELEASE_SKILL_SCRIPT_DIR)/test_live_release_repo_preflight.py"
 	@python3 "$(RELEASE_SKILL_SCRIPT_DIR)/test_build_and_publish_config.py"

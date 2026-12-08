@@ -29,8 +29,8 @@ Export on this Mac as needed:
   DOCKERHUB_USER/TOKEN           online Docker Hub base-image pulls
   APPLIANCE_BUILD_SUDO_PASSWORD  build host
   APPLIANCE_TARGET_SUDO_PASSWORD install + bootstrap + target verify
-  APPLIANCE_FIRST_ADMIN_PASSWORD when install.bootstrap_admin is true
-  APPLIANCE_FIRST_OPERATOR_PASSWORD when install.bootstrap_operator is true
+  APPLIANCE_FIRST_ADMIN_PASSWORD existing/bootstrap administrator for installed checks
+  APPLIANCE_FIRST_OPERATOR_PASSWORD existing/bootstrap operator when provider management is enabled
 
   --build-publish-config  → run build/publish
   --install-config        → public install, optional bootstrap, then
@@ -329,16 +329,14 @@ PY
     --run-dir "${RUN_DIR}" \
     --appliance-profile "${APPLIANCE_PROFILE}"
 
-  if [[ "${INSTALL_OPERATION}" != "upgrade" ]] && bool_true "${BOOTSTRAP_ADMIN}"; then
-    log "── clientVerify (install.bootstrap_admin=true)"
-    bash "${SCRIPT_DIR}/verify-client-access.sh" \
-      --install-config "${INSTALL_CONFIG}" \
-      --devhost-config "${DEVHOST_CONFIG}" \
-      --run-dir "${RUN_DIR}" \
-      --appliance-profile "${APPLIANCE_PROFILE}"
-  else
-    log "── clientVerify: skipped (install.bootstrap_admin not true)"
-  fi
+  # Installed API checks also protect retained-data and upgrade runs. Existing
+  # credentials must be supplied; bootstrap flags do not grant a skip.
+  log "── clientVerify (required installed API gate)"
+  bash "${SCRIPT_DIR}/verify-client-access.sh" \
+    --install-config "${INSTALL_CONFIG}" \
+    --devhost-config "${DEVHOST_CONFIG}" \
+    --run-dir "${RUN_DIR}" \
+    --appliance-profile "${APPLIANCE_PROFILE}"
 
   log "── report"
   python3 "${SCRIPT_DIR}/summarize-release-run.py" \

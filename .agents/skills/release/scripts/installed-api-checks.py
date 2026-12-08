@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Run the version-matched product-owned read-only client on the devhost."""
+
+import argparse
+from datetime import datetime, timezone
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+spec = importlib.util.spec_from_file_location("api_preflight", Path(__file__).with_name("api-preflight.py"))
+preflight = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(preflight)
+
+
+def run(code_dir, run_dir, base_url, profile, connect_ip="", insecure=False):
+    path = run_dir / "metadata/installed-api.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    evidence = {"status": "failed", "baseUrl": base_url, "profile": profile,
+                "startedAt": datetime.now(timezone.utc).isoformat(), "checks": []}
+    path.write_text(json.dumps(evidence) + "\n")
+    try:
+        source_revision = preflight.revision(code_dir, "main")
+        evidence["sourceRevision"] = source_revision
+        gate = json.loads((run_dir / "metadata/api-preflight.json").read_text())
+        if gate.get("status") != "passed" or gate.get("sourceRevision") != source_revision:
+            raise ValueError("installed checks require successful preflight for the same source revision")
+        contract = code_dir / "services/controlplane-ui/public/api-contract-v1.json"
+        expected_digest = hashlib.sha256(contract.read_bytes()).hexdigest()
+        # Resolve the module-selected toolchain from local Go cache only. The
+        # devhost's default Go may be older than the product's go directive.
+        offline_env = {**os.environ, "GOTOOLCHAIN": "auto", "GOPROXY": "off", "GOSUMDB": "off", "GOWORK": "off"}
+        toolchain = subprocess.run(["go", "env", "GOROOT"], cwd=code_dir / "e2etests", env=offline_env,
+                                  capture_output=True, text=True, timeout=30, check=False)
+        go_binary = Path(toolchain.stdout.strip()) / "bin/go"
+        if toolchain.returncode or not go_binary.is_file():
+            raise ValueError("module-selected Go toolchain must already be installed locally")
+        command = [str(go_binary), "run", "-mod=readonly", "./cmd/api-smoke", "--product-smoke",
+                   "--base-url", base_url, "--contract-file", str(contract), "--expected-profile", profile,
+                   "--expected-revision", source_revision]
+        if connect_ip:
+            command.extend(["--connect-ip", connect_ip])
+        if insecure:
+            command.append("--insecure")
+        env = {**os.environ, "GOTOOLCHAIN": "local", "GOPROXY": "off", "GOSUMDB": "off", "GOWORK": "off", "API_CONTRACT_TRACE_FILE": ""}
+        # Product errors/responses never become arbitrary release log contents.
+        result = subprocess.run(command, cwd=code_dir / "e2etests", env=env,
+                                capture_output=True, text=True, timeout=300, check=False)
+        evidence["exitCode"] = result.returncode
+        try:
+            report = json.loads(result.stdout)
+        except ValueError:
+            report = {}
+        # Retain bounded partial check evidence on product failure as well.
+        if isinstance(report, dict) and isinstance(report.get("checks"), list):
+            evidence["checks"] = [{k: c[k] for k in ("name", "status", "ok") if k in c}
+                                  for c in report["checks"] if isinstance(c, dict)]
+        if result.returncode:
+            raise ValueError("product API checks failed (including missing credentials/tooling or contract mismatch)")
+        if not isinstance(report, dict):
+            raise ValueError("product client returned an invalid verification report")
+        checks = report.get("checks")
+        if (report.get("status") != "passed" or report.get("contractSHA256") != expected_digest
+                or report.get("profile") != profile or not isinstance(checks, list) or not checks
+                or any(not isinstance(c, dict) or c.get("ok") is not True
+                       or not isinstance(c.get("name"), str) or not c["name"]
+                       or type(c.get("status")) is not int for c in checks)):
+            raise ValueError("product client returned incomplete or mismatched verification evidence")
+        runtime_commit = report.get("runtimeCommit")
+        if not isinstance(runtime_commit, str) or not 7 <= len(runtime_commit) <= 40 or any(c not in "0123456789abcdef" for c in runtime_commit):
+            raise ValueError("product client did not verify a valid runtime commit")
+        # Existing product builds stamp short commits. Resolve them uniquely in
+        # the trusted source repository, rather than accepting arbitrary prefixes.
+        resolved = subprocess.check_output(["git", "-C", str(code_dir), "rev-parse", "--verify", f"{runtime_commit}^{{commit}}"], text=True).strip()
+        if resolved != source_revision:
+            raise ValueError("installed runtime commit differs from tested source revision")
+        if preflight.revision(code_dir, "main") != source_revision:
+            raise ValueError("product client source changed during installed checks")
+        evidence.update(status="passed", contractSHA256=expected_digest, runtimeCommit=runtime_commit,
+                        checks=[{k: c[k] for k in ("name", "status", "ok") if k in c} for c in checks])
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        # Do not include subprocess stderr or credential-bearing arguments.
+        evidence["reason"] = str(exc) if isinstance(exc, ValueError) else "installed API prerequisite or execution failed"
+    evidence["completedAt"] = datetime.now(timezone.utc).isoformat()
+    path.write_text(json.dumps(evidence, indent=2, sort_keys=True) + "\n")
+    if evidence["status"] != "passed":
+        print(f"installed-api-checks: {evidence['reason']}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--code-dir", required=True, type=Path)
+    parser.add_argument("--run-dir", required=True, type=Path)
+    parser.add_argument("--base-url", required=True)
+    parser.add_argument("--expected-profile", required=True)
+    parser.add_argument("--connect-ip", default="")
+    parser.add_argument("--insecure", action="store_true")
+    args = parser.parse_args()
+    raise SystemExit(run(args.code_dir.resolve(), args.run_dir.resolve(), args.base_url,
+                         args.expected_profile, args.connect_ip, args.insecure))

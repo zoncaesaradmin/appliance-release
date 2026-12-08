@@ -127,6 +127,13 @@ readonly ctl_git_ref="main"
 log "running local live-build repo preflight against release=${REMOTE_REPO_REF}, appliance-code=${code_git_ref}, appliance-ctl=${ctl_git_ref}"
 preflight_live_release_inputs "$(skill_release_repo_root "${SCRIPT_DIR}")" "${REMOTE_REPO_REF}" "${code_git_ref}" "${ctl_git_ref}"
 
+# Product-owned SQL, contract, workflow and coverage checks run locally once,
+# before SSH/scp or remote build/publish. There is no dirty-tree bypass here.
+code_repo_dir="${APPLIANCE_CODE_DIR:-$(default_local_sibling_repo_dir "$(skill_release_repo_root "${SCRIPT_DIR}")" appliance-code)}"
+log "running full local API preflight (make verify-api); log: ${RUN_DIR}/logs/api-preflight.log"
+python3 "${SCRIPT_DIR}/api-preflight.py" --code-dir "${code_repo_dir}" \
+  --ref "${code_git_ref}" --run-dir "${RUN_DIR}"
+
 BUILD_ENV_NAMES=()
 while IFS= read -r _env_name; do
   [[ -n "${_env_name}" ]] || continue

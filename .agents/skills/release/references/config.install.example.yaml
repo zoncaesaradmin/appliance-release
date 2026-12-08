@@ -163,7 +163,10 @@ verification:
   smoke_test_command: 'code="$(curl -ksS -o /dev/null -w ''%{http_code}'' https://127.0.0.1/api/v1/auth/session)" && [ "$code" = "401" ]'
   smoke_test_retries: 5
   smoke_test_retry_delay_seconds: 3
+  # Applies only to status evidence explicitly diagnosing an absent Ingress
+  # route. Does not suppress verify, API, cluster or readiness failures.
   allow_ingress_warning: true
+  # Retained for config compatibility; malformed verify evidence always fails.
   allow_verify_schema_bug: false
   ui_home_command: 'body="$(curl -kfsS https://192.168.1.151/)" && printf "%s" "$body" | grep -Eiq "<!doctype html|<html" && printf "%s" "$body" | grep -Eiq "Appliance Control Plane UI|appliance-controlplane-ui|Zon Appliance|Sign in to continue|Appliance status|Create first administrator"'
   artifact:

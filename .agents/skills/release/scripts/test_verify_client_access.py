@@ -12,6 +12,7 @@ import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
+from test_installed_api_checks import product_fixture
 
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -35,7 +36,7 @@ class FakeApplianceHandler(BaseHTTPRequestHandler):
     def _write_json(self, status: int, payload: dict, headers: dict[str, str] | None = None) -> None:
         body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
         self.send_response(status)
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", getattr(self.server, "json_media_type", "application/json"))
         self.send_header("Content-Length", str(len(body)))
         for key, value in (headers or {}).items():
             self.send_header(key, value)
@@ -104,10 +105,12 @@ class FakeApplianceHandler(BaseHTTPRequestHandler):
                 self._write_json(200, {"token": "signed-registry-token"})
             return
         if self.path == "/api/v1/auth/session":
-            self._write_json(200, {"username": "admin", "authMethod": "session"})
+            self._write_json(getattr(self.server, "session_status", 200),
+                             getattr(self.server, "session_body", {"username": getattr(self.server, "login_username", "admin"), "authMethod": "session"}))
             return
         if self.path == "/api/v1/operators":
-            self._write_json(200, {"operators": [{"username": "admin"}]})
+            self._write_json(getattr(self.server, "operators_status", 200),
+                             getattr(self.server, "operators_body", {"items": [{"username": "admin"}]}))
             return
         self._write_json(404, {"code": "not_found"})
 
@@ -116,9 +119,25 @@ class FakeApplianceHandler(BaseHTTPRequestHandler):
         raw = self.rfile.read(length) if length else b"{}"
         payload = json.loads(raw.decode("utf-8") or "{}")
 
+        if self.path == "/api/v1/operator/auth/login":
+            self.server.operator_login_username = payload.get("username")
+            self._write_json(200, {"accessToken": "fake-operator-token"})
+            return
+
         if self.path == "/api/v1/auth/login":
             self.server.login_username = payload.get("username")
-            self._write_json(200, {"accessToken": "fake-access-token"})
+            headers = {"Set-Cookie": getattr(self.server, "login_cookie", "fixture-cookie")}
+            if hasattr(self.server, "login_raw_body"):
+                body = self.server.login_raw_body
+                self.send_response(getattr(self.server, "login_status", 200))
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Set-Cookie", headers["Set-Cookie"])
+                self.send_header("Content-Length", str(len(body) + (5 if getattr(self.server, "login_incomplete", False) else 0)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            self._write_json(getattr(self.server, "login_status", 200),
+                             getattr(self.server, "login_body", {"accessToken": "fake-access-token"}), headers)
             return
         if self.path == "/api/v1/tokens" and getattr(self.server, "artifact_enabled", False):
             self._write_json(201, {"id": "token-1", "token": "apt_fake.registry-token"})
@@ -358,6 +377,7 @@ def test_verify_client_access_defaults_admin_denied_scope_to_informational() -> 
             )
             env = os.environ.copy()
             env["APPLIANCE_FIRST_ADMIN_PASSWORD"] = "fake-password"
+            env.update(product_fixture(tmp, run_dir))
             result = subprocess.run(
                 [
                     "bash",
@@ -403,7 +423,7 @@ def test_verify_client_access_prefers_bootstrap_admin_username() -> None:
             config_path.write_text(
                 json.dumps(
                     {
-                        "install": {"bootstrap_admin_username": "platform-admin"},
+                        "install": {"bootstrap_admin_username": "platform-admin", "bootstrap_operator_username": "operator-1"},
                         "client_verification": {
                             "base_url": f"http://127.0.0.1:{server.server_port}",
                             "username": "admin",
@@ -414,6 +434,9 @@ def test_verify_client_access_prefers_bootstrap_admin_username() -> None:
             )
             env = os.environ.copy()
             env["APPLIANCE_FIRST_ADMIN_PASSWORD"] = "fake-password"
+            env.update(product_fixture(tmp, run_dir))
+            env["APPLIANCE_FIRST_OPERATOR_PASSWORD"] = "fake-operator-password"
+            env["PRODUCT_EXPECT_OPERATOR_TOKEN"] = "true"
             result = subprocess.run(
                 [
                     "bash",
@@ -438,6 +461,8 @@ def test_verify_client_access_prefers_bootstrap_admin_username() -> None:
             raise AssertionError(result.stdout)
         if getattr(server, "login_username", None) != "platform-admin":
             raise AssertionError(f"login used stale username: {getattr(server, 'login_username', None)!r}")
+        assert server.operator_login_username == "operator-1"
+        assert "fake-access-token" not in (run_dir / "logs/client-login-body.json").read_text()
 
 
 def test_artifact_access_fails_when_denied_scope_is_enforced() -> None:
@@ -480,6 +505,76 @@ def test_artifact_access_fails_when_denied_scope_is_enforced() -> None:
             raise AssertionError(result.stdout)
 
 
+def test_rejects_unexpected_status_and_shape() -> None:
+    cases = [
+        {"login_status": 302}, {"login_status": 201},
+        {"session_status": 302}, {"session_status": 401},
+        {"operators_status": 202}, {"operators_status": 403},
+        {"session_body": {"username": "wrong-user", "authMethod": "session"}},
+        {"operators_body": {"error": "wrong-shape"}},
+        {"json_media_type": "text/html"},
+    ]
+    for case in cases:
+        with tempfile.TemporaryDirectory(prefix="verify-api-rejection-") as tmp:
+            root = Path(tmp)
+            server = ThreadingHTTPServer(("127.0.0.1", 0), FakeApplianceHandler)
+            for key, value in case.items():
+                setattr(server, key, value)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                config = root / "config.json"
+                config.write_text(json.dumps({"client_verification": {
+                    "base_url": f"http://127.0.0.1:{server.server_port}", "username": "admin"}}))
+                result = subprocess.run(["bash", str(SCRIPT), "--config", str(config),
+                                         "--run-dir", str(root / "run"), "--appliance-profile", "core"],
+                                        env={**os.environ, "APPLIANCE_FIRST_ADMIN_PASSWORD": "fixture-password"},
+                                        text=True, capture_output=True, timeout=30)
+                assert result.returncode != 0, (case, result.stdout)
+            finally:
+                server.shutdown()
+                server.server_close()
+
+
+def test_login_failure_headers_are_always_redacted() -> None:
+    cases = [
+        {"login_status": 302}, {"login_status": 201},
+        {"login_raw_body": b'{"accessToken":"private-body-token",'},
+        {"login_body": {}},
+        {"login_raw_body": b"{}", "login_incomplete": True},
+    ]
+    for case in cases:
+        with tempfile.TemporaryDirectory(prefix="login-header-redaction-") as tmp:
+            root = Path(tmp)
+            run_dir = root / "run"
+            server = ThreadingHTTPServer(("127.0.0.1", 0), FakeApplianceHandler)
+            server.login_cookie = "session=private-cookie-value; HttpOnly; Secure"
+            for key, value in case.items():
+                setattr(server, key, value)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                config = root / "config.json"
+                config.write_text(json.dumps({"client_verification": {
+                    "base_url": f"http://127.0.0.1:{server.server_port}", "username": "admin"}}))
+                result = subprocess.run(["bash", str(SCRIPT), "--config", str(config),
+                    "--run-dir", str(run_dir), "--appliance-profile", "core"],
+                    env={**os.environ, "APPLIANCE_FIRST_ADMIN_PASSWORD": "fixture-password"},
+                    capture_output=True, text=True, timeout=30)
+                assert result.returncode != 0, (case, result.stdout)
+                meta = (run_dir / "logs/client-login-meta.txt").read_text()
+                assert f"HTTP/1.0 {case.get('login_status', 200)}" in meta, meta
+                assert "Set-Cookie: <redacted>" in meta, meta
+                assert "Content-Type: application/json" in meta, meta
+                retained = result.stdout + result.stderr + "".join(
+                    path.read_text() for path in run_dir.rglob("*") if path.is_file())
+                assert "private-cookie-value" not in retained, (case, retained)
+                assert "private-body-token" not in retained, (case, retained)
+                assert not list((run_dir / "logs").glob(".client-login-headers.*"))
+            finally:
+                server.shutdown()
+                server.server_close()
+
+
 if __name__ == "__main__":
     test_positive_artifact_access_is_verified()
     test_artifact_access_reports_html_v2_misroute()
@@ -487,4 +582,7 @@ if __name__ == "__main__":
     test_positive_artifact_access_accepts_denied_scope_token_with_empty_actions()
     test_verify_client_access_defaults_admin_denied_scope_to_informational()
     test_artifact_access_fails_when_denied_scope_is_enforced()
+    test_verify_client_access_prefers_bootstrap_admin_username()
+    test_rejects_unexpected_status_and_shape()
+    test_login_failure_headers_are_always_redacted()
     print("verify-client-access tests passed")

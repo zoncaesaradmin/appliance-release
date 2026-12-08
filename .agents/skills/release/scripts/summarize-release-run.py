@@ -80,6 +80,10 @@ def summarize_target_verify(verify: Optional[dict], run_dir: Path, skipped: bool
     out = {"status": step_status(skipped, verify, failed if isinstance(failed, bool) else None)}
     if not verify:
         return out
+    if not skipped and verify.get("failed") is not False:
+        out["status"] = "failed"
+    elif not skipped and verify.get("warnings"):
+        out["status"] = "warning"
     checks = verify.get("checks") if isinstance(verify.get("checks"), dict) else {}
     artifact = checks.get("artifact") if isinstance(checks.get("artifact"), dict) else {}
     out.update(
@@ -109,6 +113,9 @@ def summarize_client_verify(client: Optional[dict], skipped: bool) -> dict:
     if not client:
         return out
     checks = client.get("checks") if isinstance(client.get("checks"), dict) else {}
+    if not skipped and (client.get("status") == "failed" or
+                        (checks.get("login") or {}).get("statusCode") != 200):
+        out["status"] = "failed"
     artifact = checks.get("artifact") if isinstance(checks.get("artifact"), dict) else {}
     out.update(
         {
@@ -238,13 +245,27 @@ def main() -> int:
             "clientVerify": summarize_client_verify(client_verify, client_skipped),
         },
     }
+    preflight = read_json(metadata_dir / "api-preflight.json")
+    report["steps"]["apiPreflight"] = {
+        "status": (preflight or {}).get("status", "missing" if not build_skipped else "skipped"),
+        "sourceRevision": (preflight or {}).get("sourceRevision"),
+        "log": rel((preflight or {}).get("log"), run_dir),
+    }
+    installed = read_json(metadata_dir / "installed-api.json")
+    report["steps"]["installedAPI"] = {
+        "status": (installed or {}).get("status", "missing" if not install_skipped else "skipped"),
+        "sourceRevision": (installed or {}).get("sourceRevision"),
+        "contractSHA256": (installed or {}).get("contractSHA256"),
+        "runtimeCommit": (installed or {}).get("runtimeCommit"),
+        "checks": (installed or {}).get("checks", []),
+    }
     statuses = [step.get("status") for step in report["steps"].values()]
     wrapper_failed = report.get("wrapperExitCode") not in (None, 0) or report.get("wrapperStatus") == "failed"
     # "missing" only fails overall when the stage was expected (not skipped).
     report["overallStatus"] = (
         "failed"
         if wrapper_failed or any(status in {"failed", "missing"} for status in statuses)
-        else "passed"
+        else "warning" if "warning" in statuses else "passed"
     )
 
     out_json = Path(args.output_json) if args.output_json else run_dir / "metadata" / "release-report.json"

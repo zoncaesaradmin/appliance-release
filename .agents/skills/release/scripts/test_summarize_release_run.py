@@ -55,6 +55,10 @@ def test_complete_report() -> None:
                 "logs": {"releaseArtifactValidation": str(run_dir / "logs" / "release-artifact-validation.json")},
             },
         )
+        write_json(metadata_dir / "api-preflight.json", {
+            "status": "passed", "sourceRevision": "abc123", "log": str(run_dir / "logs/api-preflight.log")})
+        write_json(metadata_dir / "installed-api.json", {
+            "status": "passed", "sourceRevision": "abc123", "checks": [{"name": "fixture", "ok": True}]})
         write_json(
             metadata_dir / "install.json",
             {
@@ -113,7 +117,7 @@ def test_complete_report() -> None:
         if result.returncode != 0:
             raise AssertionError(result.stderr)
         report = json.loads((metadata_dir / "release-report.json").read_text(encoding="utf-8"))
-        if report["overallStatus"] != "passed":
+        if report["overallStatus"] != "warning":
             raise AssertionError(report)
         if not str(report.get("generatedAt", "")).endswith("Z"):
             raise AssertionError(report)
@@ -265,7 +269,19 @@ def main() -> None:
     test_missing_unskipped_metadata_fails_summary_status()
     test_wrapper_failure_marks_report_failed()
     test_failed_install_metadata_marks_install_failed()
+    test_failed_api_preflight_marks_report_failed()
     print("summarize-release-run tests passed")
+
+
+def test_failed_api_preflight_marks_report_failed() -> None:
+    with tempfile.TemporaryDirectory(prefix="failed-api-preflight-") as tmp_dir:
+        run_dir = Path(tmp_dir)
+        write_json(run_dir / "metadata/api-preflight.json", {"status": "failed", "sourceRevision": "fixture"})
+        result = subprocess.run(["python3", str(SUMMARIZER), "--run-dir", str(run_dir)], capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
+        report = json.loads((run_dir / "metadata/release-report.json").read_text())
+        assert report["overallStatus"] == "failed", report
+        assert report["steps"]["apiPreflight"]["status"] == "failed", report
 
 
 if __name__ == "__main__":
