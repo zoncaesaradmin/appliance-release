@@ -945,9 +945,11 @@ PRODUCT_BASE_URL="$(printf '%s' "${PRODUCT_BASE_URL}" | tr -d '[:space:]')"
 if [[ -z "${PRODUCT_BASE_URL}" ]]; then
   PRODUCT_BASE_URL="$(derive_client_base_url_from_install "${INSTALL_CONFIG}" 2>/dev/null || printf '%s' "${BASE_URL}")"
 fi
-# With external TLS termination, an explicitly selected direct HTTP client
-# reaches the web entrypoint. Preserve that origin transport and its Host rule.
-if [[ "${PRODUCT_BASE_URL}" == https://* && "${BASE_URL}" == http://* && -n "${CLIENT_CONNECT_IP}" && "$(config_get_optional "${INSTALL_CONFIG}" "install.tls_termination" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')" == "cloudflare" ]]; then
+# With external TLS termination, a direct target connection reaches the web
+# entrypoint over HTTP. Preserve the configured public hostname as Host, but
+# use the origin transport exposed by the target regardless of whether the
+# console check itself uses an HTTPS IP URL.
+if [[ "${PRODUCT_BASE_URL}" == https://* && -n "${CLIENT_CONNECT_IP}" && "$(config_get_optional "${INSTALL_CONFIG}" "install.tls_termination" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')" == "cloudflare" ]]; then
   PRODUCT_BASE_URL="http://${PRODUCT_BASE_URL#https://}"
 fi
 log "running product API checks against ${PRODUCT_BASE_URL} (target IP: ${CLIENT_CONNECT_IP:-DNS})"
