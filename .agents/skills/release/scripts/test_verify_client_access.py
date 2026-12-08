@@ -121,7 +121,7 @@ class FakeApplianceHandler(BaseHTTPRequestHandler):
 
         if self.path == "/api/v1/operator/auth/login":
             self.server.operator_login_username = payload.get("username")
-            self._write_json(200, {"accessToken": "fake-operator-token"})
+            self._write_json(getattr(self.server, "operator_login_status", 200), {"accessToken": "fake-operator-token"})
             return
 
         if self.path == "/api/v1/auth/login":
@@ -465,6 +465,48 @@ def test_verify_client_access_prefers_bootstrap_admin_username() -> None:
         assert "fake-access-token" not in (run_dir / "logs/client-login-body.json").read_text()
 
 
+def test_optional_bootstrap_verification_scopes() -> None:
+    for case in ("no-accounts", "console-only", "operator-only", "public-failure", "invalid-operator", "required-admin", "required-operator"):
+        with tempfile.TemporaryDirectory(prefix="optional-bootstrap-checks-") as tmp_dir:
+            tmp = Path(tmp_dir)
+            server = ThreadingHTTPServer(("127.0.0.1", 0), FakeApplianceHandler)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                config_path, run_dir = tmp / "config.json", tmp / "run"
+                config_path.write_text(json.dumps({
+                    "install": {"appliance_profile": "core", "bootstrap_admin": case == "required-admin",
+                                "bootstrap_operator": case == "required-operator", "bootstrap_operator_username": "operator-1"},
+                    "client_verification": {"base_url": f"http://127.0.0.1:{server.server_port}"}}))
+                env = {**os.environ, **product_fixture(tmp, run_dir), "HOME": str(tmp)}
+                for name in ("APPLIANCE_FIRST_ADMIN_PASSWORD", "APPLIANCE_FIRST_OPERATOR_PASSWORD", "APPLIANCE_ACCESS_TOKEN", "APPLIANCE_OPERATOR_TOKEN"):
+                    env.pop(name, None)
+                if case == "console-only":
+                    env["APPLIANCE_FIRST_ADMIN_PASSWORD"] = "console-password"
+                if case in ("operator-only", "invalid-operator"):
+                    env["APPLIANCE_FIRST_OPERATOR_PASSWORD"] = "operator-password"
+                    env["PRODUCT_EXPECT_OPERATOR_TOKEN"] = "true"
+                if case == "public-failure":
+                    env["PRODUCT_FIXTURE_FAILURE"] = "contract404"
+                if case == "invalid-operator":
+                    server.operator_login_status = 401
+                # A failed rerun must replace earlier successful evidence.
+                (run_dir / "metadata/client-verify.json").write_text('{"status":"passed"}')
+                result = subprocess.run(["bash", str(SCRIPT), "--config", str(config_path), "--run-dir", str(run_dir)],
+                                        stdin=subprocess.DEVNULL, env=env, capture_output=True, text=True, timeout=30)
+                success = case in ("no-accounts", "console-only", "operator-only")
+                assert (result.returncode == 0) == success, (case, result.stderr)
+                client = json.loads((run_dir / "metadata/client-verify.json").read_text())
+                assert client["status"] == ("passed" if case == "console-only" else "warning" if success else "failed"), (case, client)
+                assert hasattr(server, "login_username") == (case == "console-only"), case
+                if case in ("no-accounts", "operator-only"):
+                    assert client["unrunAuthenticatedChecks"] == ["login", "session", "operators", "builder", "artifact"]
+                    product = client["checks"]["productAPI"]
+                    assert product["status"] == "warning" and product["unrunChecks"] == ["console-session"], product
+            finally:
+                server.shutdown()
+                server.server_close()
+
+
 def test_artifact_access_fails_when_denied_scope_is_enforced() -> None:
     with tempfile.TemporaryDirectory(prefix="verify-artifact-access-") as tmp_dir:
         tmp = Path(tmp_dir)
@@ -583,6 +625,7 @@ if __name__ == "__main__":
     test_verify_client_access_defaults_admin_denied_scope_to_informational()
     test_artifact_access_fails_when_denied_scope_is_enforced()
     test_verify_client_access_prefers_bootstrap_admin_username()
+    test_optional_bootstrap_verification_scopes()
     test_rejects_unexpected_status_and_shape()
     test_login_failure_headers_are_always_redacted()
     print("verify-client-access tests passed")

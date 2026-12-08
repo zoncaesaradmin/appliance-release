@@ -113,13 +113,19 @@ def summarize_client_verify(client: Optional[dict], skipped: bool) -> dict:
     if not client:
         return out
     checks = client.get("checks") if isinstance(client.get("checks"), dict) else {}
+    login = checks.get("login") or {}
     if not skipped and (client.get("status") == "failed" or
-                        (checks.get("login") or {}).get("statusCode") != 200):
+                        (checks.get("productAPI") or {}).get("status") == "failed" or
+                        (login.get("statusCode") != 200 and not client.get("unrunAuthenticatedChecks")) or
+                        (login and login.get("statusCode") != 200)):
         out["status"] = "failed"
+    elif not skipped and client.get("status") == "warning":
+        out["status"] = "warning"
     artifact = checks.get("artifact") if isinstance(checks.get("artifact"), dict) else {}
     out.update(
         {
             "baseUrl": client.get("baseUrl"),
+            "unrunAuthenticatedChecks": client.get("unrunAuthenticatedChecks", []),
             "username": client.get("username"),
             "loginStatusCode": (checks.get("login") or {}).get("statusCode") if isinstance(checks.get("login"), dict) else None,
             "artifact": {
@@ -159,6 +165,9 @@ def write_markdown(path: Path, report: dict) -> None:
     ]
     for name, step in (report.get("steps") or {}).items():
         lines.append(f"- `{name}`: `{step.get('status')}`")
+        unrun = step.get("unrunChecks") or step.get("unrunAuthenticatedChecks")
+        if unrun:
+            lines.append(f"  - Authenticated checks not run (credentials not supplied): {', '.join(unrun)}")
     warnings = (report.get("steps", {}).get("targetVerify") or {}).get("warnings") or []
     if warnings:
         lines.extend(["", "## Warnings"])
@@ -258,6 +267,7 @@ def main() -> int:
         "contractSHA256": (installed or {}).get("contractSHA256"),
         "runtimeCommit": (installed or {}).get("runtimeCommit"),
         "checks": (installed or {}).get("checks", []),
+        "unrunChecks": (installed or {}).get("unrunChecks", []),
     }
     statuses = [step.get("status") for step in report["steps"].values()]
     wrapper_failed = report.get("wrapperExitCode") not in (None, 0) or report.get("wrapperStatus") == "failed"

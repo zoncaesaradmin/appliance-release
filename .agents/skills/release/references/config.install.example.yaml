@@ -177,7 +177,7 @@ verification:
     readiness_command: sudo kubectl -n dns wait --for=condition=Available deployment/dns-server --timeout=120s && dig +short @127.0.0.1 -p 53 SOA appliance.internal
 
 # ============================================================================
-# Mac client checks (verify-client-access.sh; needs install.bootstrap_admin)
+# Mac client checks (public checks always; authenticated checks when credentials supplied)
 # ============================================================================
 
 client_verification:

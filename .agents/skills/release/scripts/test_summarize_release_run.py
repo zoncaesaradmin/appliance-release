@@ -270,6 +270,7 @@ def main() -> None:
     test_wrapper_failure_marks_report_failed()
     test_failed_install_metadata_marks_install_failed()
     test_failed_api_preflight_marks_report_failed()
+    test_optional_account_checks_are_visible_and_do_not_mask_failures()
     print("summarize-release-run tests passed")
 
 
@@ -282,6 +283,30 @@ def test_failed_api_preflight_marks_report_failed() -> None:
         report = json.loads((run_dir / "metadata/release-report.json").read_text())
         assert report["overallStatus"] == "failed", report
         assert report["steps"]["apiPreflight"]["status"] == "failed", report
+
+
+def test_optional_account_checks_are_visible_and_do_not_mask_failures() -> None:
+    with tempfile.TemporaryDirectory(prefix="optional-account-summary-") as tmp_dir:
+        run_dir = Path(tmp_dir)
+        client = {"status": "warning", "unrunAuthenticatedChecks": ["login", "session", "operators", "builder", "artifact"],
+                  "checks": {"productAPI": {"status": "warning"}}}
+        write_json(run_dir / "metadata/client-verify.json", client)
+        write_json(run_dir / "metadata/installed-api.json", {"status": "warning", "unrunChecks": ["console-session"]})
+        def summarize():
+            result = subprocess.run(["python3", str(SUMMARIZER), "--run-dir", str(run_dir)], capture_output=True, text=True)
+            assert result.returncode == 0, result.stderr
+            return json.loads((run_dir / "metadata/release-report.json").read_text())
+        report = summarize()
+        assert report["overallStatus"] == "warning", report
+        assert report["steps"]["installedAPI"]["unrunChecks"] == ["console-session"]
+        assert "Authenticated checks not run" in (run_dir / "release-report.md").read_text()
+        client["checks"]["login"] = {"statusCode": 401}
+        write_json(run_dir / "metadata/client-verify.json", client)
+        assert summarize()["overallStatus"] == "failed"
+        del client["checks"]["login"]
+        client["checks"]["productAPI"]["status"] = "failed"
+        write_json(run_dir / "metadata/client-verify.json", client)
+        assert summarize()["overallStatus"] == "failed"
 
 
 if __name__ == "__main__":

@@ -42,26 +42,48 @@ if args == ["env", "GOROOT"]:
     print(pathlib.Path(__file__).resolve().parents[1]); sys.exit(0)
 assert args[:4] == ["run", "-mod=readonly", "./cmd/api-smoke", "--product-smoke"]
 assert os.environ["GOPROXY"] == "off" and os.environ["GOTOOLCHAIN"] == "local"
-assert os.environ.get("APPLIANCE_ACCESS_TOKEN")
 if os.environ.get("PRODUCT_EXPECT_OPERATOR_TOKEN"):
     assert os.environ.get("APPLIANCE_OPERATOR_TOKEN") == "fake-operator-token"
 mode = os.environ.get("PRODUCT_FIXTURE_FAILURE", "")
-if mode == "exit": sys.exit(1)
+if mode == "exit":
+    print("fixture-secret compiler detail", file=sys.stderr); sys.exit(1)
 profile = args[args.index("--expected-profile") + 1]
 contract = pathlib.Path(args[args.index("--contract-file") + 1])
 digest = hashlib.sha256(contract.read_bytes()).hexdigest()
-print(json.dumps({"status": "passed", "profile": profile,
+if mode in ("contract404", "unknown-failure"):
+    print("fixture-secret raw upstream response", file=sys.stderr)
+    print(json.dumps({"status": "failed", "profile": profile,
+        "failureCode": "unexpected_status" if mode == "contract404" else "fixture-secret",
+        "checks": [{"name": "public-contract", "status": 404, "ok": False}]}))
+    sys.exit(1)
+unrun = ["console-session"] if not os.environ.get("APPLIANCE_ACCESS_TOKEN") else []
+if mode == "skip-supplied": unrun = ["console-session"]
+if mode == "skip-public": unrun = ["public-contract"]
+if mode == "duplicate-skip": unrun = ["console-session", "console-session"]
+print(json.dumps({"status": "warning" if unrun else "passed", "profile": profile, "unrunChecks": unrun,
+    "failureCode": "unexpected_status" if mode == "passed-failure" else "",
     "runtimeCommit": "1111111" if mode == "runtime" else args[args.index("--expected-revision") + 1][:7] if mode == "short" else args[args.index("--expected-revision") + 1],
     "contractSHA256": "mismatch" if mode == "digest" else digest,
-    "checks": [] if mode == "empty" else [{"name": "fixture-check", "status": 200, "ok": mode != "failed-check"}]}))
+    "checks": [] if mode == "empty" else [{"name": "public-contract", "status": 0 if mode == "zero-status" else 200, "ok": mode != "failed-check"}]}))
 ''')
     go.chmod(0o755)
     return {"APPLIANCE_CODE_DIR": str(repo), "PATH": f"{binary_dir}:{os.environ['PATH']}"}
 
 
 class InstalledClientTest(unittest.TestCase):
+    def test_malformed_check_evidence_is_not_retained(self):
+        for check in [
+            {"name": ["public-contract"], "status": 404, "ok": False},
+            {"name": "fixture-secret", "status": 404, "ok": False},
+            {"name": "public-contract", "status": True, "ok": False},
+            {"name": "public-contract", "status": 999, "ok": False},
+            {"name": "public-contract", "status": 404, "ok": "false"},
+        ]:
+            with self.subTest(check=check):
+                self.assertEqual(installed.safe_checks({"checks": [check]}), [])
+
     def test_success_and_failures(self):
-        for mode in ["", "short", "exit", "digest", "empty", "failed-check", "revision", "runtime"]:
+        for mode in ["", "short", "no-credentials", "exit", "digest", "empty", "failed-check", "revision", "runtime", "contract404", "unknown-failure", "passed-failure", "zero-status", "skip-supplied", "skip-public", "duplicate-skip"]:
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 run_dir = root / "run"
@@ -69,15 +91,26 @@ class InstalledClientTest(unittest.TestCase):
                 if mode == "revision":
                     (run_dir / "metadata/api-preflight.json").write_text('{"status":"passed","sourceRevision":"wrong"}')
                 env = {**os.environ, **settings, "APPLIANCE_ACCESS_TOKEN": "fixture-secret", "PRODUCT_FIXTURE_FAILURE": mode}
+                if mode == "no-credentials":
+                    env.pop("APPLIANCE_ACCESS_TOKEN", None)
                 result = subprocess.run(["python3", str(SCRIPTS / "installed-api-checks.py"),
                     "--code-dir", settings["APPLIANCE_CODE_DIR"], "--run-dir", str(run_dir),
                     "--base-url", "http://127.0.0.1:1", "--expected-profile", "core", "--connect-ip", "127.0.0.1"],
                     env=env, text=True, capture_output=True, timeout=10)
-                success = mode in ("", "short")
+                success = mode in ("", "short", "no-credentials")
                 self.assertEqual(result.returncode == 0, success, result.stderr)
                 evidence = (run_dir / "metadata/installed-api.json").read_text()
                 self.assertNotIn("fixture-secret", evidence)
-                self.assertEqual(json.loads(evidence)["status"], "passed" if success else "failed")
+                self.assertNotIn("fixture-secret", result.stderr)
+                self.assertEqual(json.loads(evidence)["status"], "warning" if mode == "no-credentials" else "passed" if success else "failed")
+                if mode == "contract404":
+                    details = json.loads(evidence)
+                    self.assertEqual(details["failureCode"], "unexpected_status")
+                    self.assertEqual(details["failedCheck"], {"name": "public-contract", "status": 404, "ok": False})
+                    self.assertIn("public-contract", details["reason"])
+                    self.assertIn("HTTP 404", result.stderr)
+                if mode == "no-credentials":
+                    self.assertEqual(json.loads(evidence)["unrunChecks"], ["console-session"])
 
 
 if __name__ == "__main__":

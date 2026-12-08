@@ -29,8 +29,8 @@ Export on this Mac as needed:
   DOCKERHUB_USER/TOKEN           online Docker Hub base-image pulls
   APPLIANCE_BUILD_SUDO_PASSWORD  build host
   APPLIANCE_TARGET_SUDO_PASSWORD install + bootstrap + target verify
-  APPLIANCE_FIRST_ADMIN_PASSWORD existing/bootstrap administrator for installed checks
-  APPLIANCE_FIRST_OPERATOR_PASSWORD existing/bootstrap operator when provider management is enabled
+  APPLIANCE_FIRST_ADMIN_PASSWORD optional installed administrator checks; required for admin bootstrap
+  APPLIANCE_FIRST_OPERATOR_PASSWORD optional operator checks; required for operator bootstrap
 
   --build-publish-config  → run build/publish
   --install-config        → public install, optional bootstrap, then
@@ -329,8 +329,8 @@ PY
     --run-dir "${RUN_DIR}" \
     --appliance-profile "${APPLIANCE_PROFILE}"
 
-  # Installed API checks also protect retained-data and upgrade runs. Existing
-  # credentials must be supplied; bootstrap flags do not grant a skip.
+  # Public API checks protect every install. Optional accounts stay optional;
+  # authenticated checks without credentials are explicitly reported as unrun.
   log "── clientVerify (required installed API gate)"
   bash "${SCRIPT_DIR}/verify-client-access.sh" \
     --install-config "${INSTALL_CONFIG}" \

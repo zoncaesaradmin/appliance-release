@@ -90,7 +90,11 @@ if [[ -z "${BASE_URL}" ]]; then
 fi
 reject_placeholder_client_base_url "${BASE_URL}" "client_verification.base_url"
 USERNAME="${USERNAME:-admin}"
-PASSWORD="$(resolve_secret "APPLIANCE_FIRST_ADMIN_PASSWORD" "Appliance first-admin password")"
+PASSWORD="${APPLIANCE_FIRST_ADMIN_PASSWORD:-}"
+if [[ -z "${APPLIANCE_PROFILE}" ]]; then
+  APPLIANCE_PROFILE="$(config_get_optional "${INSTALL_CONFIG}" "install.appliance_profile" || true)"
+fi
+APPLIANCE_PROFILE="$(require_appliance_profile "${INSTALL_CONFIG}" "${APPLIANCE_PROFILE}")"
 
 if [[ -z "${CONNECT_IP}" ]]; then
   CONNECT_IP="$(config_get_optional "${INSTALL_CONFIG}" "client_verification.connect_ip" || true)"
@@ -128,6 +132,11 @@ import sys
 for path in sys.argv[1:]:
     Path(path).write_text(json.dumps({"status": "failed", "reason": "Client verification did not complete"}) + "\n")
 PY
+
+if bool_true "$(config_get_optional "${INSTALL_CONFIG}" "install.bootstrap_admin" || true)"; then
+  PASSWORD="$(resolve_secret "APPLIANCE_FIRST_ADMIN_PASSWORD" "Appliance first-admin password")"
+  [[ -n "${PASSWORD}" ]] || fail "admin bootstrap verification requires a password"
+fi
 
 TEMP_PAYLOAD_FILES=()
 cleanup_temp_payload_files() {
@@ -173,6 +182,8 @@ is_positive_integer() {
   [[ "${1:-}" =~ ^[1-9][0-9]*$ ]]
 }
 
+TOKEN=""
+if [[ -n "${PASSWORD}" ]]; then
 LOGIN_BODY_FILE="${RUN_DIR}/logs/client-login-body.json"
 LOGIN_META_FILE="${RUN_DIR}/logs/client-login-meta.txt"
 LOGIN_REQUEST_FILE="${RUN_DIR}/logs/client-login-request.json"
@@ -192,10 +203,6 @@ ARTIFACT_EXPECT_DENIED_SCOPE="$(config_get_optional "${INSTALL_CONFIG}" "client_
 ARTIFACT_OCI_SMOKE_CMD="$(config_get_optional "${INSTALL_CONFIG}" "client_verification.artifact.oci_smoke_command" || true)"
 ARTIFACT_ORAS_SMOKE_CMD="$(config_get_optional "${INSTALL_CONFIG}" "client_verification.artifact.oras_smoke_command" || true)"
 ARTIFACT_OFFLINE_SMOKE_CMD="$(config_get_optional "${INSTALL_CONFIG}" "client_verification.artifact.offline_smoke_command" || true)"
-if [[ -z "${APPLIANCE_PROFILE}" ]]; then
-  APPLIANCE_PROFILE="$(config_get_optional "${INSTALL_CONFIG}" "install.appliance_profile" || true)"
-fi
-APPLIANCE_PROFILE="$(require_appliance_profile "${INSTALL_CONFIG}" "${APPLIANCE_PROFILE}")"
 if [[ -z "${ARTIFACT_ENABLED}" ]]; then
   if profile_supports_artifacts "${APPLIANCE_PROFILE}"; then
     ARTIFACT_ENABLED="true"
@@ -887,11 +894,22 @@ if bool_true "${ARTIFACT_EXPECT_DENIED_SCOPE}"; then
 fi
 APPLIANCE_ACCESS_TOKEN="${TOKEN}" python3 "${SCRIPT_DIR}/verify-artifact-access.py" \
   "${artifact_args[@]}" >"${RUN_DIR}/logs/client-artifact-verification.json"
+else
+  log "console credentials not supplied; authenticated console, builder and artifact checks will be reported as unrun"
+fi
 
 # Keep console and operator audiences distinct. Login creates a session only;
 # the product smoke client itself performs GET requests exclusively.
 OPERATOR_TOKEN="${APPLIANCE_OPERATOR_TOKEN:-}"
 OPERATOR_USERNAME="$(config_get_optional "${INSTALL_CONFIG}" "install.bootstrap_operator_username" || true)"
+if [[ -z "${OPERATOR_TOKEN}" ]] && bool_true "$(config_get_optional "${INSTALL_CONFIG}" "install.bootstrap_operator" || true)"; then
+  APPLIANCE_FIRST_OPERATOR_PASSWORD="$(resolve_secret "APPLIANCE_FIRST_OPERATOR_PASSWORD" "Appliance first-operator password")"
+  [[ -n "${APPLIANCE_FIRST_OPERATOR_PASSWORD}" ]] || fail "operator bootstrap verification requires a password"
+  export APPLIANCE_FIRST_OPERATOR_PASSWORD
+fi
+if [[ -z "${OPERATOR_TOKEN}" && -n "${APPLIANCE_FIRST_OPERATOR_PASSWORD:-}" && -z "${OPERATOR_USERNAME}" ]]; then
+  fail "operator verification password requires install.bootstrap_operator_username"
+fi
 if [[ -z "${OPERATOR_TOKEN}" && -n "${OPERATOR_USERNAME}" && -n "${APPLIANCE_FIRST_OPERATOR_PASSWORD:-}" ]]; then
   make_temp_payload_file OPERATOR_LOGIN_PAYLOAD "operator-client-login"
   make_temp_payload_file OPERATOR_LOGIN_BODY "operator-client-login-response"
@@ -927,18 +945,20 @@ fi
 APPLIANCE_ACCESS_TOKEN="${TOKEN}" APPLIANCE_OPERATOR_TOKEN="${OPERATOR_TOKEN}" \
   python3 "${SCRIPT_DIR}/installed-api-checks.py" "${product_args[@]}"
 
-python3 - "${RUN_DIR}/metadata/client-verify.json" "${RUN_DIR}/metadata/artifact-client-verify.json" "${RUN_DIR}/metadata/installed-api.json" <<'PY'
+python3 - "${RUN_DIR}/metadata/client-verify.json" "${RUN_DIR}/metadata/artifact-client-verify.json" "${RUN_DIR}/metadata/installed-api.json" "${BASE_URL}" "${TOKEN:+authenticated}" <<'PY'
 import json
 from pathlib import Path
 import sys
 
 client_path, artifact_path, product_path = map(Path, sys.argv[1:4])
-client = json.loads(client_path.read_text(encoding="utf-8"))
-client.setdefault("checks", {})["artifact"] = json.loads(
-    artifact_path.read_text(encoding="utf-8")
-)
+if sys.argv[5]:
+    client = json.loads(client_path.read_text(encoding="utf-8"))
+    client.setdefault("checks", {})["artifact"] = json.loads(artifact_path.read_text(encoding="utf-8"))
+else:
+    client = {"baseUrl": sys.argv[4], "checks": {},
+              "unrunAuthenticatedChecks": ["login", "session", "operators", "builder", "artifact"]}
 client["checks"]["productAPI"] = json.loads(product_path.read_text())
-client["status"] = "passed"
+client["status"] = "warning" if client.get("unrunAuthenticatedChecks") else client["checks"]["productAPI"]["status"]
 client_path.write_text(json.dumps(client, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 PY
 

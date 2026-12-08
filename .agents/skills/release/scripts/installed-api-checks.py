@@ -15,6 +15,35 @@ spec = importlib.util.spec_from_file_location("api_preflight", Path(__file__).wi
 preflight = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(preflight)
 
+CHECK_NAMES = {
+    "product-inputs", "public-contract", "runtime-revision", "installed-capabilities",
+    "installed-base-capability", "console-session",
+    "provider-audience-required", "commerce-auth-required", "operator-providers",
+    "console-cannot-act-as-operator", "operator-offerings",
+}
+AUTH_CHECKS = {"console-session", "operator-providers", "operator-offerings", "console-cannot-act-as-operator"}
+FAILURE_MESSAGES = {
+    "invalid_inputs": "missing or invalid product verification inputs",
+    "request_failed": "HTTP request failed (connection, TLS or timeout)",
+    "unexpected_status": "unexpected HTTP status",
+    "unexpected_media_type": "expected application/json",
+    "contract_mismatch": "served contract differs from the tested contract",
+    "revision_mismatch": "runtime revision differs from the tested revision or is invalid",
+    "invalid_response": "response does not match the expected profile or shape",
+    "missing_capability": "required base capability is missing",
+}
+
+
+def safe_checks(report):
+    """Retain only the product client's bounded protocol fields, never stderr."""
+    if not isinstance(report, dict) or not isinstance(report.get("checks"), list):
+        return []
+    return [{"name": c["name"], "status": c["status"], "ok": c["ok"]}
+            for c in report["checks"] if isinstance(c, dict)
+            and isinstance(c.get("name"), str) and c["name"] in CHECK_NAMES and type(c.get("status")) is int
+            and (c["status"] == 0 or 100 <= c["status"] <= 599)
+            and type(c.get("ok")) is bool]
+
 
 def run(code_dir, run_dir, base_url, profile, connect_ip="", insecure=False):
     path = run_dir / "metadata/installed-api.json"
@@ -55,19 +84,31 @@ def run(code_dir, run_dir, base_url, profile, connect_ip="", insecure=False):
         except ValueError:
             report = {}
         # Retain bounded partial check evidence on product failure as well.
-        if isinstance(report, dict) and isinstance(report.get("checks"), list):
-            evidence["checks"] = [{k: c[k] for k in ("name", "status", "ok") if k in c}
-                                  for c in report["checks"] if isinstance(c, dict)]
+        evidence["checks"] = safe_checks(report)
         if result.returncode:
-            raise ValueError("product API checks failed (including missing credentials/tooling or contract mismatch)")
+            code = report.get("failureCode") if isinstance(report, dict) else None
+            failed = next((c for c in reversed(evidence["checks"]) if not c["ok"]), None)
+            if isinstance(code, str) and code in FAILURE_MESSAGES and failed:
+                evidence["failureCode"] = code
+                evidence["failedCheck"] = failed
+                status = f"; HTTP {failed['status']}" if failed["status"] else ""
+                raise ValueError(f"product API check {failed['name']} failed: {FAILURE_MESSAGES[code]}{status}")
+            raise ValueError("product API client failed without valid failure evidence; check local tooling, build and inputs")
         if not isinstance(report, dict):
             raise ValueError("product client returned an invalid verification report")
         checks = report.get("checks")
-        if (report.get("status") != "passed" or report.get("contractSHA256") != expected_digest
+        unrun = report.get("unrunChecks", [])
+        if (not isinstance(unrun, list) or any(not isinstance(name, str) or name not in AUTH_CHECKS for name in unrun)
+                or len(set(unrun)) != len(unrun)
+                or any(c["name"] in unrun for c in evidence["checks"])
+                or (os.environ.get("APPLIANCE_ACCESS_TOKEN") and any(name in unrun for name in ("console-session", "console-cannot-act-as-operator")))
+                or (os.environ.get("APPLIANCE_OPERATOR_TOKEN") and any(name in unrun for name in ("operator-providers", "operator-offerings")))):
+            raise ValueError("product client returned invalid unrun-check evidence")
+        if (report.get("status") != ("warning" if unrun else "passed") or report.get("contractSHA256") != expected_digest
                 or report.get("profile") != profile or not isinstance(checks, list) or not checks
-                or any(not isinstance(c, dict) or c.get("ok") is not True
-                       or not isinstance(c.get("name"), str) or not c["name"]
-                       or type(c.get("status")) is not int for c in checks)):
+                or report.get("failureCode") not in (None, "")
+                or len(safe_checks(report)) != len(checks)
+                or any(c.get("ok") is not True or c["status"] == 0 for c in checks)):
             raise ValueError("product client returned incomplete or mismatched verification evidence")
         runtime_commit = report.get("runtimeCommit")
         if not isinstance(runtime_commit, str) or not 7 <= len(runtime_commit) <= 40 or any(c not in "0123456789abcdef" for c in runtime_commit):
@@ -79,16 +120,18 @@ def run(code_dir, run_dir, base_url, profile, connect_ip="", insecure=False):
             raise ValueError("installed runtime commit differs from tested source revision")
         if preflight.revision(code_dir, "main") != source_revision:
             raise ValueError("product client source changed during installed checks")
-        evidence.update(status="passed", contractSHA256=expected_digest, runtimeCommit=runtime_commit,
+        evidence.update(status=report["status"], unrunChecks=unrun, contractSHA256=expected_digest, runtimeCommit=runtime_commit,
                         checks=[{k: c[k] for k in ("name", "status", "ok") if k in c} for c in checks])
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         # Do not include subprocess stderr or credential-bearing arguments.
         evidence["reason"] = str(exc) if isinstance(exc, ValueError) else "installed API prerequisite or execution failed"
     evidence["completedAt"] = datetime.now(timezone.utc).isoformat()
     path.write_text(json.dumps(evidence, indent=2, sort_keys=True) + "\n")
-    if evidence["status"] != "passed":
+    if evidence["status"] == "failed":
         print(f"installed-api-checks: {evidence['reason']}", file=sys.stderr)
         return 1
+    if evidence["status"] == "warning":
+        print("installed-api-checks: public checks passed; authenticated checks unrun: " + ", ".join(evidence["unrunChecks"]), file=sys.stderr)
     return 0
 
 

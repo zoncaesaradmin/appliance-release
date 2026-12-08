@@ -154,9 +154,9 @@ changes, and unknown ownership remain fail-closed.
 Secrets stay in the Mac shell as env vars **named** by config `*_env` keys
 (`DEV_*`, online `DOCKERHUB_USER` / `DOCKERHUB_TOKEN`,
 `APPLIANCE_BUILD_SUDO_PASSWORD`, `APPLIANCE_TARGET_SUDO_PASSWORD`,
-`APPLIANCE_FIRST_ADMIN_PASSWORD` for installed client checks and optional bootstrap,
-`APPLIANCE_FIRST_OPERATOR_PASSWORD` for operator bootstrap/client login when
-provider management is enabled; an existing `APPLIANCE_OPERATOR_TOKEN` may be
+`APPLIANCE_FIRST_ADMIN_PASSWORD` for optional installed authenticated checks and bootstrap,
+`APPLIANCE_FIRST_OPERATOR_PASSWORD` for optional operator bootstrap/client login;
+an existing `APPLIANCE_OPERATOR_TOKEN` may be
 supplied for client checks instead).
 
 Important rules:
@@ -221,8 +221,9 @@ the locally available `origin/main`. It records revision-bound evidence before
 contacting the build host. There is no personal config addition or dirty-tree
 bypass for this API gate. See [release API verification](../../../docs/api-release-verification.md)
 for reporting rules and the installed read-only product-client gate. Installed
-checks also run on retained-data/upgrade paths and require applicable existing
-credentials; bootstrap flags do not bypass them.
+checks also run on retained-data/upgrade paths. Bootstrap stays optional; absent
+credentials produce explicit unrun authenticated checks and warning status.
+Requested bootstrap and supplied verification credentials must pass their checks.
 
 1. On the build host with `DEV_*` exported, run the three product scripts above.
 2. From the Mac, prefer `run-release-from-devhost.sh` with the three configs (same three product scripts remotely).

@@ -73,12 +73,20 @@ and self-signed TLS policy. The adapter requires matching successful preflight
 evidence and a clean matching checkout before and after execution. It records
 `metadata/installed-api.json` with revision, contract digest and individual results.
 Missing, empty, mismatched or failed product evidence cannot become success.
+Failed product checks retain a bounded `failureCode` and a `failedCheck` with
+name, HTTP status and `ok: false`, including failures before the first successful
+check. For example, a missing public contract reports `public-contract`, HTTP 404
+and `unexpected_status`. The adapter formats only recognized codes/check names;
+raw response bodies, subprocess stderr and credentials remain excluded. A client
+that fails before emitting valid evidence is reported as a tooling/build/input
+failure rather than being confused with a particular HTTP assertion.
 
 The product client compares `/api-contract-v1.json` byte-for-byte by SHA256 with
 the local tested public contract. It reads installed capabilities/profile, checks
-console session access, checks provider and commerce protected-route rejection
-(or disabled routes), and, when provider management is enabled, requires an
-operator session for provider/catalog reads and rejects console authority there.
+console session access when supplied, checks provider and commerce protected-route
+rejection (or disabled routes), and, when provider management is enabled, uses a
+supplied operator session for provider/catalog reads and rejects supplied console
+authority there.
 The signed UI contract must be anonymously accessible with JSON MIME; denied,
 redirected, missing or stale assets fail verification. The client also checks
 the runtime `/version` commit independently of contract identity, so a previous
@@ -92,8 +100,15 @@ supplied as `APPLIANCE_OPERATOR_TOKEN`, or obtained from the normal operator log
 using the existing configured bootstrap operator username and shell password.
 Console authority is never substituted for operator membership. The product
 client performs GETs only; release authentication creates sessions but no provider
-OTP, profile, catalog, approval or customer data. Missing applicable credentials
-fail. Login passwords stay out of command arguments, and retained login responses
+OTP, profile, catalog, approval or customer data. Bootstrap remains optional.
+When bootstrap is requested its credentials remain required. Otherwise, absent
+credentials leave the corresponding authenticated checks explicitly unrun;
+provided credentials must pass login and all applicable assertions. Public
+contract, runtime/profile and anonymous authorization checks always run.
+The product report, client metadata and final JSON/Markdown report retain the
+unrun checks with `warning` status, never full authenticated success. Missing
+operator credentials do not prevent testing supplied console authority rejection.
+Login passwords stay out of command arguments, and retained login responses
 redact tokens/cookies. No new personal config file or key is needed.
 
 Installed client verification runs after fresh and retained-data/upgrade installs,
@@ -104,8 +119,11 @@ coverage remains in the full local API lane.
 
 Fixture-client tests are local evidence only. No actual installed ingress,
 provider/operator/customer session, or real target verification is claimed by
-this work. No packaging, pin, bundle, runtime-config, install, or reset changes
-were made.
+this work. The primary UI ingress and development proxy reserve `/api` at path
+boundaries so public `/api-contract*` assets reach the signed UI static host.
+Other protocol routes and their authorization policy remain unchanged. No image
+pin, runtime-config, storage, bootstrap creation, install or reset changes are
+needed for this correction.
 
 ## Local validation
 
