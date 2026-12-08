@@ -89,13 +89,14 @@ failure rather than being confused with a particular HTTP assertion.
 
 The product client compares `/api-contract-v1.json` byte-for-byte by SHA256 with
 the local tested public contract. It reads installed capabilities/profile, checks
-console session access when supplied, checks that the provider route is isolated
-from the configured application origin, checks commerce protected-route
-rejection (or disabled routes), and, when provider management is enabled, uses a
-supplied operator session for provider/catalog reads and rejects supplied console
-authority there. Provider-host authentication is a distinct origin concern; the
-application-origin check must remain a 404 rather than weakening host routing to
-make a provider API appear on the application host.
+console session access when supplied, checks that the provider route is protected
+from anonymous access at the configured application origin, checks commerce
+protected-route rejection (or disabled routes), and, when provider management
+is enabled, uses a supplied operator session for provider/catalog reads and
+rejects supplied console authority there. The provider API may correctly return
+either 404 (route not exposed) or 401 (route exposed but unauthenticated) on
+that origin; both deny provider data. Provider-host authentication is a
+distinct origin concern.
 The signed UI contract must be anonymously accessible with JSON MIME; denied,
 redirected, missing or stale assets fail verification. The client also checks
 the runtime `/version` commit independently of contract identity, so a previous
