@@ -14,6 +14,11 @@ Append `--verify-local` to `run-release-from-devhost.sh` or `run-release-loop.sh
 to opt in to the same suite before deployment. Failure stops before remote work;
 output is retained in `logs/local-verification.log`. `APPLIANCE_CODE_DIR` selects
 the local checkout, defaulting to the sibling appliance-code repository.
+The loop runs the requested suite before its commit/push step on each attempt.
+It forwards `--verify-local` and that attempt's successful result to the child
+runner, so the suite runs once per attempt. Its log survives repository cleanup
+and is copied into the child run's `logs/local-verification.log`. A failed suite
+stops before commit/push, dependency seeding, build, publish or target operations.
 The product-owned suite retains its SQL, contract, workflow and coverage checks
 and evidence. It is independent of deployment receipts; there is no automatic
 test gate, required local-test receipt, or claim that deployment ran these tests.
@@ -78,6 +83,26 @@ The receipt records the actual product origin separately from the console URL.
 With Cloudflare TLS termination and an explicit direct HTTP client URL, product
 checks retain HTTP for the origin's web entrypoint while preserving the public
 hostname. Normal Traefik TLS checks retain HTTPS and TLS SNI.
+Explicit `install.provider_origin` and `install.operator_origin` are forwarded
+through the release adapter as `--provider-origin` and `--operator-origin` to
+the product-owned smoke client. Empty values remain absent: audience default
+resolution belongs to zonctl/product runtime evidence, never a second release
+hostname derivation. Direct Cloudflare checks apply the same HTTP transport
+conversion to explicit audience origins, retaining their configured hostnames.
+For direct target probes, external HTTPS ports are removed: console, public,
+provider, operator and artifact probes use HTTP port 80. Explicit HTTP probe URLs
+already name a direct listener, so their supplied ports remain intact. Without
+an explicit target connection (or IP URL), external HTTPS origins retain their
+configured ports. This affects verification URLs only, never install config or
+business origins.
+Install metadata records the requested public/provider/operator/channel origins;
+the installed API receipt records both requested and resolved audience origins.
+When provider management is installed, the product client consumes the existing
+`/host-metadata.js` bootstrap JSON prefix, rather than deriving audience DNS
+labels. Empty installed hostnames use shared-host login paths; configured
+distinct hosts use root documents. The resolved provider endpoint must expose
+its protected API (401); operator reads and console-authority rejection use the
+resolved operator origin. Explicit differing ports come from configured flags.
 Missing, empty, mismatched or failed product evidence cannot become success.
 Failed product checks retain a bounded `failureCode` and a `failedCheck` with
 name, HTTP status and `ok: false`, including failures before the first successful
@@ -95,8 +120,15 @@ protected-route rejection (or disabled routes), and, when provider management
 is enabled, uses a supplied operator session for provider/catalog reads and
 rejects supplied console authority there. The provider API may correctly return
 either 404 (route not exposed) or 401 (route exposed but unauthenticated) on
-that origin; both deny provider data. Provider-host authentication is a
-distinct origin concern.
+that origin; both deny provider data. The separate resolved provider-host check
+requires 401 when provider management is enabled, and publicly reachable audience
+login documents are checked without creating sessions.
+With an operator session, one additional `operator-overview` GET validates the
+bounded dashboard projection on `/api/v1/operator/overview`: nonnegative exact
+counts, explicit provider-statistics availability, and at most five recent rows.
+It retains the existing service/catalog reads and does not claim to measure SQL
+queries; owner integration tests enforce the SQL budget. Absent operator sessions
+record this check as unrun rather than issuing an unauthenticated request.
 The signed UI contract must be anonymously accessible with JSON MIME; denied,
 redirected, missing or stale assets fail verification. The client also checks
 the runtime `/version` commit independently of contract identity, so a previous
@@ -141,6 +173,15 @@ needed for this correction.
 shell fixtures with a local fake SSH executable, HTTP client fixtures, and report
 fixtures. It does not execute the source product full gate or contact real hosts.
 The full product suite runs only through its explicit target or `--verify-local`.
+
+The existing JSON/Markdown release report includes stage durations and reasons
+for build/reuse decisions. `metadata/stages-*.jsonl` retains stage boundaries,
+exit status and recovery state even when a command fails before writing its
+normal receipt. Failed or incomplete recorded stages cannot become success.
+Retry summaries use the current attempt while the journal retains earlier
+failures. Build-host stages arrive through `build-publish.json`; no extra remote
+probe or cache bypass is introduced. Timings are measurements of the executed
+stages, not a claim of measured deployment speedup.
 
 Post-install verification failures stop the release loop. They do not trigger
 another install, data-discard reset or dependency seed. Install-stage failures

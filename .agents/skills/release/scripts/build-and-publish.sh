@@ -14,6 +14,8 @@ set +H
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=/dev/null
 source "${SCRIPT_DIR}/common.sh"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/release-reporting.sh"
 
 usage() {
   cat <<'EOF'
@@ -86,6 +88,8 @@ else
   fi
 fi
 ensure_release_run_dirs "${RUN_DIR}" "artifacts"
+release_reporting_init build-host
+rm -f "${RUN_DIR}/metadata/build-publish.json"
 
 REMOTE_BUILD_ROOT="$(resolve_build_publish_remote_build_root "${CONFIG_PATH}")"
 REMOTE_CWD="$(derive_remote_repo_path_from_build_root "${REMOTE_BUILD_ROOT}")"
@@ -299,6 +303,7 @@ run_step() {
   local label="$1"
   local log_file="$2"
   local command="$3"
+  release_stage_begin "${label}" "fixed product sequence; ${BUILD_FLOW_MODE} source policy; existing caches unchanged"
   log "running ${label} on this host"
   run_local_logged "${log_file}" "${command}"
 }
@@ -315,207 +320,24 @@ eval "$(
   python3 "${SCRIPT_DIR}/detect_build_log_artifacts.py" "${build_log}"
 )"
 
-copy_local_path() {
-  local src="$1"
-  local dest="$2"
-  [[ -n "${src}" ]] || return 0
-  if [[ -d "${src}" ]]; then
-    link_or_copy_tree "${src}" "${dest}"
-    return 0
-  fi
-  if [[ -e "${src}" ]]; then
-    ensure_dir "${dest}"
-    link_or_copy_file "${src}" "${dest}/$(basename "${src}")"
-    return 0
-  fi
-  log "warning: path not found for collection: ${src}"
-}
-
-extract_archive_into_dir() {
-  local archive_path="$1"
-  local output_dir="$2"
-  rm -rf "${output_dir}"
-  ensure_dir "${output_dir}"
-  tar -C "${output_dir}" -xzf "${archive_path}"
-}
-
-find_first_file() {
-  local search_dir="$1"
-  local pattern="$2"
-  python3 - "${search_dir}" "${pattern}" <<'PY'
-from pathlib import Path
-import sys
-search_dir = Path(sys.argv[1])
-pattern = sys.argv[2]
-if search_dir.is_dir():
-    matches = sorted(search_dir.glob(pattern))
-    if matches:
-        print(matches[0])
-PY
-}
-
-find_pack_dir() {
-  local pack_suffix="$1"
-  local candidate
-  # Prefer unpacked pack directories from the build (hardlink/reuse).
-  for candidate in ${DETECTED_PACK_DIRS:-}; do
-    if [[ -d "${candidate}" && "${candidate}" == *"-${pack_suffix}" ]]; then
-      printf '%s\n' "${candidate}"
-      return 0
-    fi
-  done
-  return 1
-}
-
-materialize_pack_root() {
-  local pack_suffix="$1"
-  local dest="$2"
-  local pack_dir=""
-  local archive=""
-  if pack_dir="$(find_pack_dir "${pack_suffix}")"; then
-    link_or_copy_tree "${pack_dir}" "${dest}"
-    return 0
-  fi
-  archive="$(find_first_file "${RUN_DIR}/artifacts/export" "*-${pack_suffix}.tar.gz")"
-  if [[ -n "${archive}" && -f "${archive}" ]]; then
-    extract_archive_into_dir "${archive}" "${dest}"
-    return 0
-  fi
-  return 1
-}
-
-if [[ -n "${DETECTED_EXPORT_DIR}" ]]; then
-  REMOTE_EXPORT_DIR="${DETECTED_EXPORT_DIR}"
-fi
-copy_local_path "${REMOTE_EXPORT_DIR}" "${RUN_DIR}/artifacts/export"
-
-# Prefer the durable host release-input directory (hardlink tree). Fall back to
-# linking/extracting a tarball only when ARCHIVE_RELEASE_INPUT_WRITE_TARBALL=1.
-if [[ -n "${DETECTED_RELEASE_INPUT_DIR}" && -d "${DETECTED_RELEASE_INPUT_DIR}" && -f "${DETECTED_RELEASE_INPUT_DIR}/release-input.json" ]]; then
-  log "collecting release-input directory ${DETECTED_RELEASE_INPUT_DIR}"
-  link_or_copy_tree "${DETECTED_RELEASE_INPUT_DIR}" "${RUN_DIR}/artifacts/release-input"
-elif [[ -n "${DETECTED_RELEASE_INPUT_TAR}" && -f "${DETECTED_RELEASE_INPUT_TAR}" ]]; then
-  log "collecting release-input tarball ${DETECTED_RELEASE_INPUT_TAR}"
-  copy_local_path "${DETECTED_RELEASE_INPUT_TAR}" "${RUN_DIR}/artifacts/release-input-src"
-  local_release_input_archive="$(find_first_file "${RUN_DIR}/artifacts/release-input-src" "*.tar.gz")"
-  if [[ -z "${local_release_input_archive}" ]]; then
-    local_release_input_archive="$(find_first_file "${RUN_DIR}/artifacts/release-input-src" "*.tgz")"
-  fi
-  if [[ -n "${local_release_input_archive}" ]]; then
-    extract_archive_into_dir "${local_release_input_archive}" "${RUN_DIR}/artifacts/release-input"
-  elif [[ -d "${RUN_DIR}/artifacts/release-input-src" ]]; then
-    rm -rf "${RUN_DIR}/artifacts/release-input"
-    mv "${RUN_DIR}/artifacts/release-input-src" "${RUN_DIR}/artifacts/release-input"
-  fi
-else
-  log "warning: no release-input directory or tarball detected from build log"
-fi
-
-local_bundle_archive=""
-if [[ -n "${DETECTED_BUNDLE_ARCHIVE}" ]]; then
-  local_bundle_archive="${RUN_DIR}/artifacts/export/$(basename "${DETECTED_BUNDLE_ARCHIVE}")"
-fi
-if [[ -z "${local_bundle_archive}" || ! -f "${local_bundle_archive}" ]]; then
-  local_bundle_archive="$(find_first_file "${RUN_DIR}/artifacts/export" "*-foundation-*.tar.gz")"
-  if [[ -z "${local_bundle_archive}" || ! -f "${local_bundle_archive}" ]]; then
-    local_bundle_archive="$(find_first_file "${RUN_DIR}/artifacts/export" "*-foundation.tar.gz")"
-  fi
-fi
-if materialize_pack_root "foundation" "${RUN_DIR}/artifacts/bundle"; then
-  :
-elif [[ -n "${local_bundle_archive}" && -f "${local_bundle_archive}" ]]; then
-  extract_archive_into_dir "${local_bundle_archive}" "${RUN_DIR}/artifacts/bundle"
-elif [[ -n "${DETECTED_BUNDLE_DIR}" ]]; then
-  copy_local_path "${DETECTED_BUNDLE_DIR}" "${RUN_DIR}/artifacts/bundle"
-fi
-
-if [[ -d "${RUN_DIR}/artifacts/release-input" && -d "${RUN_DIR}/artifacts/bundle" ]]; then
-  log "validating release-input against foundation pack"
-  python3 "${SCRIPT_DIR}/validate-release-artifacts.py" \
-    --pack foundation \
-    --require-postgres \
-    --release-input-root "${RUN_DIR}/artifacts/release-input" \
-    --bundle-root "${RUN_DIR}/artifacts/bundle" \
-    >"${RUN_DIR}/logs/release-artifact-validation.json"
-
-  if materialize_pack_root "storage-network" "${RUN_DIR}/artifacts/storage-network-bundle"; then
-    log "validating release-input against storage-network pack"
-    python3 "${SCRIPT_DIR}/validate-release-artifacts.py" \
-      --pack storage-network \
-      --release-input-root "${RUN_DIR}/artifacts/release-input" \
-      --bundle-root "${RUN_DIR}/artifacts/storage-network-bundle" \
-      >"${RUN_DIR}/logs/release-artifact-validation-storage-network.json"
-  fi
-
-  if materialize_pack_root "deviceuser" "${RUN_DIR}/artifacts/deviceuser-bundle"; then
-    log "validating release-input against deviceuser pack"
-    python3 "${SCRIPT_DIR}/validate-release-artifacts.py" \
-      --pack deviceuser \
-      --release-input-root "${RUN_DIR}/artifacts/release-input" \
-      --bundle-root "${RUN_DIR}/artifacts/deviceuser-bundle" \
-      >"${RUN_DIR}/logs/release-artifact-validation-deviceuser.json"
-  fi
-
-  if materialize_pack_root "geo-stack" "${RUN_DIR}/artifacts/geo-stack-bundle"; then
-    log "validating release-input against geo-stack pack"
-    python3 "${SCRIPT_DIR}/validate-release-artifacts.py" \
-      --pack geo-stack \
-      --release-input-root "${RUN_DIR}/artifacts/release-input" \
-      --bundle-root "${RUN_DIR}/artifacts/geo-stack-bundle" \
-      >"${RUN_DIR}/logs/release-artifact-validation-geo-stack.json"
-  fi
-
-  if materialize_pack_root "std-llm" "${RUN_DIR}/artifacts/std-llm-bundle"; then
-    log "validating release-input against std-llm pack"
-    python3 "${SCRIPT_DIR}/validate-release-artifacts.py" \
-      --pack std-llm \
-      --release-input-root "${RUN_DIR}/artifacts/release-input" \
-      --bundle-root "${RUN_DIR}/artifacts/std-llm-bundle" \
-      >"${RUN_DIR}/logs/release-artifact-validation-std-llm.json"
-  fi
-
-  if materialize_pack_root "acc-llm" "${RUN_DIR}/artifacts/acc-llm-bundle"; then
-    log "validating release-input against acc-llm pack"
-    python3 "${SCRIPT_DIR}/validate-release-artifacts.py" \
-      --pack acc-llm \
-      --release-input-root "${RUN_DIR}/artifacts/release-input" \
-      --bundle-root "${RUN_DIR}/artifacts/acc-llm-bundle" \
-      >"${RUN_DIR}/logs/release-artifact-validation-acc-llm.json"
-  fi
-
-  if materialize_pack_root "open-webui" "${RUN_DIR}/artifacts/open-webui-bundle"; then
-    log "validating release-input against open-webui pack"
-    python3 "${SCRIPT_DIR}/validate-release-artifacts.py" \
-      --pack open-webui \
-      --release-input-root "${RUN_DIR}/artifacts/release-input" \
-      --bundle-root "${RUN_DIR}/artifacts/open-webui-bundle" \
-      >"${RUN_DIR}/logs/release-artifact-validation-open-webui.json"
-  fi
-
-  if materialize_pack_root "video" "${RUN_DIR}/artifacts/video-bundle"; then
-    log "validating release-input against video pack"
-    python3 "${SCRIPT_DIR}/validate-release-artifacts.py" \
-      --pack video \
-      --release-input-root "${RUN_DIR}/artifacts/release-input" \
-      --bundle-root "${RUN_DIR}/artifacts/video-bundle" \
-      >"${RUN_DIR}/logs/release-artifact-validation-video.json"
-  fi
-else
-  missing=()
-  [[ -d "${RUN_DIR}/artifacts/release-input" ]] || missing+=("release-input")
-  [[ -d "${RUN_DIR}/artifacts/bundle" ]] || missing+=("bundle")
-  fail "missing ${missing[*]} artifacts for validation under ${RUN_DIR}/artifacts (detected dir=${DETECTED_RELEASE_INPUT_DIR:-} tar=${DETECTED_RELEASE_INPUT_TAR:-})"
-fi
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/build-artifacts.sh"
+release_stage_begin artifactCollection 'reuse unpacked pack/release-input trees when available; otherwise extract existing archives'
+collect_release_artifacts
+release_stage_begin artifactValidation 'existing release-input and signed bundle artifact checks; no verification bypass'
+validate_collected_release_artifacts
+release_stage_finish 0
 
 remote_release_commit="$(git -C "${REMOTE_CWD}" rev-parse HEAD 2>/dev/null || true)"
 BUILD_HOST="local@$(hostname -s 2>/dev/null || hostname 2>/dev/null || echo build-host)"
 
-python3 - "${RUN_DIR}" "${CONFIG_PATH}" "${BUILD_HOST}" "${REMOTE_CWD}" "${RELEASE_VERSION}" \
+PYTHONPATH="${SCRIPT_DIR}${PYTHONPATH:+:${PYTHONPATH}}" python3 - "${RUN_DIR}" "${CONFIG_PATH}" "${BUILD_HOST}" "${REMOTE_CWD}" "${RELEASE_VERSION}" \
   "${BOOTSTRAP_CMD}" "${BUILD_CMD}" "${EFFECTIVE_PUBLISH_CMD}" "${remote_release_commit}" \
   "${REMOTE_REPO_SOURCE}" "${EFFECTIVE_REMOTE_REPO_SOURCE}" "${REMOTE_REPO_REF}" <<'PY'
 import json
 from pathlib import Path
 import sys
+from release_stage import read_stages
 
 run_dir = Path(sys.argv[1])
 (
@@ -589,6 +411,7 @@ payload = {
     "remoteRepoSource": remote_repo_source or None,
     "effectiveRemoteRepoSource": effective_remote_repo_source or None,
     "remoteRepoRef": remote_repo_ref or None,
+    "stageTimings": read_stages(run_dir / "metadata" / "stages-build-host.jsonl"),
     "bootstrapCommand": bootstrap_cmd,
     "buildCommand": build_cmd,
     "publishCommand": publish_cmd,

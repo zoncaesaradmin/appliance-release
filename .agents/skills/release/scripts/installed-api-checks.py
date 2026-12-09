@@ -9,14 +9,16 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from urllib.parse import urlsplit
 
 CHECK_NAMES = {
     "product-inputs", "public-contract", "runtime-revision", "installed-capabilities",
     "installed-base-capability", "console-session",
     "provider-route-isolated", "commerce-auth-required", "operator-providers",
-    "console-cannot-act-as-operator", "operator-offerings",
+    "console-cannot-act-as-operator", "operator-offerings", "operator-overview",
+    "installed-workspace-hosts", "provider-login", "operator-login", "provider-auth-required",
 }
-AUTH_CHECKS = {"console-session", "operator-providers", "operator-offerings", "console-cannot-act-as-operator"}
+AUTH_CHECKS = {"console-session", "operator-providers", "operator-offerings", "operator-overview", "console-cannot-act-as-operator"}
 FAILURE_MESSAGES = {
     "invalid_inputs": "missing or invalid product verification inputs",
     "request_failed": "HTTP request failed (connection, TLS or timeout)",
@@ -27,6 +29,20 @@ FAILURE_MESSAGES = {
     "invalid_response": "response does not match the expected profile or shape",
     "missing_capability": "required base capability is missing",
 }
+
+
+def safe_origin(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = urlsplit(value)
+        if (parsed.scheme in {"http", "https"} and parsed.hostname and "@" not in parsed.netloc
+                and parsed.path in {"", "/"} and "?" not in value and "#" not in value
+                and not parsed.netloc.endswith(":") and (parsed.port is None or 1 <= parsed.port <= 65535)):
+            return value
+    except ValueError:
+        pass
+    return None
 
 
 def safe_checks(report):
@@ -52,10 +68,12 @@ def source_revision(repo):
     return head
 
 
-def run(code_dir, run_dir, base_url, profile, connect_ip="", insecure=False):
+def run(code_dir, run_dir, base_url, profile, connect_ip="", insecure=False,
+        provider_origin="", operator_origin=""):
     path = run_dir / "metadata/installed-api.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     evidence = {"status": "failed", "baseUrl": base_url, "profile": profile,
+                "providerOrigin": safe_origin(provider_origin), "operatorOrigin": safe_origin(operator_origin),
                 "startedAt": datetime.now(timezone.utc).isoformat(), "checks": []}
     path.write_text(json.dumps(evidence) + "\n")
     try:
@@ -78,6 +96,11 @@ def run(code_dir, run_dir, base_url, profile, connect_ip="", insecure=False):
             command.extend(["--connect-ip", connect_ip])
         if insecure:
             command.append("--insecure")
+        # Forward only configured audience origins. The product client owns
+        # runtime discovery/defaults; this adapter never derives host labels.
+        for flag, origin in (("--provider-origin", provider_origin), ("--operator-origin", operator_origin)):
+            if origin:
+                command.extend([flag, origin])
         env = {**os.environ, "GOTOOLCHAIN": "local", "GOPROXY": "off", "GOSUMDB": "off", "GOWORK": "off", "API_CONTRACT_TRACE_FILE": ""}
         # Product errors/responses never become arbitrary release log contents.
         result = subprocess.run(command, cwd=code_dir / "e2etests", env=env,
@@ -106,7 +129,7 @@ def run(code_dir, run_dir, base_url, profile, connect_ip="", insecure=False):
                 or len(set(unrun)) != len(unrun)
                 or any(c["name"] in unrun for c in evidence["checks"])
                 or (os.environ.get("APPLIANCE_ACCESS_TOKEN") and any(name in unrun for name in ("console-session", "console-cannot-act-as-operator")))
-                or (os.environ.get("APPLIANCE_OPERATOR_TOKEN") and any(name in unrun for name in ("operator-providers", "operator-offerings")))):
+                or (os.environ.get("APPLIANCE_OPERATOR_TOKEN") and any(name in unrun for name in ("operator-providers", "operator-offerings", "operator-overview")))):
             raise ValueError("product client returned invalid unrun-check evidence")
         if (report.get("status") != ("warning" if unrun else "passed") or report.get("contractSHA256") != expected_digest
                 or report.get("profile") != profile or not isinstance(checks, list) or not checks
@@ -125,6 +148,8 @@ def run(code_dir, run_dir, base_url, profile, connect_ip="", insecure=False):
         if source_revision(code_dir) != revision:
             raise ValueError("product client source changed during installed checks")
         evidence.update(status=report["status"], unrunChecks=unrun, contractSHA256=expected_digest, runtimeCommit=runtime_commit,
+                        resolvedProviderOrigin=safe_origin(report.get("providerOrigin")),
+                        resolvedOperatorOrigin=safe_origin(report.get("operatorOrigin")),
                         checks=[{k: c[k] for k in ("name", "status", "ok") if k in c} for c in checks])
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         # Do not include subprocess stderr or credential-bearing arguments.
@@ -147,6 +172,9 @@ if __name__ == "__main__":
     parser.add_argument("--expected-profile", required=True)
     parser.add_argument("--connect-ip", default="")
     parser.add_argument("--insecure", action="store_true")
+    parser.add_argument("--provider-origin", default="")
+    parser.add_argument("--operator-origin", default="")
     args = parser.parse_args()
     raise SystemExit(run(args.code_dir.resolve(), args.run_dir.resolve(), args.base_url,
-                         args.expected_profile, args.connect_ip, args.insecure))
+                         args.expected_profile, args.connect_ip, args.insecure,
+                         args.provider_origin, args.operator_origin))

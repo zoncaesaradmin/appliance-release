@@ -123,11 +123,18 @@ for a release signed with `embedded-etcd-v1`.
 
 ## Upgrade, backup, and recovery
 
-Cluster-wide rolling upgrade, embedded-etcd snapshot/restore, member
-replacement, and uninstall are not yet qualified for the embedded-etcd
-topology. Those mutating legacy commands fail closed on a staged or finalized
-appliance so they cannot operate on an etcd member as if it were an
-independent appliance. Factory reset is local to the host where it is run.
+The signed release runner supports a coordinated workload upgrade when the
+incoming release changes and the pinned K3s version and inventory remain the
+same. It validates every planned server and direct API endpoint, creates a
+verified PostgreSQL logical checkpoint when needed, and applies Helm releases
+with atomic wait/rollback semantics. Ordinary upgrades preserve namespaces,
+PVCs and application data. A matching release resumes idempotently; explicit
+`--force-application-refresh` selects application refresh for that same release.
+
+K3s-version changes, topology conversion, full embedded-etcd snapshot/restore,
+member replacement and cluster-wide uninstall remain outside this workload
+upgrade path. Unsupported legacy mutations fail closed on embedded-etcd
+receipts. Factory reset is local to the host where it is run.
 On a finalized one-server receipt that host is the only etcd member, so the
 reset removes the whole cluster. On a three-server receipt, and on a staged
 peer, the same command removes that host and leaves the other servers in
@@ -342,10 +349,12 @@ Notes for DNS-bearing profiles:
   preserve the configured hosts and rerun that same release-runner flow; it resumes
   only against matching signed inventory and stage receipts.
 - A finalized embedded-etcd appliance needs diagnosis:
-  use `cluster-ha-check`, `status`, `verify`, and `support-bundle`. Its
-  cluster-wide upgrade, restore, replacement, and uninstall workflow is
-  deliberately not yet qualified; those local lifecycle commands fail closed.
-  Factory reset is available when the installed receipt lists exactly one server.
+  use `cluster-ha-check`, `status`, `verify`, and `support-bundle`. For a new
+  release with unchanged K3s and inventory, use the coordinated workload upgrade
+  through the signed release runner. Full substrate upgrade, restore,
+  replacement and cluster-wide uninstall remain separately qualified workflows.
+  Explicit clean-reinstall options use the documented recovery/reset policy;
+  post-install verification failure never triggers an automatic reset.
 - An older one-server/prime-member receipt:
   use the separately documented legacy export/migration or recovery procedure;
   it is not an alternate new-install path.

@@ -14,6 +14,8 @@ set +H
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=/dev/null
 source "${SCRIPT_DIR}/common.sh"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/release-reporting.sh"
 
 usage() {
   cat <<'EOF'
@@ -157,6 +159,7 @@ if [[ -n "${INSTALL_CONFIG}" ]]; then
   # Fail closed before install if operator still supplies product-fixed keys.
   reject_removed_install_control_plane_identity_keys "${INSTALL_CONFIG}"
   reject_removed_install_image_pull_literal_registry "${INSTALL_CONFIG}"
+  read_install_origins "${INSTALL_CONFIG}"
 
   # An install request is always the signed embedded-etcd product. Do this
   # before a potentially expensive build/publish so an invalid target
@@ -202,6 +205,8 @@ if [[ -z "${RUN_DIR}" ]]; then
   RUN_DIR="$(default_release_run_dir)"
 fi
 ensure_release_run_dirs "${RUN_DIR}"
+RELEASE_REPORT_ON_EXIT=true
+release_reporting_init devhost
 log "run-dir=${RUN_DIR}"
 if [[ -n "${REUSE_BUILD_RUN_DIR}" ]]; then
   log "reusing previously verified build/publish artifacts from ${RUN_DIR}"
@@ -213,9 +218,15 @@ if [[ -n "$(config_get_optional "${DEVHOST_CONFIG}" "report.final_ok" || true)" 
 fi
 
 code_repo_dir="${APPLIANCE_CODE_DIR:-$(default_local_sibling_repo_dir "$(skill_release_repo_root "${SCRIPT_DIR}")" appliance-code)}"
+if bool_true "${VERIFY_LOCAL}"; then
+  release_stage_begin localVerification 'explicit --verify-local; existing make verify-api'
+else
+  release_stage_skip localVerification 'not requested; --verify-local is optional'
+fi
 verify_local_if_requested "${VERIFY_LOCAL}" "${code_repo_dir}" "${RUN_DIR}"
 
 if [[ -n "${BUILD_PUBLISH_CONFIG}" && -z "${REUSE_BUILD_RUN_DIR}" ]]; then
+  release_stage_begin buildPublish 'fresh build/publish; existing source policy and caches unchanged'
   log "── buildPublish"
   build_publish_args=( \
     --config "${DEVHOST_CONFIG}" \
@@ -227,10 +238,12 @@ if [[ -n "${BUILD_PUBLISH_CONFIG}" && -z "${REUSE_BUILD_RUN_DIR}" ]]; then
   fi
   bash "${SCRIPT_DIR}/run-build-and-publish-on-build-host.sh" "${build_publish_args[@]}"
 elif [[ -n "${REUSE_BUILD_RUN_DIR}" ]]; then
+  release_stage_skip buildPublish 'install retry reuses previously verified signed bundle; no rebuild'
   log "── buildPublish: skipped (reusing existing build/publish artifacts)"
 fi
 
 if [[ -n "${INSTALL_CONFIG}" ]]; then
+  release_stage_begin install 'signed bundle; existing receipt selects fresh, resume or coordinated upgrade'
   log "── install (public helper on target)"
   install_args=(
     --config "${DEVHOST_CONFIG}"
@@ -288,6 +301,7 @@ PY
   # An embedded-etcd install is only an appliance after the peer stages and
   # bootstrap finalization have passed. Bootstrap product accounts/licenses
   # after that gate, never against the incomplete first server.
+  release_stage_begin clusterStageFinalize 'signed inventory; stage peers and finalize bootstrap'
   log "── clusterStageFinalize (embedded etcd: one or three active servers)"
   cluster_finalize_args=( \
     --config "${DEVHOST_CONFIG}" \
@@ -303,6 +317,7 @@ PY
   fi
 
   if [[ "${INSTALL_OPERATION}" != "upgrade" ]] && bool_true "${BOOTSTRAP_ADMIN}"; then
+    release_stage_begin bootstrapAdmin 'explicit bootstrap requested'
     log "── bootstrapAdmin (install.bootstrap_admin=true)"
     bash "${SCRIPT_DIR}/bootstrap-admin-on-target.sh" \
       --config "${DEVHOST_CONFIG}" \
@@ -313,6 +328,7 @@ PY
   fi
 
   if [[ "${INSTALL_OPERATION}" != "upgrade" ]] && bool_true "${BOOTSTRAP_OPERATOR}"; then
+    release_stage_begin bootstrapOperator 'explicit bootstrap requested'
     log "── bootstrapOperator (install.bootstrap_operator=true)"
     bash "${SCRIPT_DIR}/bootstrap-operator-on-target.sh" \
       --config "${DEVHOST_CONFIG}" \
@@ -323,6 +339,7 @@ PY
   fi
 
   if [[ "${INSTALL_OPERATION}" != "upgrade" ]] && bool_true "${ENABLE_DEFAULT_LICENSE}"; then
+    release_stage_begin bootstrapDefaultLicense 'explicit license bootstrap requested'
     log "── bootstrapDefaultLicense (install.enable_default_license=true)"
     bash "${SCRIPT_DIR}/bootstrap-default-license-on-target.sh" \
       --config "${DEVHOST_CONFIG}" \
@@ -333,6 +350,7 @@ PY
   fi
 
   log "── targetVerify"
+  release_stage_begin targetVerify 'installed health and smoke; no local suite'
   bash "${SCRIPT_DIR}/verify-target.sh" \
     --config "${DEVHOST_CONFIG}" \
     --install-config "${INSTALL_CONFIG}" \
@@ -343,12 +361,14 @@ PY
   # Public API checks protect every install. Optional accounts stay optional;
   # authenticated checks without credentials are explicitly reported as unrun.
   log "── clientVerify (required installed API gate)"
+  release_stage_begin clientVerify 'required installed API checks; no local suite'
   bash "${SCRIPT_DIR}/verify-client-access.sh" \
     --install-config "${INSTALL_CONFIG}" \
     --devhost-config "${DEVHOST_CONFIG}" \
     --run-dir "${RUN_DIR}" \
     --appliance-profile "${APPLIANCE_PROFILE}"
 
+  release_stage_finish 0
   log "── report"
   python3 "${SCRIPT_DIR}/summarize-release-run.py" \
     --run-dir "${RUN_DIR}" \
@@ -360,6 +380,7 @@ PY
   # Build host keeps $HOME/.run and packaging intermediates on failure.
   # After a successful install+verify, drop those trees so disk does not
   # accumulate across e2e runs. Devhost .run (this report) is left in place.
+  release_stage_begin cleanup 'successful installed verification; remove build-host intermediates'
   log "── cleanup build host"
   BUILD_HOST="$(config_get "${DEVHOST_CONFIG}" "build_host.alias")"
   [[ -n "${BUILD_HOST}" ]] || fail "build_host.alias is empty"

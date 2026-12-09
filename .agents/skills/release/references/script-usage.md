@@ -111,7 +111,13 @@ Notes:
   set `install.public_origin` to the application HTTPS origin and optionally
   set `install.channel_integration_origin` to the separate channel webhook
   origin. If omitted, the channel origin falls back to `public_origin` for
-  compatibility. Set `install.tls_termination` to `cloudflare` (local named
+  compatibility. Optional `install.provider_origin` / `install.operator_origin`
+  override audience origins, including HTTPS ports. Empty values are forwarded
+  unchanged for zonctl to resolve; release does not derive audience hostnames.
+  LAN/IP and the default appliance FQDN share the public host with explicit
+  `/provider/login` and `/operator/login` paths. The same inputs apply during
+  stage/finalize, application refresh and coordinated upgrade. Set
+  `install.tls_termination` to `cloudflare` (local named
   tunnel) or `traefik` (direct TLS). These origins are not derived from the
   internal FQDN.
 - Control-plane **namespace** and **deployment name** are product-fixed, not
@@ -201,8 +207,6 @@ report:
   final_ok: true
 
 # lab-build-publish.yaml (excerpt)
-build_flow:
-  skip: false
 release:
   version: 0.1.0
 # …release_workspace, bundle_store, full build_flow…
@@ -216,8 +220,8 @@ install:
 
 See the three `references/config.*.example.yaml` files for the full schemas.
 
-The release runner stages the bootstrap K3s server, stages two signed server
-peers, then finalizes product charts only after the embedded-etcd Kubernetes
+The release runner stages the bootstrap K3s server and, for three-server
+inventories, two signed server peers, then finalizes product charts only after the Kubernetes
 and embedded-etcd gate passes. Interrupted stage/finalize runs are rerunnable
 with the same inventory. When a different release is already installed, it
 selects the coordinated bootstrap-only workload upgrade: K3s must remain at
@@ -233,12 +237,21 @@ and Helm applies atomically without deleting namespaces or PVCs.
   `install.enable_default_license`), target verify, client/API verify from the Mac
 - **Step 3** `report` — summarize the run
 
-One config file today; stages are ordered so build/publish and install/verify
-can later use separate configs without rewriting the orchestrator.
+The three role configs remain separate; command-line path presence selects
+build/publish and install/verify. Local tests and coverage run only when
+`--verify-local` is supplied, or through standalone `make verify-api`. The loop
+runs the requested suite once per attempt before commit/push and forwards its
+completed result to the child runner before any build/install remote operations.
 
 - write a final aggregate report to
   `.run/appliance-release/<timestamp>/metadata/release-report.json` and
   `.run/appliance-release/<timestamp>/release-report.md`
+
+Reports include elapsed stage time, source/cache policy, actual unpacked-tree
+reuse versus archive extraction decisions, and failure recovery state. Build-host
+timings travel in the existing build receipt. Devhost journals retain prior
+attempt boundaries while summaries describe the current attempt. These
+measurements do not change cache identity, artifact verification or source policy.
 
 At the start of every fresh build/publish, the skill prunes prior directories under
 `.run/appliance-release` on the Mac (cwd) and `$HOME/.run/appliance-release` on
@@ -331,7 +344,8 @@ This script:
 
 - reads the target's durable installed receipt before choosing the lifecycle
   operation; it never runs `zonctl uninstall` or `factory-reset` automatically
-  unless the explicit `--clean-reinstall-preserve-data` workflow was selected
+  unless an explicit `--clean-reinstall-preserve-data` or
+  `--clean-reinstall-discard-data` workflow was selected
 - starts a fresh stage/install when no installed receipt exists
 - resumes stage/finalize idempotently when the installed release version and
   release ID match the incoming bundle

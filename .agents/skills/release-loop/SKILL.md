@@ -37,8 +37,10 @@ caller.
 The wrapper derives the repository root, commit helper, commit message, build
 host, remote checkout path, target architecture, and retry policy itself.
 Local tests and coverage are off by default. Append `--verify-local` to run the
-full product suite before deployment, or run `make verify-api` separately from
-appliance-release. Installed health/API and signed-artifact checks remain enabled.
+full product suite once per attempt before commit/push or any other remote work,
+or run `make verify-api` separately from appliance-release. The flag and successful
+attempt result are forwarded to the child runner without repeating the suite.
+Installed health/API and signed-artifact checks remain enabled.
 
 ## Failure and repair contract
 

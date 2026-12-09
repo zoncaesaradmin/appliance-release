@@ -220,6 +220,13 @@ restore onto new VPS/LAN hosts, corrupted snapshot/token rejection, interrupted
 upgrade/restore, and node replacement all pass. Until then, unsupported
 cluster lifecycle commands fail closed with recovery instructions.
 
+Current scope clarification: the release runner now supports coordinated
+workload upgrades with unchanged signed K3s version and inventory, verified
+PostgreSQL logical checkpoints when needed, and atomic Helm apply/rollback.
+That path preserves namespaces/PVCs and does not implement the substrate
+rolling-upgrade, full etcd recovery or topology-conversion milestone above.
+See [operator guide](operator-guide.md#upgrade-backup-and-recovery).
+
 ### 5. Application HCH milestone in `appliance-code` and `appliance-ctl`
 
 - Move each authoritative state domain to its qualified HA storage/provider

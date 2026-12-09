@@ -46,6 +46,12 @@ if os.environ.get("PRODUCT_EXPECT_BASE_URL"):
     assert args[args.index("--connect-ip") + 1] == "127.0.0.1"
 if os.environ.get("PRODUCT_EXPECT_OPERATOR_TOKEN"):
     assert os.environ.get("APPLIANCE_OPERATOR_TOKEN") == "fake-operator-token"
+for audience in ("provider", "operator"):
+    expected = os.environ.get("PRODUCT_EXPECT_" + audience.upper() + "_ORIGIN", "")
+    flag = "--" + audience + "-origin"
+    assert (flag in args) == bool(expected), (flag, args)
+    if expected:
+        assert args[args.index(flag) + 1] == expected
 mode = os.environ.get("PRODUCT_FIXTURE_FAILURE", "")
 if mode == "exit":
     print("fixture-secret compiler detail", file=sys.stderr); sys.exit(1)
@@ -73,6 +79,31 @@ print(json.dumps({"status": "warning" if unrun else "passed", "profile": profile
 
 
 class InstalledClientTest(unittest.TestCase):
+    def test_workspace_evidence_is_bounded_and_origins_exclude_credentials(self):
+        for name in ("installed-workspace-hosts", "provider-login", "operator-login", "provider-auth-required"):
+            self.assertEqual(len(installed.safe_checks({"checks": [{"name": name, "status": 200, "ok": True}]})), 1)
+        for origin in ("https://user:secret@example.test", "https://example.test/path", "https://example.test?secret", "https://example.test:65536"):
+            self.assertIsNone(installed.safe_origin(origin))
+        self.assertEqual(installed.safe_origin("http://staff.example.test:9443"), "http://staff.example.test:9443")
+
+    def test_explicit_audience_origins_are_forwarded_without_derivation(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            run_dir = root / "run"
+            settings = product_fixture(root, run_dir)
+            provider, operator = "https://partners.fixture.test:8443", "https://staff.fixture.test:9443"
+            env = {**os.environ, **settings, "APPLIANCE_ACCESS_TOKEN": "fixture-token",
+                   "PRODUCT_EXPECT_PROVIDER_ORIGIN": provider, "PRODUCT_EXPECT_OPERATOR_ORIGIN": operator}
+            result = subprocess.run(["python3", str(SCRIPTS / "installed-api-checks.py"),
+                "--code-dir", settings["APPLIANCE_CODE_DIR"], "--run-dir", str(run_dir),
+                "--base-url", "https://customer.fixture.test:7443", "--expected-profile", "core",
+                "--provider-origin", provider, "--operator-origin", operator],
+                env=env, capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            evidence = json.loads((run_dir / "metadata/installed-api.json").read_text())
+            self.assertEqual(evidence["providerOrigin"], provider)
+            self.assertEqual(evidence["operatorOrigin"], operator)
+
     def test_malformed_check_evidence_is_not_retained(self):
         for check in [
             {"name": ["public-contract"], "status": 404, "ok": False},

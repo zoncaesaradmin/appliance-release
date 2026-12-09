@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Local product tests are explicit, independent of the deployment workflow."""
 import os
+import json
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -10,6 +12,89 @@ ROOT = Path(__file__).resolve().parents[4]
 
 
 class VerificationBoundaryTest(unittest.TestCase):
+    def test_real_entrypoints_default_forwarding_and_fail_before_remote(self):
+        scripts = Path(__file__).parent
+        for entry in ("run-release-from-devhost.sh", "run-release-loop.sh"):
+            for enabled, fails in ((False, True), (True, False), (True, True)):
+                with self.subTest(entry=entry, enabled=enabled, fails=fails), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    release = root / "ws/appliance-release"
+                    copied = release / ".agents/skills/release/scripts"
+                    shutil.copytree(scripts, copied, ignore=shutil.ignore_patterns("__pycache__"))
+                    code = root / "ws/appliance-code"
+                    code.mkdir()
+                    events = root / "events"
+                    # The suite deliberately fails even on the default-path case.
+                    (code / "Makefile").write_text(
+                        "verify-api:\n\t@echo suite >> \"$$EVENTS\"\n" + ("\t@false\n" if fails else ""))
+                    home = root / "home"
+                    commit = home / ".codex/skills/appliance-three-repo-commit/scripts/three-repo-commit.sh"
+                    commit.parent.mkdir(parents=True)
+                    commit.write_text('#!/bin/bash\necho commit >> "$EVENTS"\n')
+                    commit.chmod(0o755)
+                    # Exercise the real child parser/helper, retaining its argv.
+                    runner = copied / "run-release-from-devhost.sh"
+                    runner.rename(copied / "real-runner.sh")
+                    runner.write_text('''#!/bin/bash
+printf '%s\\n' "$*" >> "$RUNNER_ARGS"
+exec bash "$(dirname "$0")/real-runner.sh" "$@"
+''')
+                    (copied / "run-build-and-publish-on-build-host.sh").write_text(
+                        '#!/bin/bash\necho remote-build >> "$EVENTS"\nexit 7\n')
+                    (copied / "repair-release-failure.sh").write_text('#!/bin/bash\nexit 3\n')
+                    fake_bin = root / "bin"
+                    fake_bin.mkdir()
+                    for command in ("ssh", "scp", "git"):
+                        guard = fake_bin / command
+                        guard.write_text('#!/bin/bash\necho unexpected-network >> "$EVENTS"\nexit 99\n')
+                        guard.chmod(0o755)
+                    devhost = root / "devhost.json"
+                    devhost.write_text(json.dumps({"build_host": {"alias": "fake-build"},
+                                                   "target_host": {"alias": "fake-target"}}))
+                    build = root / "build.json"
+                    build.write_text(json.dumps({"release_workspace": {"remote_build_root": str(root / "remote")},
+                                                 "build_flow": {"mode": "online", "target_arch": "amd64"},
+                                                 "bundle_store": {"mode": "static_http"}}))
+                    install = root / "install.json"
+                    install.write_text('{"install": {}}')
+                    args = ["bash", str(copied / entry), "--config", str(devhost),
+                            "--build-publish-config", str(build)]
+                    if entry == "run-release-loop.sh":
+                        args += ["--install-config", str(install)]
+                    if enabled:
+                        args += ["--verify-local"]
+                    run = root / "run"
+                    env = {**os.environ, "HOME": str(home), "EVENTS": str(events),
+                           "APPLIANCE_CODE_DIR": str(code), "RELEASE_RUN_DIR": str(run),
+                           "RUNNER_ARGS": str(root / "runner-args"),
+                           "PATH": f"{fake_bin}:{os.environ['PATH']}"}
+                    env.pop("RELEASE_VERIFIED_LOCAL_RUN_DIR", None)
+                    env.pop("RELEASE_REUSE_BUILD_RUN_DIR", None)
+                    result = subprocess.run(args, env=env, capture_output=True, text=True, timeout=30)
+                    seen = events.read_text().splitlines() if events.exists() else []
+                    self.assertEqual(seen.count("suite"), int(enabled), result.stderr)
+                    self.assertNotIn("unexpected-network", seen)
+                    if enabled and fails:
+                        self.assertNotIn("commit", seen)
+                        self.assertNotIn("remote-build", seen)
+                        self.assertIn("local verification failed", result.stdout + result.stderr)
+                    else:
+                        self.assertEqual(seen[-1], "remote-build", result.stdout + result.stderr)
+                        if enabled:
+                            self.assertEqual(seen[0], "suite")
+                    self.assertNotEqual(result.returncode, 0)  # deliberate boundary failure
+                    if entry == "run-release-loop.sh" and not (enabled and fails):
+                        self.assertEqual("--verify-local" in (root / "runner-args").read_text(), enabled)
+                    if entry == "run-release-from-devhost.sh":
+                        report = json.loads((run / "metadata/release-report.json").read_text())
+                        self.assertEqual(report["overallStatus"], "failed")
+                        timings = {stage["name"]: stage for stage in report["stageTimings"]}
+                        failed_stage = "localVerification" if enabled and fails else "buildPublish"
+                        self.assertEqual(timings[failed_stage]["status"], "failed")
+                        self.assertGreaterEqual(timings[failed_stage]["elapsedSeconds"], 0)
+                        if not enabled:
+                            self.assertEqual(timings["localVerification"]["status"], "skipped")
+
     def test_local_suite_does_not_become_default_make_target(self):
         result = subprocess.run(["make", "-qp"], cwd=ROOT, capture_output=True, text=True)
         self.assertIn(".DEFAULT_GOAL := build-and-publish", result.stdout)

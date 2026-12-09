@@ -110,6 +110,17 @@ if [[ -z "${CONNECT_IP}" && -n "${DEVHOST_CONFIG}" ]]; then
 fi
 
 setup_client_connect_resolve "${BASE_URL}" "${CONNECT_IP}"
+CLIENT_TLS_TERMINATION="$(config_get_optional "${INSTALL_CONFIG}" install.tls_termination || true)"
+CLIENT_TLS_TERMINATION="$(printf '%s' "${CLIENT_TLS_TERMINATION}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+DIRECT_TARGET_CONNECT_IP="${CONNECT_IP}"
+if [[ -z "${DIRECT_TARGET_CONNECT_IP}" ]] && is_ipv4_literal "${CLIENT_RESOLVE_HOST}"; then
+  DIRECT_TARGET_CONNECT_IP="${CLIENT_CONNECT_IP}"
+fi
+PROBE_BASE_URL="$(verification_target_origin "${BASE_URL}" "${CLIENT_TLS_TERMINATION}" "${DIRECT_TARGET_CONNECT_IP}")"
+if [[ "${PROBE_BASE_URL}" != "${BASE_URL}" ]]; then
+  BASE_URL="${PROBE_BASE_URL}"
+  setup_client_connect_resolve "${BASE_URL}" "${CLIENT_CONNECT_IP}"
+fi
 if [[ ${#CLIENT_CURL_EXTRA[@]} -gt 0 ]]; then
   log "client verify: mapping ${CLIENT_RESOLVE_HOST} → ${CLIENT_CONNECT_IP} via curl --resolve (Mac may not use appliance landns)"
 fi
@@ -942,21 +953,28 @@ code_repo_dir="${APPLIANCE_CODE_DIR:-$(default_local_sibling_repo_dir "$(skill_r
 # already-resolved target IP; do not change ingress or authorization policy.
 PRODUCT_BASE_URL="$(config_get_optional "${INSTALL_CONFIG}" "install.public_origin" || true)"
 PRODUCT_BASE_URL="$(printf '%s' "${PRODUCT_BASE_URL}" | tr -d '[:space:]')"
+read_install_origins "${INSTALL_CONFIG}"
+PRODUCT_PROVIDER_ORIGIN="${PROVIDER_ORIGIN}"
+PRODUCT_OPERATOR_ORIGIN="${OPERATOR_ORIGIN}"
 if [[ -z "${PRODUCT_BASE_URL}" ]]; then
   PRODUCT_BASE_URL="$(derive_client_base_url_from_install "${INSTALL_CONFIG}" 2>/dev/null || printf '%s' "${BASE_URL}")"
 fi
-# With external TLS termination, a direct target connection reaches the web
-# entrypoint over HTTP. Preserve the configured public hostname as Host, but
-# use the origin transport exposed by the target regardless of whether the
-# console check itself uses an HTTPS IP URL.
-if [[ "${PRODUCT_BASE_URL}" == https://* && -n "${CLIENT_CONNECT_IP}" && "$(config_get_optional "${INSTALL_CONFIG}" "install.tls_termination" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')" == "cloudflare" ]]; then
-  PRODUCT_BASE_URL="http://${PRODUCT_BASE_URL#https://}"
-fi
+# Apply the same direct-listener mapping to console, public and audience probes.
+# Configured business origins are never changed or written back to config.
+PRODUCT_BASE_URL="$(verification_target_origin "${PRODUCT_BASE_URL}" "${CLIENT_TLS_TERMINATION}" "${DIRECT_TARGET_CONNECT_IP}")"
+PRODUCT_PROVIDER_ORIGIN="$(verification_target_origin "${PRODUCT_PROVIDER_ORIGIN}" "${CLIENT_TLS_TERMINATION}" "${DIRECT_TARGET_CONNECT_IP}")"
+PRODUCT_OPERATOR_ORIGIN="$(verification_target_origin "${PRODUCT_OPERATOR_ORIGIN}" "${CLIENT_TLS_TERMINATION}" "${DIRECT_TARGET_CONNECT_IP}")"
 log "running product API checks against ${PRODUCT_BASE_URL} (target IP: ${CLIENT_CONNECT_IP:-DNS})"
 product_args=(--code-dir "${code_repo_dir}" --run-dir "${RUN_DIR}" --base-url "${PRODUCT_BASE_URL}"
   --expected-profile "${APPLIANCE_PROFILE}" --insecure)
 if [[ -n "${CLIENT_CONNECT_IP}" ]]; then
   product_args+=(--connect-ip "${CLIENT_CONNECT_IP}")
+fi
+if [[ -n "${PRODUCT_PROVIDER_ORIGIN}" ]]; then
+  product_args+=(--provider-origin "${PRODUCT_PROVIDER_ORIGIN}")
+fi
+if [[ -n "${PRODUCT_OPERATOR_ORIGIN}" ]]; then
+  product_args+=(--operator-origin "${PRODUCT_OPERATOR_ORIGIN}")
 fi
 APPLIANCE_ACCESS_TOKEN="${TOKEN}" APPLIANCE_OPERATOR_TOKEN="${OPERATOR_TOKEN}" \
   python3 "${SCRIPT_DIR}/installed-api-checks.py" "${product_args[@]}"

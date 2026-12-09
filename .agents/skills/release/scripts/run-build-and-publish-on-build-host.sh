@@ -108,6 +108,8 @@ else
   fi
 fi
 ensure_release_run_dirs "${RUN_DIR}"
+# A fresh attempt cannot retain a prior successful build/reuse receipt.
+rm -f "${RUN_DIR}/metadata/build-publish.json" "${RUN_DIR}/metadata/stages-build-host.jsonl"
 
 REMOTE_BUILD_ROOT="$(resolve_build_publish_remote_build_root "${BUILD_PUBLISH_CONFIG}")"
 REMOTE_REPO_PATH="$(derive_remote_repo_path_from_build_root "${REMOTE_BUILD_ROOT}")"
@@ -208,6 +210,10 @@ remote_cmd+="bash $(shell_quote "${remote_worker}") \"\${args[@]}\""
 
 log "running build-and-publish.sh --local on ${BUILD_HOST} (env from devhost)"
 if ! run_ssh_logged "${BUILD_HOST}" "${worker_log}" "${remote_cmd}"; then
+  if ! python3 "${SCRIPT_DIR}/release_stage.py" \
+      "${RUN_DIR}/metadata/stages-build-host.jsonl" capture "${worker_log}" -; then
+    log "build-host stage evidence unavailable; preserving original worker failure"
+  fi
   fail "build/publish on ${BUILD_HOST} failed; see ${worker_log}"
 fi
 

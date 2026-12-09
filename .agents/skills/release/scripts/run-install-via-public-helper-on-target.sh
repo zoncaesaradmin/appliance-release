@@ -54,7 +54,8 @@ an EC2 target that cannot reach the LAN Artifact Server. Channel integration
 and local Cloudflare protected files
 are supplied through install.channel_integration_runtime_file and
 install.cloudflare_tunnel_token_file. The external callback edge is supplied
-through install.public_origin, install.channel_integration_origin, and
+through install.public_origin, install.provider_origin, install.operator_origin,
+install.channel_integration_origin, and
 install.tls_termination; these settings
 are copied or passed during finalization by the cluster coordinator. The target
 uses the coordinator-patched helper only to stage the bootstrap server; it
@@ -181,10 +182,7 @@ fi
 DNS_ZONE="$(config_get_optional "${INSTALL_CONFIG}" "install.dns_zone" || true)"
 DNS_ZONE="$(printf '%s' "${DNS_ZONE}" | tr -d '[:space:]')"
 [[ -n "${DNS_ZONE}" ]] || fail "install.dns_zone is required in install config"
-PUBLIC_ORIGIN="$(config_get_optional "${INSTALL_CONFIG}" "install.public_origin" || true)"
-PUBLIC_ORIGIN="$(printf '%s' "${PUBLIC_ORIGIN}" | tr -d '[:space:]')"
-CHANNEL_INTEGRATION_ORIGIN="$(config_get_optional "${INSTALL_CONFIG}" "install.channel_integration_origin" || true)"
-CHANNEL_INTEGRATION_ORIGIN="$(printf '%s' "${CHANNEL_INTEGRATION_ORIGIN}" | tr -d '[:space:]')"
+read_install_origins "${INSTALL_CONFIG}"
 TLS_TERMINATION="$(config_get_optional "${INSTALL_CONFIG}" "install.tls_termination" || true)"
 TLS_TERMINATION="$(printf '%s' "${TLS_TERMINATION}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
 AUTH_SERVICE_OTP_DELIVERY_MODE="$(config_get_optional "${INSTALL_CONFIG}" "install.auth_service_otp_delivery_mode" || true)"
@@ -215,12 +213,6 @@ if [[ -n "${GEO_SNAPSHOT_ENDPOINT}" || -n "${GEO_SNAPSHOT_BUCKET}" || -n "${GEO_
   [[ -n "${GEO_SNAPSHOT_CREDENTIALS_FILE}" ]] || fail "install.geo_snapshot.credentials_file is required when snapshots are enabled"
   [[ "${GEO_SNAPSHOT_CREDENTIALS_FILE}" == /* ]] || fail "install.geo_snapshot.credentials_file must be an absolute path on this devhost"
   [[ -f "${GEO_SNAPSHOT_CREDENTIALS_FILE}" ]] || fail "Geo snapshot credentials file not found: ${GEO_SNAPSHOT_CREDENTIALS_FILE}"
-fi
-if [[ -n "${PUBLIC_ORIGIN}" && ! "${PUBLIC_ORIGIN}" =~ ^https://[A-Za-z0-9][A-Za-z0-9.-]*$ ]]; then
-  fail "install.public_origin must be an HTTPS origin without a port or path"
-fi
-if [[ -n "${CHANNEL_INTEGRATION_ORIGIN}" && ! "${CHANNEL_INTEGRATION_ORIGIN}" =~ ^https://[A-Za-z0-9][A-Za-z0-9.-]*$ ]]; then
-  fail "install.channel_integration_origin must be an HTTPS origin without a port or path"
 fi
 if [[ -n "${TLS_TERMINATION}" && "${TLS_TERMINATION}" != "traefik" && "${TLS_TERMINATION}" != "cloudflare" ]]; then
   fail "install.tls_termination must be traefik or cloudflare"
@@ -394,6 +386,10 @@ fi
 if [[ -n "${PUBLIC_ORIGIN}" ]]; then
   log "public-origin=${PUBLIC_ORIGIN}"
 fi
+for audience in PROVIDER OPERATOR; do
+  origin_name="${audience}_ORIGIN"
+  [[ -z "${!origin_name}" ]] || log "$(printf %s "${audience}" | tr '[:upper:]' '[:lower:]')-origin=${!origin_name}"
+done
 if [[ -n "${CHANNEL_INTEGRATION_ORIGIN}" ]]; then
   log "channel-integration-origin=${CHANNEL_INTEGRATION_ORIGIN}"
 fi
@@ -887,6 +883,8 @@ image_pull_token_env=$(shell_quote "${IMAGE_PULL_TOKEN_ENV}")
 image_pull_tls_verify_env=$(shell_quote "${IMAGE_PULL_TLS_VERIFY_ENV}")
 auth_service_otp_delivery_mode=$(shell_quote "${AUTH_SERVICE_OTP_DELIVERY_MODE}")
 public_origin=$(shell_quote "${PUBLIC_ORIGIN}")
+provider_origin=$(shell_quote "${PROVIDER_ORIGIN}")
+operator_origin=$(shell_quote "${OPERATOR_ORIGIN}")
 channel_integration_origin=$(shell_quote "${CHANNEL_INTEGRATION_ORIGIN}")
 tls_termination=$(shell_quote "${TLS_TERMINATION}")
 tls_secret_name=$(shell_quote "${TLS_SECRET_NAME}")
@@ -924,6 +922,8 @@ fi
 
 chmod +x \"\${script_path}\"
 export PATCH_PUBLIC_ORIGIN=\"\${public_origin}\"
+export PATCH_PROVIDER_ORIGIN=\"\${provider_origin}\"
+export PATCH_OPERATOR_ORIGIN=\"\${operator_origin}\"
 export PATCH_CHANNEL_INTEGRATION_ORIGIN=\"\${channel_integration_origin}\"
 export PATCH_TLS_TERMINATION=\"\${tls_termination}\"
 export PATCH_TLS_SECRET_NAME=\"\${tls_secret_name}\"
@@ -971,6 +971,8 @@ import sys
     recovery_confirm,
 ) = sys.argv[1:25]
 public_origin = os.environ[\"PATCH_PUBLIC_ORIGIN\"]
+provider_origin = os.environ[\"PATCH_PROVIDER_ORIGIN\"]
+operator_origin = os.environ[\"PATCH_OPERATOR_ORIGIN\"]
 channel_integration_origin = os.environ[\"PATCH_CHANNEL_INTEGRATION_ORIGIN\"]
 tls_termination = os.environ[\"PATCH_TLS_TERMINATION\"]
 tls_secret_name = os.environ[\"PATCH_TLS_SECRET_NAME\"]
@@ -1014,6 +1016,8 @@ text = set_assign(text, \"CLUSTER_INIT\", cluster_init)
 text = set_assign(text, \"FORCE_ADOPT\", force_adopt)
 text = set_assign(text, \"AUTH_SERVICE_OTP_DELIVERY_MODE\", auth_service_otp_delivery_mode)
 text = set_assign(text, \"PUBLIC_ORIGIN\", public_origin)
+text = set_assign(text, \"PROVIDER_ORIGIN\", provider_origin)
+text = set_assign(text, \"OPERATOR_ORIGIN\", operator_origin)
 text = set_assign(text, \"CHANNEL_INTEGRATION_ORIGIN\", channel_integration_origin)
 text = set_assign(text, \"TLS_TERMINATION\", tls_termination)
 text = set_assign(text, \"TLS_SECRET_NAME\", tls_secret_name)
@@ -1069,6 +1073,8 @@ python3 - "${RUN_DIR}/metadata/install.json" \
   "${APPLIANCE_NAME}" \
   "${DNS_ZONE}" \
   "${PUBLIC_ORIGIN}" \
+  "${PROVIDER_ORIGIN}" \
+  "${OPERATOR_ORIGIN}" \
   "${CHANNEL_INTEGRATION_ORIGIN}" \
   "${TLS_TERMINATION}" \
   "${IMAGE_PULL_REGISTRY}" \
@@ -1100,6 +1106,8 @@ from pathlib import Path
     appliance_name,
     dns_zone,
     public_origin,
+    provider_origin,
+    operator_origin,
     channel_integration_origin,
     tls_termination,
     image_pull_registry,
@@ -1111,7 +1119,7 @@ from pathlib import Path
     force_application_refresh,
     clean_reinstall_discard_data,
     install_log,
-) = sys.argv[1:27]
+) = sys.argv[1:]
 
 payload = {
     "configPath": config_path,
@@ -1129,6 +1137,8 @@ payload = {
     "applianceName": appliance_name,
     "dnsZone": dns_zone,
     "publicOrigin": public_origin or None,
+    "providerOrigin": provider_origin or None,
+    "operatorOrigin": operator_origin or None,
     "channelIntegrationOrigin": channel_integration_origin or None,
     "tlsTermination": tls_termination or None,
     "imagePullRegistry": image_pull_registry or None,

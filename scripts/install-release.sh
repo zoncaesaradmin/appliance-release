@@ -37,6 +37,8 @@ Optional:
                                runner sets this from install.yaml.
   PUBLIC_ORIGIN                External HTTPS origin for application callbacks;
                                independent of the internal appliance identity.
+  PROVIDER_ORIGIN              Optional provider HTTPS origin; zonctl derives defaults.
+  OPERATOR_ORIGIN              Optional operator HTTPS origin; zonctl derives defaults.
   CHANNEL_INTEGRATION_ORIGIN   External HTTPS origin for channel webhooks;
                                defaults to PUBLIC_ORIGIN.
   TLS_TERMINATION              Public edge for channel integrations: traefik
@@ -110,6 +112,8 @@ CHANNEL_INTEGRATION_ORIGIN="${CHANNEL_INTEGRATION_ORIGIN:-}"
 AUTH_SERVICE_OTP_DELIVERY_MODE="${AUTH_SERVICE_OTP_DELIVERY_MODE:-}"
 CLOUDFLARE_TUNNEL_TOKEN_FILE="${CLOUDFLARE_TUNNEL_TOKEN_FILE:-}"
 PUBLIC_ORIGIN="${PUBLIC_ORIGIN:-}"
+PROVIDER_ORIGIN="${PROVIDER_ORIGIN:-}"
+OPERATOR_ORIGIN="${OPERATOR_ORIGIN:-}"
 TLS_TERMINATION="${TLS_TERMINATION:-}"
 TLS_CERT_FILE="${TLS_CERT_FILE:-}"
 TLS_KEY_FILE="${TLS_KEY_FILE:-}"
@@ -821,6 +825,12 @@ if [[ -n "${AUTH_SERVICE_OTP_DELIVERY_MODE}" ]]; then
 fi
 if [[ -n "${PUBLIC_ORIGIN}" ]]; then
   lifecycle_args+=(--public-origin "${PUBLIC_ORIGIN}")
+fi
+if [[ -n "${PROVIDER_ORIGIN}" ]]; then
+  lifecycle_args+=(--provider-origin "${PROVIDER_ORIGIN}")
+fi
+if [[ -n "${OPERATOR_ORIGIN}" ]]; then
+  lifecycle_args+=(--operator-origin "${OPERATOR_ORIGIN}")
 fi
 if [[ -n "${CHANNEL_INTEGRATION_ORIGIN}" ]]; then
   lifecycle_args+=(--channel-integration-origin "${CHANNEL_INTEGRATION_ORIGIN}")

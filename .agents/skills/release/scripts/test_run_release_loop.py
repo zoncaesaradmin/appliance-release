@@ -25,6 +25,7 @@ def run_case(failure_stage="dependency", verify_local=False) -> None:
         repos.mkdir()
         for name in ("appliance-release", "appliance-ctl", "appliance-code"):
             (repos / name).mkdir()
+        (repos / "appliance-code/Makefile").write_text('verify-api:\n\t@echo fixture-suite >> "$$SUITE_CALLS"\n')
 
         copied_script_dir = repos / "appliance-release" / ".agents/skills/release/scripts"
         copied_script_dir.mkdir(parents=True)
@@ -66,6 +67,7 @@ set -eu
 n=0; [[ -f "$RELEASE_COUNT" ]] && n=$(cat "$RELEASE_COUNT")
 n=$((n + 1)); printf '%s' "$n" > "$RELEASE_COUNT"
 printf '%s\\n' "$*" >> "$RUNNER_ARGS"
+printf '%s\\n' "${RELEASE_REUSE_BUILD_RUN_DIR:-}" >> "$REUSE_DIRS"
 mkdir -p "$RELEASE_RUN_DIR/metadata" "$RELEASE_RUN_DIR/artifacts/export"
 printf '{}\\n' > "$RELEASE_RUN_DIR/metadata/build-publish.json"
 echo "run-dir=$RELEASE_RUN_DIR"
@@ -121,6 +123,8 @@ echo release-success
             "HOME": str(home),
             "PATH": f"{fake_bin}:{os.environ['PATH']}",
             "FAILURE_STAGE": failure_stage,
+            "SUITE_CALLS": str(state / "suite.calls"),
+            "REUSE_DIRS": str(state / "reuse.dirs"),
         }
         verification_failure = failure_stage in ("targetVerify", "clientVerify")
         install_flag = "--clean-reinstall-discard-data" if verification_failure else "--force-application-refresh"
@@ -150,9 +154,14 @@ echo release-success
         )
         assert all(("--verify-local" in line) == verify_local for line in runner_args.read_text().splitlines())
         assert len(commit_log.read_text(encoding="utf-8").splitlines()) == int(attempts)
+        suite_calls = state / "suite.calls"
+        assert (len(suite_calls.read_text().splitlines()) if suite_calls.exists() else 0) == (int(attempts) if verify_local else 0)
         assert seeded.exists() == (failure_stage == "dependency")
         if failure_stage == "install":
             assert "same signed bundle" in result.stdout
+            reuse_dirs = (state / "reuse.dirs").read_text().splitlines()
+            assert reuse_dirs[0] == ""
+            assert reuse_dirs[1].endswith("attempt-1/release-run"), reuse_dirs
 
 
 def test_install_retry_reuses_build_artifacts() -> None:

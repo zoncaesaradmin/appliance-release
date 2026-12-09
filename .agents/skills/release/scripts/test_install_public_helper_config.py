@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import os
+import json
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -14,6 +16,72 @@ INSTALL_HELPER = (
     SCRIPT_DIR.parents[3] / "scripts" / "install-release.sh"
 )
 RUN_INSTALL = SCRIPT_DIR / "run-install-via-public-helper-on-target.sh"
+
+
+def test_origin_config_validation_and_lifecycle_arguments() -> None:
+    text = INSTALL_HELPER.read_text()
+    # Execute the real shared origin argument block used by all lifecycle modes.
+    block = text[text.index('if [[ -n "${PUBLIC_ORIGIN}" ]]; then'):
+                 text.index('if [[ -n "${TLS_TERMINATION}" ]]; then')]
+    cases = ({}, {"public_origin": "https://app.example.test:7443",
+                  "provider_origin": "https://partners.example.test:8443",
+                  "operator_origin": "https://staff.example.test:9443",
+                  "channel_integration_origin": "https://events.example.test:10443"},
+             {"public_origin": "https://192.0.2.10", "provider_origin": "", "operator_origin": ""})
+    for origins in cases:
+        with tempfile.TemporaryDirectory() as raw:
+            config = Path(raw) / "config.json"
+            config.write_text(json.dumps({"install": origins}))
+            result = _bash(f'source "{COMMON_SH}"; read_install_origins "$ORIGIN_CONFIG"; '
+                           'lifecycle_args=(fixture);\n' + block + '\nprintf "%s\\0" "${lifecycle_args[@]}"',
+                           {"ORIGIN_CONFIG": str(config)})
+            assert result.returncode == 0, result.stderr
+            args = [value for value in result.stdout.split("\0") if value][1:]
+            expected = []
+            for key in ("public_origin", "provider_origin", "operator_origin", "channel_integration_origin"):
+                if origins.get(key):
+                    expected += ["--" + key.replace("_", "-"), origins[key]]
+            assert args == expected, (args, expected)
+    for operation in ("stage_args=(cluster-server-stage", "finalize_args=(cluster-finalize", "upgrade_args=(upgrade"):
+        assert operation + ' "${lifecycle_args[@]}"' in text
+    for bad in ("http://staff.example.test", "https://staff.example.test:0", "https://staff.example.test:65536",
+                "https://name:password@staff.example.test", "https://staff.example.test/path",
+                "https://staff.example.test?query", "https://staff.example.test#fragment", "https://bad name.test"):
+        with tempfile.TemporaryDirectory() as raw:
+            config = Path(raw) / "config.json"
+            config.write_text(json.dumps({"install": {"operator_origin": bad}}))
+            result = _bash(f'source "{COMMON_SH}"; read_install_origins "$ORIGIN_CONFIG"',
+                           {"ORIGIN_CONFIG": str(config)})
+            assert result.returncode != 0, bad
+            assert "install.operator_origin" in result.stderr
+
+
+def test_real_target_patcher_preserves_audience_origins_and_metadata() -> None:
+    text = RUN_INSTALL.read_text()
+    # Extract the actual Python payload from the outer double-quoted shell
+    # command, applying exactly its shell backslash unescaping rules.
+    start = text.index("from pathlib import Path\nimport json\nimport os\nimport re\nimport sys\n")
+    patcher = text[start:text.index("\nPY\n", start)]
+    patcher = re.sub(r'\\([$`"\\\n])', lambda match: match[1], patcher)
+    names = re.findall(r'os.environ\["(PATCH_[A-Z_]+)"\]', patcher)
+    with tempfile.TemporaryDirectory() as raw:
+        helper = Path(raw) / "helper.sh"
+        helper.write_text('PUBLIC_ORIGIN=""\nPROVIDER_ORIGIN=""\nOPERATOR_ORIGIN=""\n')
+        env = {**os.environ, **dict.fromkeys(names, "")}
+        env.update(PATCH_PUBLIC_ORIGIN="https://app.fixture.test:7443",
+                   PATCH_PROVIDER_ORIGIN="https://partners.fixture.test:8443",
+                   PATCH_OPERATOR_ORIGIN="https://staff.fixture.test:9443")
+        result = subprocess.run(["python3", "-", str(helper), *([""] * 21)],
+                                input=patcher, env=env, capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
+        body = helper.read_text()
+        for name in ("PUBLIC_ORIGIN", "PROVIDER_ORIGIN", "OPERATOR_ORIGIN"):
+            assert f'{name}="{env["PATCH_" + name]}"' in body
+    join = (SCRIPT_DIR / "join-cluster-nodes-from-devhost.sh").read_text()
+    for name in ("PROVIDER_ORIGIN", "OPERATOR_ORIGIN"):
+        assert f'{name} "${{{name}}}"' in join
+    assert '"providerOrigin": provider_origin or None' in text
+    assert '"operatorOrigin": operator_origin or None' in text
 
 
 def _bash(script: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
@@ -348,7 +416,7 @@ def test_run_install_patches_image_pull_and_dns() -> None:
     assert 'set_assign(text, \\"EXTRA_TLS_SANS\\"' in text
     assert 'set_assign(text, \\"OUT_DIR\\"' in text
     # The install metadata writer records the operation and both release IDs.
-    assert ") = sys.argv[1:27]" in text
+    assert ") = sys.argv[1:]" in text
 
 
 def test_existing_install_requires_qualified_migration() -> None:
@@ -468,6 +536,8 @@ def test_helper_patch_assign_roundtrip() -> None:
 
 
 def main() -> None:
+    test_origin_config_validation_and_lifecycle_arguments()
+    test_real_target_patcher_preserves_audience_origins_and_metadata()
     test_resolve_install_image_pull_registry_disabled()
     test_resolve_install_image_pull_registry_from_env()
     test_reject_literal_image_pull_registry()

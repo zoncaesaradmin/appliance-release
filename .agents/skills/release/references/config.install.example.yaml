@@ -66,6 +66,13 @@ install:
   # public HTTPS and the channel webhook uses Traefik's HTTP entrypoint.
   # Required when application-core enables channel-integrations.
   # public_origin: https://local-app.zonited.com
+  # Optional audience overrides, also preserved for refresh/upgrade. Empty
+  # values let zonctl resolve defaults from public_origin. For a LAN/IP or
+  # default appliance FQDN, audiences share the public origin and use explicit
+  # /provider/login and /operator/login paths. Public DNS may use separate hosts.
+  # HTTPS origins support explicit ports; no credentials, query or fragment.
+  # provider_origin: https://partners.example.test:8443
+  # operator_origin: https://staff.example.test:8443
   # channel_integration_origin: https://local-channels.zonited.com
   # tls_termination: cloudflare
 

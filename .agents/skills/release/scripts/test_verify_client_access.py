@@ -9,6 +9,8 @@ import subprocess
 import tempfile
 import threading
 import base64
+import shutil
+import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -17,6 +19,106 @@ from test_installed_api_checks import product_fixture
 
 ROOT = Path(__file__).resolve().parents[4]
 SCRIPT = ROOT / ".agents" / "skills" / "release" / "scripts" / "verify-client-access.sh"
+
+
+def test_direct_origin_policy_preserves_internal_ports_only() -> None:
+    for origin, termination, ip, expected in (
+        ("https://public.fixture.test:8443", "cloudflare", "127.0.0.1", "http://public.fixture.test"),
+        ("https://partners.fixture.test:9443", "cloudflare", "127.0.0.1", "http://partners.fixture.test"),
+        ("https://staff.fixture.test:10443", "cloudflare", "127.0.0.1", "http://staff.fixture.test"),
+        ("HTTPS://Partners.Example.Test:9443/", "cloudflare", "127.0.0.1", "http://partners.example.test/"),
+        (" HTTPS://Partners.Example.Test:9443/ ", "cloudflare", "127.0.0.1", "http://partners.example.test/"),
+        ("https://127.0.0.1:8443", "cloudflare", "127.0.0.1", "http://127.0.0.1"),
+        ("https://[::1]:8443", "cloudflare", "::1", "http://[::1]"),
+        ("http://127.0.0.1:8080", "cloudflare", "127.0.0.1", "http://127.0.0.1:8080"),
+        ("https://staff.fixture.test:9443", "traefik", "127.0.0.1", "https://staff.fixture.test:9443"),
+        ("https://staff.fixture.test:9443", "cloudflare", "", "https://staff.fixture.test:9443"),
+    ):
+        result = subprocess.run(["bash", "-c", 'source "$1"; verification_target_origin "$2" "$3" "$4"',
+                                 "fixture", str(SCRIPT.with_name("common.sh")), origin, termination, ip],
+                                capture_output=True, text=True)
+        assert result.returncode == 0 and result.stdout.strip() == expected, (origin, result.stdout, result.stderr)
+
+
+def test_cloudflare_edge_ports_map_all_probes_to_direct_http() -> None:
+    class DirectHandler(FakeApplianceHandler):
+        def do_GET(self):
+            assert self.headers["Host"] == "console.fixture.test", self.headers["Host"]
+            super().do_GET()
+
+        def do_POST(self):
+            assert self.headers["Host"] == "console.fixture.test", self.headers["Host"]
+            super().do_POST()
+
+    with tempfile.TemporaryDirectory(prefix="cloudflare-direct-ports-") as raw:
+        root = Path(raw)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), DirectHandler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            run = root / "run"
+            settings = product_fixture(root, run)
+            config = root / "install.json"
+            config.write_text(json.dumps({"install": {
+                "appliance_profile": "core", "tls_termination": "cloudflare", "bootstrap_operator_username": "operator",
+                "public_origin": "https://customer.fixture.test:8443",
+                "provider_origin": "https://partners.fixture.test:9443",
+                "operator_origin": "https://staff.fixture.test:10443"},
+                "client_verification": {"base_url": "https://console.fixture.test:7443", "connect_ip": "127.0.0.1"}}))
+            original_config = config.read_text()
+            tools = root / "bin"
+            tools.mkdir()
+            # Test-only dial redirection to an ephemeral listener. The script
+            # must first select HTTP/default 80; preserving any edge port fails
+            # these assertions before the fixture can redirect the socket.
+            curl = tools / "curl"
+            curl.write_text(f'''#!{sys.executable}
+import json, os, pathlib, subprocess, sys
+from urllib.parse import urlsplit
+args = sys.argv[1:]
+url = urlsplit(args[-1])
+assert url.scheme == "http" and url.hostname == "console.fixture.test" and url.port is None, args[-1]
+assert "console.fixture.test:80:127.0.0.1" in args
+with pathlib.Path(os.environ["PROBE_LOG"]).open("a") as out: out.write(json.dumps(args[-1]) + "\\n")
+raise SystemExit(subprocess.call([{shutil.which('curl')!r}, "--noproxy", "*", "--connect-to",
+    "console.fixture.test:80:127.0.0.1:" + os.environ["FIXTURE_PORT"], *args]))
+''')
+            curl.chmod(0o755)
+            python = tools / "python3"
+            python.write_text(f'''#!{sys.executable}
+import json, os, pathlib, sys
+args = sys.argv[1:]
+if args and pathlib.Path(args[0]).name == "verify-artifact-access.py":
+    assert args[args.index("--base-url") + 1] == "http://console.fixture.test"
+    run = pathlib.Path(args[args.index("--run-dir") + 1])
+    (run / "metadata/artifact-client-verify.json").write_text(json.dumps({{"status":"passed","enabled":False}}))
+    pathlib.Path(os.environ["ARTIFACT_PROBE_SEEN"]).touch()
+    raise SystemExit(0)
+os.execv({sys.executable!r}, [{sys.executable!r}, *args])
+''')
+            python.chmod(0o755)
+            env = {**os.environ, **settings, "PATH": f"{tools}:{settings['PATH']}", "HOME": str(root),
+                   "FIXTURE_PORT": str(server.server_port), "PROBE_LOG": str(root / "probes.jsonl"),
+                   "ARTIFACT_PROBE_SEEN": str(root / "artifact-seen"),
+                   "APPLIANCE_FIRST_ADMIN_PASSWORD": "fixture-password", "APPLIANCE_FIRST_OPERATOR_PASSWORD": "fixture-operator-password",
+                   "PRODUCT_EXPECT_BASE_URL": "http://customer.fixture.test",
+                   "PRODUCT_EXPECT_PROVIDER_ORIGIN": "http://partners.fixture.test",
+                   "PRODUCT_EXPECT_OPERATOR_ORIGIN": "http://staff.fixture.test"}
+            result = subprocess.run(["bash", str(SCRIPT), "--config", str(config), "--run-dir", str(run)],
+                                    env=env, capture_output=True, text=True, timeout=30)
+            assert result.returncode == 0, result.stderr + result.stdout
+            probes = [json.loads(line) for line in (root / "probes.jsonl").read_text().splitlines()]
+            assert "http://console.fixture.test/api/v1/auth/login" in probes
+            assert "http://console.fixture.test/api/v1/auth/session" in probes
+            assert "http://console.fixture.test/api/v1/operator/auth/login" in probes
+            assert (root / "artifact-seen").exists()
+            evidence = json.loads((run / "metadata/installed-api.json").read_text())
+            assert evidence["baseUrl"] == "http://customer.fixture.test"
+            assert evidence["providerOrigin"] == "http://partners.fixture.test"
+            assert evidence["operatorOrigin"] == "http://staff.fixture.test"
+            assert config.read_text() == original_config
+        finally:
+            server.shutdown()
+            server.server_close()
 
 
 def fake_jwt(payload: dict) -> str:
@@ -466,7 +568,7 @@ def test_verify_client_access_prefers_bootstrap_admin_username() -> None:
 
 
 def test_optional_bootstrap_verification_scopes() -> None:
-    origin_cases = ("public-origin", "derived-origin", "cloudflare-origin", "cloudflare-fallback")
+    origin_cases = ("public-origin", "derived-origin", "cloudflare-origin", "cloudflare-fallback", "audience-origins", "cloudflare-audiences")
     console_cases = ("console-only", *origin_cases)
     for case in ("no-accounts", "console-only", "operator-only", *origin_cases, "public-failure", "invalid-operator", "required-admin", "required-operator"):
         with tempfile.TemporaryDirectory(prefix="optional-bootstrap-checks-") as tmp_dir:
@@ -483,6 +585,12 @@ def test_optional_bootstrap_verification_scopes() -> None:
                     config["install"]["public_origin"] = "https://application.fixture.test"
                 if case in ("cloudflare-origin", "cloudflare-fallback"):
                     config["install"]["tls_termination"] = "cloudflare"
+                if case in ("audience-origins", "cloudflare-audiences"):
+                    config["install"].update(public_origin="https://customer.fixture.test",
+                                             provider_origin="https://partners.fixture.test:8443",
+                                             operator_origin="https://staff.fixture.test:9443")
+                    if case == "cloudflare-audiences":
+                        config["install"]["tls_termination"] = "cloudflare"
                 if case == "derived-origin":
                     config["install"].update(appliance_name="fixture-appliance", dns_zone="fixture.test")
                 config_path.write_text(json.dumps(config))
@@ -499,6 +607,11 @@ def test_optional_bootstrap_verification_scopes() -> None:
                     env["PRODUCT_EXPECT_BASE_URL"] = "http://application.fixture.test"
                 if case == "cloudflare-fallback":
                     env["PRODUCT_EXPECT_BASE_URL"] = config["client_verification"]["base_url"]
+                if case in ("audience-origins", "cloudflare-audiences"):
+                    scheme = "http" if case == "cloudflare-audiences" else "https"
+                    env["PRODUCT_EXPECT_BASE_URL"] = f"{scheme}://customer.fixture.test"
+                    env["PRODUCT_EXPECT_PROVIDER_ORIGIN"] = f"{scheme}://partners.fixture.test" + ("" if case == "cloudflare-audiences" else ":8443")
+                    env["PRODUCT_EXPECT_OPERATOR_ORIGIN"] = f"{scheme}://staff.fixture.test" + ("" if case == "cloudflare-audiences" else ":9443")
                 if case in ("operator-only", "invalid-operator"):
                     env["APPLIANCE_FIRST_OPERATOR_PASSWORD"] = "operator-password"
                     env["PRODUCT_EXPECT_OPERATOR_TOKEN"] = "true"
@@ -637,6 +750,8 @@ def test_login_failure_headers_are_always_redacted() -> None:
 
 
 if __name__ == "__main__":
+    test_direct_origin_policy_preserves_internal_ports_only()
+    test_cloudflare_edge_ports_map_all_probes_to_direct_http()
     test_positive_artifact_access_is_verified()
     test_artifact_access_reports_html_v2_misroute()
     test_disabled_artifact_access_rejects_ui_catchall_html()

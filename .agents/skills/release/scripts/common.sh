@@ -25,14 +25,108 @@ verify_local_if_requested() {
   fi
   local verification_log="${run_dir}/logs/local-verification.log"
   mkdir -p "${run_dir}/logs"
+  # The loop verifies before its commit/push step. Its child still receives
+  # --verify-local, but consumes that attempt's completed result exactly once.
+  # This internal handoff is never consulted on the default deployment path.
+  if [[ -n "${RELEASE_VERIFIED_LOCAL_RUN_DIR:-}" ]]; then
+    python3 - "${RELEASE_VERIFIED_LOCAL_RUN_DIR}" "${code_dir}" <<'PY'
+import json
+from pathlib import Path
+import sys
+run, code = map(Path, sys.argv[1:])
+evidence = json.loads((run / "metadata/local-verification.json").read_text())
+if evidence != {"status": "passed", "codeDir": str(code.resolve())}:
+    raise SystemExit("invalid local verification handoff")
+PY
+    cp "${RELEASE_VERIFIED_LOCAL_RUN_DIR}/logs/local-verification.log" "${verification_log}"
+    log "local verification passed before commit/push for this attempt; log: ${verification_log}"
+    return 0
+  fi
   log "running local tests and coverage (make verify-api); log: ${verification_log}"
+  # Clear a previous completion before rerunning an explicitly requested suite.
+  rm -f "${run_dir}/metadata/local-verification.json"
   make -C "${code_dir}" verify-api >"${verification_log}" 2>&1 \
     || fail "local verification failed; inspect ${verification_log}"
+  mkdir -p "${run_dir}/metadata"
+  python3 - "${run_dir}" "${code_dir}" <<'PY'
+import json
+from pathlib import Path
+import sys
+run, code = map(Path, sys.argv[1:])
+(run / "metadata/local-verification.json").write_text(json.dumps(
+    {"status": "passed", "codeDir": str(code.resolve())}) + "\n")
+PY
 }
 
 require_cmd() {
   local cmd="$1"
   command -v "${cmd}" >/dev/null 2>&1 || fail "required command not found on PATH: ${cmd}"
+}
+
+# Forward raw install-time origins. Only zonctl resolves audience defaults;
+# release validates syntax early so invalid config cannot start remote work.
+read_install_origins() {
+  local config_path="$1"
+  PUBLIC_ORIGIN="$(config_get_optional "${config_path}" install.public_origin || true)"
+  PROVIDER_ORIGIN="$(config_get_optional "${config_path}" install.provider_origin || true)"
+  OPERATOR_ORIGIN="$(config_get_optional "${config_path}" install.operator_origin || true)"
+  CHANNEL_INTEGRATION_ORIGIN="$(config_get_optional "${config_path}" install.channel_integration_origin || true)"
+  python3 - "${PUBLIC_ORIGIN}" "${PROVIDER_ORIGIN}" "${OPERATOR_ORIGIN}" "${CHANNEL_INTEGRATION_ORIGIN}" <<'PY'
+import ipaddress
+import re
+import sys
+from urllib.parse import urlsplit
+for key, raw in zip(("public_origin", "provider_origin", "operator_origin", "channel_integration_origin"), sys.argv[1:]):
+    value = raw.strip()
+    if not value:
+        continue
+    try:
+        u = urlsplit(value)
+        host = u.hostname or ""
+        valid = (u.scheme == "https" and host and not u.username and not u.password
+                 and "@" not in u.netloc and u.path in ("", "/") and "?" not in value
+                 and "#" not in value and not any(c.isspace() for c in value)
+                 and not u.netloc.endswith(":") and (u.port is None or 1 <= u.port <= 65535))
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            host = host.rstrip(".")
+            valid = valid and len(host) <= 253 and all(
+                re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", part)
+                for part in host.split("."))
+        if not valid:
+            raise ValueError()
+    except ValueError:
+        raise SystemExit(f"install.{key} must be an HTTPS origin with an optional valid port and no credentials, path, query or fragment")
+PY
+}
+
+# Probe-only transport mapping. An explicit HTTP URL already names the direct
+# listener and keeps its port. Cloudflare HTTPS ports belong to the external
+# edge; direct target probes use Traefik's HTTP listener (port 80).
+verification_target_origin() {
+  local origin="$1" termination="$2" connect_ip="$3"
+  if [[ "${termination}" != cloudflare || -z "${connect_ip}" || -z "${origin}" ]]; then
+    printf '%s\n' "${origin}"
+    return
+  fi
+  python3 - "${origin}" <<'PY'
+from urllib.parse import urlsplit, urlunsplit
+import sys
+raw = sys.argv[1].strip()
+origin = urlsplit(raw)
+host = origin.hostname
+if (not host or origin.scheme not in {"http", "https"} or "@" in origin.netloc
+        or origin.path not in {"", "/"} or "?" in raw or "#" in raw
+        or any(c.isspace() for c in raw) or origin.netloc.endswith(":")
+        or (origin.port is not None and not 1 <= origin.port <= 65535)):
+    raise SystemExit("invalid direct verification origin")
+if ":" in host:
+    host = "[" + host + "]"
+if origin.scheme == "http" and origin.port is not None:
+    host += ":" + str(origin.port)
+print(urlunsplit(("http", host, origin.path, "", "")))
+PY
 }
 
 resolve_secret() {

@@ -8,6 +8,8 @@ from pathlib import Path
 import sys
 from typing import Optional
 
+from release_stage import read_stages
+
 
 def read_json(path: Path) -> Optional[dict]:
     if not path.is_file():
@@ -68,6 +70,7 @@ def summarize_install(install: Optional[dict], run_dir: Path, skipped: bool) -> 
             "applianceProfile": install.get("applianceProfile"),
             "bundleDir": install.get("bundleDir"),
             "installMode": install.get("installMode"),
+            "origins": {key: install.get(key) for key in ("publicOrigin", "providerOrigin", "operatorOrigin", "channelIntegrationOrigin")},
             "log": rel(install.get("log"), run_dir),
             "exitCode": install.get("exitCode"),
         }
@@ -173,6 +176,19 @@ def write_markdown(path: Path, report: dict) -> None:
         lines.extend(["", "## Warnings"])
         for warning in warnings:
             lines.append(f"- {warning}")
+    if report.get("stageTimings"):
+        lines.extend(["", "## Stage timing and reuse", "",
+                      "| Scope | Stage | Status | Seconds | Reason |",
+                      "| --- | --- | --- | ---: | --- |"])
+        for stage in report["stageTimings"]:
+            elapsed = stage.get("elapsedSeconds")
+            seconds = f"{elapsed:.3f}" if elapsed is not None else "pending"
+            lines.append(f"| {stage['scope']} | {stage['name']} | {stage['status']} | {seconds} | {stage['reason']} |")
+        recovery = [stage for stage in report["stageTimings"] if stage.get("recoveryState")]
+        if recovery:
+            lines.extend(["", "## Recovery state", ""])
+            for stage in recovery:
+                lines.append(f"- `{stage['scope']}/{stage['name']}`: `{stage['recoveryState']}`")
     lines.append("")
     path.write_text("\n".join(lines), encoding="utf-8")
 
@@ -254,12 +270,33 @@ def main() -> int:
             "clientVerify": summarize_client_verify(client_verify, client_skipped),
         },
     }
+    report["stageTimings"] = [
+        {key: value for key, value in dict(stage, scope=journal.stem.removeprefix("stages-")).items()
+         if key not in {"id", "startedMonotonic"}}
+        for journal in sorted(metadata_dir.glob("stages-*.jsonl"))
+        for stage in read_stages(journal)
+    ]
+    if not (metadata_dir / "stages-build-host.jsonl").is_file():
+        report["stageTimings"].extend(
+            {key: value for key, value in dict(stage, scope="build-host").items()
+             if key not in {"id", "startedMonotonic"}}
+            for stage in (build or {}).get("stageTimings", [])
+        )
+    # Optional evidence: older runs need no local test receipt. A recorded
+    # failure/incomplete stage, however, must never look like a successful run.
+    if any(stage["status"] in {"failed", "running"} for stage in report["stageTimings"]):
+        report["wrapperStatus"] = "failed"
     installed = read_json(metadata_dir / "installed-api.json")
     report["steps"]["installedAPI"] = {
         "status": (installed or {}).get("status", "missing" if not install_skipped else "skipped"),
         "sourceRevision": (installed or {}).get("sourceRevision"),
         "contractSHA256": (installed or {}).get("contractSHA256"),
         "runtimeCommit": (installed or {}).get("runtimeCommit"),
+        "baseUrl": (installed or {}).get("baseUrl"),
+        "providerOrigin": (installed or {}).get("providerOrigin"),
+        "operatorOrigin": (installed or {}).get("operatorOrigin"),
+        "resolvedProviderOrigin": (installed or {}).get("resolvedProviderOrigin"),
+        "resolvedOperatorOrigin": (installed or {}).get("resolvedOperatorOrigin"),
         "checks": (installed or {}).get("checks", []),
         "unrunChecks": (installed or {}).get("unrunChecks", []),
     }

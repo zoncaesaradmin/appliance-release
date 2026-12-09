@@ -113,12 +113,18 @@ run_release() {
   # helper runs `make clean` in every checkout before each retry, and those
   # clean targets intentionally remove repository-local .run directories.
   local attempt_run_dir="${RUN_DIR}/attempt-${ATTEMPT}/release-run"
+  local verified_local_run_dir=""
+  if bool_true "$VERIFY_LOCAL"; then
+    verified_local_run_dir="${RUN_DIR}/attempt-${ATTEMPT}"
+  fi
   if [[ -n "${REUSE_BUILD_RUN_DIR:-}" ]]; then
     RELEASE_RUN_DIR="${attempt_run_dir}" \
+      RELEASE_VERIFIED_LOCAL_RUN_DIR="${verified_local_run_dir}" \
       RELEASE_REUSE_BUILD_RUN_DIR="${REUSE_BUILD_RUN_DIR}" \
       run_logged "$log_path" bash "$RELEASE_RUNNER" "${args[@]}"
   else
     RELEASE_RUN_DIR="${attempt_run_dir}" \
+      RELEASE_VERIFIED_LOCAL_RUN_DIR="${verified_local_run_dir}" \
       run_logged "$log_path" bash "$RELEASE_RUNNER" "${args[@]}"
   fi
 }
@@ -297,6 +303,15 @@ EOF
 for ((ATTEMPT=1; ATTEMPT<=MAX_ATTEMPTS; ATTEMPT++)); do
   ATTEMPT_DIR="$RUN_DIR/attempt-$ATTEMPT"
   mkdir -p "$ATTEMPT_DIR"
+  # Fail before commit/push, SSH, dependency seeding or installation. Keep
+  # this attempt's log outside checkouts cleaned by the commit helper.
+  code_repo_dir="${APPLIANCE_CODE_DIR:-$REPO_ROOT/appliance-code}"
+  if bool_true "$VERIFY_LOCAL"; then
+    if ! (verify_local_if_requested true "$code_repo_dir" "$ATTEMPT_DIR"); then
+      echo "attempt=$ATTEMPT stage=localVerification status=failed" >"$ATTEMPT_DIR/status"
+      die "local verification failed before commit/push; inspect $ATTEMPT_DIR/logs/local-verification.log"
+    fi
+  fi
   log "attempt $ATTEMPT/$MAX_ATTEMPTS: commit and push"
   if ! run_commit "$ATTEMPT_DIR/commit.log"; then
     echo "attempt=$ATTEMPT stage=commit status=failed" >"$ATTEMPT_DIR/status"
