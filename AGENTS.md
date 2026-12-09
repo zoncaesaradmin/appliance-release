@@ -1,5 +1,48 @@
 # Zon Platform Installer Invariants
 
+## Project Context
+
+This repository is one part of the Zon Appliance / Zonited platform. Read
+`PROJECT.md` in this repository before making cross-repository changes. The
+three repositories are one product:
+
+- `appliance-code` owns product services, UI, OpenAPI, catalogs and charts.
+- `appliance-ctl` owns `zonctl`, signed-bundle validation, K3s/Helm lifecycle,
+  storage, secrets, health and diagnostics.
+- `appliance-release` owns build/publish orchestration, signed offline bundle
+  assembly and end-to-end release verification.
+
+The current functional boundaries are intentional and must be preserved:
+
+- The bootstrap appliance administrator is a console administrator, not an
+  operator staff member. Initialization creates one persisted
+  `default-operator-account`; bootstrap operator credentials create a human
+  operator user linked to that account. Multiple operator staff users may
+  share the account. General appliance users remain supported separately.
+- `provider-svc` owns provider profiles, provider staff and platform business
+  tools. `offering-svc` owns the platform offering catalog, operator offering
+  availability, provider participation and approval history. There is no
+  separate operator service at present; the control plane/operator boundary
+  fronts operator APIs and delegates offering work to `offering-svc`.
+- Provider profile completion needs no approval. Provider offering requests are
+  auto-approved and enabled by default for now, while manual approval,
+  rejection, resubmission and history remain supported. Business tools are
+  platform-owned and independent of operator offering availability.
+- No water-can business logic is part of the foundation. Future applications
+  must integrate through explicit APIs or isolated modules and own their own
+  rules, data and UI.
+- Appliance, operator, provider and customer sessions are separate audiences.
+  Hostname routing selects an entrypoint but never grants authorization.
+  APIs authorize independently. `/api` routing uses stable service/domain
+  prefixes, not endpoint-suffix special cases.
+- OpenAPI sources are domain-categorized with shared definitions. Generated
+  contracts are product artifacts and must remain synchronized with handlers,
+  route ownership, clients and tests.
+
+Deployment runs installed checks by default but local API tests/coverage only
+when `--verify-local` is explicitly supplied. Do not make local verification
+automatic in the normal release loop.
+
 ## Issue Resolution Preference
 
 - When investigating a user-reported issue, fix confirmed in-scope defects and verify the fix without asking for permission to proceed. Continue to respect the real setup guardrail and other explicit scope and safety constraints below.

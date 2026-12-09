@@ -1,0 +1,71 @@
+# Zon Appliance / Zonited Project Context
+
+This repository is part of one product implemented across three repositories:
+
+| Repository | Responsibility |
+| --- | --- |
+| `appliance-code` | Product services, UI, APIs, OpenAPI, catalogs and Helm charts |
+| `appliance-ctl` | `zonctl`, signed-bundle validation, K3s/Helm lifecycle, storage and diagnostics |
+| `appliance-release` | Build/publish orchestration, signed offline bundle assembly and release verification |
+
+The handoff is:
+
+```text
+appliance-code → release-input → appliance-release signed bundle → appliance-ctl target install
+```
+
+## Functional model
+
+- The bootstrap appliance administrator is a console administrator, not an
+  operator staff member.
+- Initialization creates one persisted `default-operator-account`.
+- Bootstrap operator credentials create a human operator user linked to that
+  account. Multiple operator staff users can share the account.
+- Ordinary appliance users remain supported separately.
+- `provider-svc` owns provider profiles, provider staff and platform business
+  tools. `offering-svc` owns offering definitions, operator availability,
+  provider participation and approval history.
+- Provider profile completion needs no approval. Offering participation is
+  auto-approved and enabled by default for the current stage; manual approval
+  and history remain supported.
+- Business tools are platform-wide and independent of operator offerings.
+- The foundation contains no water-can business logic. Future applications use
+  explicit APIs or isolated modules and own their own rules, data and UI.
+- Console, operator, provider and customer sessions are separate audiences.
+  Hostnames select entrypoints but never grant authorization.
+
+## API and UI rules
+
+- OpenAPI is the stable product boundary for UI, clients and services.
+- Domain OpenAPI sources live under `appliance-code/docs/openapi/source/` and
+  share definitions through `source/shared.yaml`.
+- API routing uses stable service/domain prefixes, not endpoint-suffix
+  exceptions.
+- UI mutations refresh only the affected card/resource or bounded collection;
+  avoid full-page reloads and redundant fetches.
+- Console UI keeps the appliance palette. Operator, provider and customer
+  application UI uses the Zonited brand palette.
+
+## Release and verification rules
+
+- The production package is a signed, pinned, air-gapped bundle.
+- Target installation and runtime must not require public internet access.
+- Product artifacts, release packaging and `zonctl` must be changed as one
+  producer/consumer chain when a shared contract changes.
+- `make verify` is required in every edited repository.
+- Local API tests and coverage are separate from deployment and run only when
+  `--verify-local` is explicitly supplied. Installed health/API checks remain
+  part of the release loop.
+- Fresh factory-reset installation is the development data baseline. Do not
+  add historical application-data migration work unless explicitly requested.
+- Do not run real target/build-host release commands unless the user explicitly
+  authorizes the exact run in the current chat.
+
+## Change checklist
+
+1. Identify the owning service/module and every producer/consumer.
+2. Update the API contract, implementation, route mapping, client and tests
+   together when an API changes.
+3. Walk product source → release-input → signed bundle → `zonctl` preload →
+   Helm values → running service → API/UI verification for packaging changes.
+4. Review the complete diff for unrelated changes before handoff.
