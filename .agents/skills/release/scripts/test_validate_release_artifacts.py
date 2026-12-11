@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Local tests for validate-release-artifacts.py."""
 
+import hashlib
+import json
+from pathlib import Path
+import shutil
 import subprocess
 import tempfile
-from pathlib import Path
-import json
 
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -756,7 +758,62 @@ def test_storage_network_pack_is_independent_of_optional_packs() -> None:
             raise AssertionError("storage-network accepted missing CoreDNS")
 
 
+def test_stack_packs_require_their_own_service_images() -> None:
+    with tempfile.TemporaryDirectory(prefix="release-stack-pack-") as tmp_dir:
+        tmp = Path(tmp_dir)
+        populate_positive_case(tmp)
+        release_path = tmp / "release-input" / "release-input.json"
+        release_input = json.loads(release_path.read_text(encoding="utf-8"))
+        manifest_path = tmp / "bundle" / "release-manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        images = {}
+        entries = {}
+        (tmp / "bundle" / "oci-images").mkdir()
+        for image in ("channel-integration", "offering-svc", "provider-svc", "application-identity"):
+            digest = "sha256:" + "a" * 64
+            ref = f"registry.local/{image}@{digest}"
+            name = f"{image}-image.tar"
+            source = tmp / "release-input" / "images" / name
+            write_mismatched_oci_archive(source, ref, digest)
+            digest = "sha256:" + hashlib.sha256(source.read_bytes()).hexdigest()
+            details = {"digest": digest, "sizeBytes": source.stat().st_size, "imageReference": ref}
+            images[image] = {"path": f"images/{name}", **details}
+            entries[image] = {"path": f"oci-images/{name}", "component": "oci-images", **details}
+            shutil.copyfile(source, tmp / "bundle" / entries[image]["path"])
+
+        release_input["artifacts"]["extraOCIImages"] = list(images.values())
+        write(release_path, json.dumps(release_input))
+        for pack, required in (
+            ("app-stack", ("channel-integration", "offering-svc")),
+            ("provider-stack", ("provider-svc", "offering-svc")),
+        ):
+            manifest["entries"] = [entries[image] for image in required]
+            write(manifest_path, json.dumps(manifest))
+            result = run_validator(tmp, "--pack", pack)
+            if result.returncode != 0:
+                raise AssertionError(result.stderr)
+            payload = tmp / "bundle" / entries[required[0]]["path"]
+            payload.rename(payload.with_suffix(".missing"))
+            result = run_validator(tmp, "--pack", pack)
+            if result.returncode == 0 or "bundle payload is missing" not in result.stderr:
+                raise AssertionError(result.stderr or f"{pack} accepted a missing payload")
+            payload.with_suffix(".missing").rename(payload)
+            for image in required:
+                manifest["entries"] = [entries[name] for name in required if name != image]
+                write(manifest_path, json.dumps(manifest))
+                result = run_validator(tmp, "--pack", pack)
+                if result.returncode == 0 or entries[image]["path"] not in result.stderr:
+                    raise AssertionError(result.stderr or f"{pack} accepted missing {image}")
+            manifest["entries"] = [entries[image] for image in required]
+            manifest["entries"][0] = {**manifest["entries"][0], "digest": "sha256:" + "b" * 64}
+            write(manifest_path, json.dumps(manifest))
+            result = run_validator(tmp, "--pack", pack)
+            if result.returncode == 0 or "digest mismatch" not in result.stderr:
+                raise AssertionError(result.stderr or f"{pack} accepted altered digest")
+
+
 def main() -> None:
+    test_stack_packs_require_their_own_service_images()
     test_storage_network_pack_is_independent_of_optional_packs()
     test_positive_case()
     test_rejects_deployment_topology_mismatch()

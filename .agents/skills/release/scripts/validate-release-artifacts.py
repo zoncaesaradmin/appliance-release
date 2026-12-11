@@ -17,6 +17,12 @@ INFERENCE_PACKAGES = {
     "acc-llm": "vllm",
 }
 SUPPORTED_INFERENCE_ARCHITECTURES = frozenset({"amd64", "arm64"})
+STACK_PACK_IMAGES = {
+    # Application identity currently ships in foundation. The installer
+    # resolves it from the merged pack set for application-core.
+    "app-stack": ("channel-integration", "offering-svc"),
+    "provider-stack": ("provider-svc", "offering-svc"),
+}
 
 
 def first_named(root: Path, name: str) -> Optional[Path]:
@@ -898,19 +904,21 @@ def validate_extra_oci_images(
     entries_by_path: dict,
     expected_refs: list,
     *,
-    require_in_bundle: bool,
+    bundle_dir: Optional[Path] = None,
+    required_repositories: tuple[str, ...] = (),
 ) -> list:
     images = artifacts.get("extraOCIImages")
     if images is None:
-        if expected_refs:
+        if expected_refs or required_repositories:
             raise ValueError(
                 "release-input artifacts.extraOCIImages is missing; expected refs: "
-                + ", ".join(expected_refs)
+                + ", ".join((*expected_refs, *required_repositories))
             )
         return []
     if not isinstance(images, list):
         raise ValueError("release-input artifacts.extraOCIImages must be an array")
     checked = []
+    checked_repositories = set()
     for idx, image in enumerate(images):
         if not isinstance(image, dict):
             raise ValueError(f"release-input artifacts.extraOCIImages[{idx}] must be an object")
@@ -922,6 +930,9 @@ def validate_extra_oci_images(
         image_ref = str(image.get("imageReference") or "").strip()
         if not image_ref:
             raise ValueError(f"release-input artifacts.extraOCIImages[{idx}].imageReference is missing")
+        repository = image_ref_repository(image_ref)
+        if required_repositories and repository not in required_repositories:
+            continue
         if not image_ref_is_digest_pinned(image_ref):
             raise ValueError(
                 f"release-input artifacts.extraOCIImages[{idx}].imageReference must be digest-pinned"
@@ -932,21 +943,35 @@ def validate_extra_oci_images(
         require_oci_archive_reference_matches_content(
             image_path, image_ref, f"extraOCIImages[{idx}]"
         )
-        if require_in_bundle:
+        if bundle_dir is not None:
+            if repository in checked_repositories:
+                raise ValueError(f"release-input lists multiple OCI images for {repository}")
             bundle_path = f"oci-images/{image_path.name}"
             entry = require_bundle_entry(entries_by_path, bundle_path, f"extraOCIImages[{idx}]")
+            if entry.get("component") != "oci-images":
+                raise ValueError(f"bundle manifest entry {bundle_path} must be an oci-images component")
             require_matching_bundle_image_reference(
                 entry, image_ref, bundle_path, f"extraOCIImages[{idx}]"
             )
+            require_matching_bundle_digest(entry, image, bundle_path, f"extraOCIImages[{idx}]")
+            payload = bundle_dir / bundle_path
+            if not payload.is_file() or payload.stat().st_size != entry["sizeBytes"]:
+                raise ValueError(f"bundle payload is missing or has the wrong size: {bundle_path}")
         checked.append(image_ref)
+        checked_repositories.add(repository)
     # Expected refs from config may carry stale advisory digests. Match by repository
     # name so online builds that derive the platform manifest digest still pass.
-    checked_repos = {image_ref_repository(ref) for ref in checked}
+    missing_repositories = sorted(set(required_repositories) - checked_repositories)
+    if missing_repositories:
+        raise ValueError(
+            "release-input artifacts.extraOCIImages is missing required image repositories: "
+            + ", ".join(missing_repositories)
+        )
     missing_expected = []
     for expected in expected_refs:
         if expected in checked:
             continue
-        if image_ref_repository(expected) in checked_repos:
+        if image_ref_repository(expected) in checked_repositories:
             continue
         missing_expected.append(expected)
     missing_expected = sorted(missing_expected)
@@ -967,12 +992,14 @@ def main() -> int:
     parser.add_argument("--companion-bundle-root", action="append", default=[], help="Additional signed delivery pack roots used to locate supplemental OCI images; every image reference remains required and checked.")
     parser.add_argument(
         "--pack",
-        choices=("foundation", "storage-network", "deviceuser", "geo-stack", *INFERENCE_PACKAGES, "open-webui", "video"),
+        choices=("foundation", *STACK_PACK_IMAGES, "storage-network", "deviceuser", "geo-stack",
+                 *INFERENCE_PACKAGES, "open-webui", "video"),
         default="foundation",
         help=(
             "Which signed pack archive is under --bundle-root. "
             "foundation: base product checks plus host-agent daemon and host packages; "
             "deviceuser extras are release-input-only. "
+            "app-stack and provider-stack: required service OCI images. "
             "storage-network: artifact-server and dns images/charts. "
             "deviceuser: host-agent OCI image must be present in this pack. "
             "inference package: inference chart/image/version must be present in this pack. "
@@ -1109,7 +1136,6 @@ def main() -> int:
                     release_input_path.parent,
                     entries_by_path,
                     expected_extra_refs,
-                    require_in_bundle=False,
                 ),
             }
         )
@@ -1133,6 +1159,15 @@ def main() -> int:
             )
         else:
             checked["video"] = []
+    elif pack in STACK_PACK_IMAGES:
+        checked["extraOCIImages"] = validate_extra_oci_images(
+            artifacts,
+            release_input_path.parent,
+            entries_by_path,
+            [],
+            bundle_dir=bundle_manifest_path.parent,
+            required_repositories=tuple(f"registry.local/{image}" for image in STACK_PACK_IMAGES[pack]),
+        )
     elif pack == "storage-network":
         checked.update({
             "artifactServer": validate_artifact_server(

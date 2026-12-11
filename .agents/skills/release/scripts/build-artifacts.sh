@@ -69,13 +69,20 @@ materialize_pack_root() {
   local archive=""
   if pack_dir="$(find_pack_dir "${pack_suffix}")"; then
     artifact_reuse_note "pack:${pack_suffix}" 'unpacked build tree available; link/copy existing verified artifacts'
-    link_or_copy_tree "${pack_dir}" "${dest}"
+    link_or_copy_tree "${pack_dir}" "${dest}" || return 2
     return 0
   fi
-  archive="$(find_first_file "${RUN_DIR}/artifacts/export" "*-${pack_suffix}.tar.gz")"
+  case "${pack_suffix}" in
+    app-stack|provider-stack)
+      archive="$(find_first_file "${RUN_DIR}/artifacts/export" "*-${pack_suffix}-${TARGET_ARCH}.tar.gz")" || return 2
+      ;;
+    *)
+      archive="$(find_first_file "${RUN_DIR}/artifacts/export" "*-${pack_suffix}.tar.gz")" || return 2
+      ;;
+  esac
   if [[ -n "${archive}" && -f "${archive}" ]]; then
     artifact_reuse_note "pack:${pack_suffix}" 'unpacked tree absent; extract existing export archive'
-    extract_archive_into_dir "${archive}" "${dest}"
+    extract_archive_into_dir "${archive}" "${dest}" || return 2
     return 0
   fi
   artifact_reuse_note "pack:${pack_suffix}" 'optional pack absent from detected output/export'
@@ -148,7 +155,7 @@ validate_collected_release_artifacts() {
     >"${RUN_DIR}/logs/release-artifact-validation.json"
 
   local pack
-  for pack in storage-network deviceuser geo-stack std-llm acc-llm open-webui video; do
+  for pack in storage-network deviceuser geo-stack std-llm acc-llm open-webui video app-stack provider-stack; do
     if materialize_pack_root "${pack}" "${RUN_DIR}/artifacts/${pack}-bundle"; then
       log "validating release-input against ${pack} pack"
       python3 "${SCRIPT_DIR}/validate-release-artifacts.py" \
@@ -156,6 +163,8 @@ validate_collected_release_artifacts() {
         --release-input-root "${RUN_DIR}/artifacts/release-input" \
         --bundle-root "${RUN_DIR}/artifacts/${pack}-bundle" \
         >"${RUN_DIR}/logs/release-artifact-validation-${pack}.json"
+    elif [[ "$?" != 1 ]]; then
+      fail "could not collect delivery pack '${pack}' for validation"
     fi
   done
 }

@@ -228,6 +228,7 @@ if args[args.index('--pack') + 1] == os.environ.get('FAIL_PACK'):
             body = '''SCRIPT_DIR="$FIXTURE/worker"
 mkdir -p "$RUN_DIR/artifacts/release-input" "$RUN_DIR/artifacts/bundle"
 DETECTED_PACK_DIRS="$(printf '%s ' "$FIXTURE"/fixture-*)"
+TARGET_ARCH="arm64"
 validate_collected_release_artifacts
 echo should-complete
 '''
@@ -243,6 +244,27 @@ echo should-complete
             self.assertEqual(result.returncode, 23, result.stderr)
             self.assertNotIn("should-complete", result.stdout)
             self.assertEqual(len((root / "calls").read_text().splitlines()), 3)
+
+            # An app stack can be available only as an architecture-suffixed
+            # archive. Keep the provider stack on the normal unpacked path.
+            (root / "fixture-provider-stack").mkdir()
+            export = root / "run/artifacts/export"
+            export.mkdir()
+            (export / "appliance-1.2.3-app-stack-amd64.tar.gz").write_text("wrong architecture")
+            archive_path = export / "appliance-1.2.3-app-stack-arm64.tar.gz"
+            with tarfile.open(archive_path, "w:gz") as archive:
+                archive.add(root / "worker", arcname="appliance-1.2.3-app-stack")
+            (root / "calls").unlink()
+            result = shell(body, root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            calls = [json.loads(line) for line in (root / "calls").read_text().splitlines()]
+            self.assertEqual([args[1] for args in calls[-2:]], ["app-stack", "provider-stack"])
+
+            archive_path.write_text("corrupt archive")
+            result = shell(body, root)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("could not collect delivery pack 'app-stack' for validation", result.stderr)
+            self.assertNotIn("should-complete", result.stdout)
 
     def test_exit_code_report_and_retry_use_current_attempt(self):
         with tempfile.TemporaryDirectory() as raw:
