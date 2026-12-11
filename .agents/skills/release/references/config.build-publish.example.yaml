@@ -108,7 +108,6 @@ build_flow:
   # Match packs to the install profile, for example:
   #   appliance_packs: all
   #   appliance_packs: foundation
-  #   appliance_packs: foundation,app-stack,provider-stack  # application-core services without Geo
   #   appliance_packs: foundation,storage-network,deviceuser
   #   appliance_packs: foundation,app-stack,storage-network,deviceuser
   #   appliance_packs: foundation,app-stack,provider-stack,geo-stack  # complete application-core, including provider and Geo workflows
