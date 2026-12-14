@@ -205,8 +205,8 @@ client_verification:
 # application-core (includes Geo zone editing)
 # ==========================================================================
 #
-# Publish foundation,app-stack,geo-stack. / stays /app/login. Employees open
-# /geo/login on the same host.
+# Publish foundation,app-stack,provider-stack,geo-stack.
+# / stays /app/login. Employees open /geo/login on the same host.
 #
 # install:
 #   appliance_profile: application-core

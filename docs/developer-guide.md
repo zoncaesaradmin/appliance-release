@@ -2,13 +2,104 @@
 
 ## Include a reviewed mini-app in a fresh-install candidate
 
-On the build host, put the reviewed `<id>.release.json`, `<id>.oci.tar`, and
-`<id>.openapi.json` files in one directory outside the release workspace. Set
-`build_flow.mini_app_input_dir` in the build/publish config and include the
-`app-stack` delivery pack. For a manual build, set `ZON_MINI_APP_INPUT_DIR`
-before running `scripts/build-full-bundle.sh`. Online and LAN-seeded builds use
-the same reviewed inputs. Appliance installation preloads the exact signed
-image digest locally.
+### Give the developer the kit
+
+Developers download `zon-app-kit-v1.tar.gz` from the Artifact Server. Use the
+server's HTTPS origin for `ARTIFACT_SERVER` and an appliance bearer token with
+`files.read` for `ARTIFACT_READ_TOKEN`.
+
+```sh
+(
+  set -e
+  kit_base="${ARTIFACT_SERVER%/}/api/v1/files/developer-kits/zon-app-kit/v1"
+  for file in zon-app-kit-v1.tar.gz zon-app-kit-v1.tar.gz.sha256; do
+    printf 'Authorization: Bearer %s\n' "$ARTIFACT_READ_TOKEN" |
+      curl --fail --silent --show-error --header @- --output "$file" "$kit_base/$file"
+  done
+  shasum -a 256 -c zon-app-kit-v1.tar.gz.sha256
+)
+```
+
+The appliance-code maintainer builds the archive with `make mini-app-kit`.
+The archive includes the complete authoring and fixture test walkthrough.
+Agree on the app ID, numeric runtime UID/GID and target architecture with the
+developer. The developer builds in their own workspace and submits three
+files plus the matching source revision, build instructions, and test results.
+They can do that without access to any appliance repository.
+
+### Review and stage the submission
+
+Review the app source and browser code, the declared session audiences and
+owned routes, the image's runtime requirements, and the fixture test results.
+Check for ID and UID collisions with apps already selected for the candidate.
+Stage only the reviewed files on the build host. For the app ID
+`example-notes`, use a directory like the one shown here.
+
+```text
+/home/zonsys/reviewed-mini-apps/example-notes-amd64/
+  example-notes.release.json
+  example-notes.oci.tar
+  example-notes.openapi.json
+```
+
+Keep the review notes and app source outside that directory. Packaging expects
+matching triples and rejects unpaired or extra files. Use an absolute path
+on the build host, outside the release workspace. Submit a new archive and
+descriptor together if the reviewed image changes.
+
+### Build, sign and install the candidate
+
+In a copy of the [build/publish config example](../.agents/skills/release/references/config.build-publish.example.yaml),
+keep the configured build mode and bundle store. Merge these values for an
+`amd64` candidate with the `application-core` profile.
+
+```yaml
+release:
+  version: 0.1.0-example-notes-test1
+  publish_latest_alias: false
+
+build_flow:
+  target_arch: amd64
+  appliance_packs: foundation,app-stack,provider-stack,geo-stack
+  mini_app_input_dir: /home/zonsys/reviewed-mini-apps/example-notes-amd64
+```
+
+Use a separate candidate version for each test publication. Use the
+`application-core` settings in the
+[install config](../.agents/skills/release/references/config.install.example.yaml),
+including the lab HTTPS origin and protected Channel Integration runtime file.
+If the lab uses a private CA, set `SSL_CERT_FILE` in the devhost shell to the
+trusted CA file for the Python client checks. Point the
+[devhost config](../.agents/skills/release/references/config.devhost.example.yaml)
+at a prepared build host and a disposable Ubuntu target. Run the existing
+workflow from the release checkout.
+
+```sh
+bash .agents/skills/release/scripts/run-release-from-devhost.sh \
+  --config "$HOME/mini-app-devhost.yaml" \
+  --build-publish-config "$HOME/mini-app-build-publish.yaml" \
+  --install-config "$HOME/mini-app-install.yaml"
+```
+
+If reusing the disposable target, append `--clean-reinstall-discard-data` to
+factory-reset it before this fresh-install test. The flag discards appliance
+data.
+
+The build rechecks the app's OpenAPI namespaces and audience sessions, OCI
+manifest digest, archive checksum, architecture and numeric user. It signs
+the selection in the foundation pack and carries the pinned image in
+`app-stack`. The installer preloads the image from that signed pack. Online
+and LAN-seeded builds use the same reviewed inputs. An operator using the
+manual build path supplies the same directory as `ZON_MINI_APP_INPUT_DIR` to
+`scripts/build-full-bundle.sh`.
+
+On the installed target run `sudo zonctl verify` and inspect the app's recorded
+image pin, readiness, ingress, bound claim and directory ownership. Sign in as
+each declared audience and open the app from its workspace. Check that the API
+rejects anonymous and wrong-audience requests, and confirm account isolation
+and persistence after a pod restart for apps with durable data.
+
+### Qualify optional app combinations
 
 For a fresh composition test, `compiled-applications.json` may select the
 compiled apps by ID. An empty array omits Monthly Bills. Omit the standalone
