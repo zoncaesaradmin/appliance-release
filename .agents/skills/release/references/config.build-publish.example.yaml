@@ -125,6 +125,10 @@ build_flow:
   # target_arch: arm64
   target_arch: amd64
 
+  # Optional absolute path on the build host, outside the release workspace.
+  # Include the app-stack pack when supplying standalone app artifacts.
+  # mini_app_input_dir: /home/zonsys/reviewed-mini-apps
+
   # Optional durable third-party packaging freeze (large OCI archives / host-packages).
   # Seed once per TARGET_ARCH, then product rebuilds skip re-exporting unchanged
   # upstream pins. Product images (control-plane, UI, host-agent, inference-manager)

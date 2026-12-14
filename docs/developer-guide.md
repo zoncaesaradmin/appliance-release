@@ -1,5 +1,44 @@
 # Developer Guide
 
+## Include a reviewed mini-app in a fresh-install candidate
+
+On the build host, put the reviewed `<id>.release.json`, `<id>.oci.tar`, and
+`<id>.openapi.json` files in one directory outside the release workspace. Set
+`build_flow.mini_app_input_dir` in the build/publish config and include the
+`app-stack` delivery pack. For a manual build, set `ZON_MINI_APP_INPUT_DIR`
+before running `scripts/build-full-bundle.sh`. Online and LAN-seeded builds use
+the same reviewed inputs. Appliance installation preloads the exact signed
+image digest locally.
+
+For a fresh composition test, `compiled-applications.json` may select the
+compiled apps by ID. An empty array omits Monthly Bills. Omit the standalone
+artifact files to exercise its absence. The foundation pack signs the app
+catalog and `app-stack` carries the standalone OCI images. The default release
+omits test apps because its build supplies no reviewed app inputs.
+
+Qualify each signed candidate on a clean supported Ubuntu appliance with the
+application profile. Reset or replace the disposable target between rows.
+
+| `compiled-applications.json` | Standalone review inputs | Expected availability |
+| --- | --- | --- |
+| `["monthly-fee"]` | Absent | Monthly Bills |
+| `[]` | Present | Standalone app |
+| `["monthly-fee"]` | Present | Both apps |
+| `[]` | Absent | No mini-apps |
+
+- Run the installed checks and exercise bootstrap, sign-in, Water Can, and
+  provider management as appropriate for the profile. Check Monthly Bills links,
+  deep links, and the billing flows when selected, and confirm that omitted app
+  links, direct routes, and APIs are unavailable.
+- For a selected standalone app, check the preloaded digest, pod readiness,
+  namespace isolation, storage and log ownership, allowed and denied API
+  audiences, and data persistence after restarting the app. Confirm its image,
+  workload, and routes are absent in rows that omit it. Install the same signed
+  candidate under a core-only profile to confirm the app stack stays absent.
+- Interrupt one fresh install after staging or deployment starts, then rerun
+  the same signed candidate and confirm that it converges. Retain the installer
+  evidence and installed test results for each row.
+
 Audience: developer machine, build machine, or CI runner.
 
 This page is the canonical starting point for working on

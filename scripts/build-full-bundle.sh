@@ -64,6 +64,7 @@ Optional overrides:
   HELM_VERSION=v3.21.1
   HELM_BINARY=/abs/path/to/linux-amd64/helm
   VALUES_FILE_SOURCE=/ci/inputs/values-minimal.yaml
+  ZON_MINI_APP_INPUT_DIR=/abs/path/to/reviewed-mini-apps
   # Host packages: always export-host-packages for mdns + wifi-client + wifi-ap under OS_VERSION
   # (ubuntu/<version>/amd64/*.deb). Install stages debs; enablement is day-2 only.
   # COMPONENT_CACHE_DIR=/var/cache/appliance-build/components  # optional dirty-only rebuild cache
@@ -2587,13 +2588,25 @@ ARCHIVE_RELEASE_INPUT_LINES=""
 # The platform database image is the PostGIS archive passed as --postgres-image.
 # Do not also attach it as an extra OCI image.
 POSTGIS_ARCHIVE_ARG_LINES='  "${HOST_PACKAGES_ARGS[@]}" \'
+MINI_APP_ARCHIVE_ARGS=""
+if [[ -n "${ZON_MINI_APP_INPUT_DIR:-}" ]]; then
+  if [[ "${ZON_MINI_APP_INPUT_DIR}" != /* || "${ZON_MINI_APP_INPUT_DIR}" == *:* || ! -d "${ZON_MINI_APP_INPUT_DIR}" ]]; then
+    echo 'build-full-bundle: ZON_MINI_APP_INPUT_DIR must be an existing absolute directory' >&2
+    exit 2
+  fi
+  if ! appliance_pack_wanted app-stack && compgen -G "${ZON_MINI_APP_INPUT_DIR}/*.release.json" >/dev/null; then
+    echo 'build-full-bundle: standalone mini-apps require the app-stack delivery pack' >&2
+    exit 2
+  fi
+  MINI_APP_ARCHIVE_ARGS='--mini-app-input-dir /reviewed-mini-apps'
+fi
 if ! bool_true "${FREEZE_THIRD_PARTY_ONLY}"; then
   # Local assemble prefers the durable release-input directory (hardlinked OCI
   # archives). Skip the intermediate multi-GB release-input-*.tar.gz unless the
   # operator explicitly asks for a remote/fetchable tarball.
-  ARCHIVE_RELEASE_INPUT_SKIP_LINE=""
+  ARCHIVE_RELEASE_INPUT_SKIP_ARG=""
   if ! bool_true "${ARCHIVE_RELEASE_INPUT_WRITE_TARBALL:-0}"; then
-    ARCHIVE_RELEASE_INPUT_SKIP_LINE='  --skip-tarball \'
+    ARCHIVE_RELEASE_INPUT_SKIP_ARG='--skip-tarball'
   fi
   ARCHIVE_RELEASE_INPUT_LINES=$(cat <<ARCHIVE_EOF
 METADATA_BUNDLE_ARCHIVE_FOR_DEV="\$(bash ./scripts/package/generate-metadata-bundle.sh --software-version "\${CODE_VERSION}" --out-dir "/workspace/.run/metadata-bundle")"
@@ -2605,9 +2618,9 @@ ${PROVIDER_SVC_ARCHIVE_ARG_LINES}
 ${APPLICATION_IDENTITY_ARCHIVE_ARG_LINES}
 ${AUTH_SERVICE_ARCHIVE_ARG_LINES}
 
+RELEASE_INPUT_ARGS=(--out-file "/workspace/.run/release-input-${PRODUCT_VERSION}.tar.gz" ${ARCHIVE_RELEASE_INPUT_SKIP_ARG} ${MINI_APP_ARCHIVE_ARGS})
 bash ./scripts/package/archive-release-input.sh \\
-  --out-file "/workspace/.run/release-input-${PRODUCT_VERSION}.tar.gz" \\
-${ARCHIVE_RELEASE_INPUT_SKIP_LINE}
+  "\${RELEASE_INPUT_ARGS[@]}" \\
   --code-version "\${CODE_VERSION}" \\
   --control-plane-image "\${CONTROL_PLANE_IMAGE_OUT}" \\
   --control-plane-image-reference "localhost/appliance-control-plane:\${CODE_VERSION}" \\
@@ -2732,6 +2745,7 @@ export DEV_IMAGE="${BUILDER_PULL_REF:-${DEV_IMAGE:-}}"
 # failed; that hid the real error and wasted several minutes per attempt.
 make -C "${CODE_REPO_DIR}" DEV_IMAGE="${DEV_IMAGE}" OFFLINE_BUILD="${OFFLINE_BUILD}" \
   TARGET_ARCH="${TARGET_ARCH}" \
+  DEV_MINI_APP_INPUT_DIR="${ZON_MINI_APP_INPUT_DIR:-}" \
   dev-run SCRIPT="${CODE_DEV_SCRIPT_REL}"
 rm -f "${DOCKERHUB_AUTH_FILE}"
 

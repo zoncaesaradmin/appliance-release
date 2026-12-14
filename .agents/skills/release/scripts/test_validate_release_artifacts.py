@@ -769,7 +769,7 @@ def test_stack_packs_require_their_own_service_images() -> None:
         images = {}
         entries = {}
         (tmp / "bundle" / "oci-images").mkdir()
-        for image in ("channel-integration", "offering-svc", "provider-svc", "application-identity"):
+        for image in ("channel-integration", "offering-svc", "provider-svc", "application-identity", "mini-app-pilot-notes"):
             digest = "sha256:" + "a" * 64
             ref = f"registry.local/{image}@{digest}"
             name = f"{image}-image.tar"
@@ -782,9 +782,16 @@ def test_stack_packs_require_their_own_service_images() -> None:
             shutil.copyfile(source, tmp / "bundle" / entries[image]["path"])
 
         release_input["artifacts"]["extraOCIImages"] = list(images.values())
+        pilot = images["mini-app-pilot-notes"]
+        catalog_text = json.dumps({"apps": [{"id": "pilot-notes", "imageReference": pilot["imageReference"], "archiveSha256": pilot["digest"].removeprefix("sha256:")}]})
+        write(tmp / "release-input" / "mini-apps.json", catalog_text)
+        release_input["artifacts"]["miniAppCatalog"] = {
+            "path": "mini-apps.json", "sizeBytes": len(catalog_text),
+            "digest": "sha256:" + hashlib.sha256(catalog_text.encode()).hexdigest(),
+        }
         write(release_path, json.dumps(release_input))
         for pack, required in (
-            ("app-stack", ("channel-integration", "offering-svc")),
+            ("app-stack", ("channel-integration", "offering-svc", "mini-app-pilot-notes")),
             ("provider-stack", ("provider-svc", "offering-svc")),
         ):
             manifest["entries"] = [entries[image] for image in required]

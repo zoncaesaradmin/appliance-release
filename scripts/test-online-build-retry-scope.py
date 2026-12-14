@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Policy regression tests for fail-fast online dependency acquisition."""
 
+import subprocess
+import tempfile
 from pathlib import Path
 
 
@@ -9,8 +11,48 @@ SCRIPT = ROOT / "scripts" / "build-full-bundle.sh"
 DNS_PINS = ROOT / "deps" / "dns" / "pins.env"
 
 
+def check_release_input_command(text: str) -> None:
+    start = text.index('\nARCHIVE_RELEASE_INPUT_LINES=""') + 1
+    end = text.index('\ncat >"${CODE_DEV_SCRIPT_PATH}"', start)
+    stub = r'''
+bool_true() { [[ "$1" == 1 ]]; }
+appliance_pack_wanted() { return 0; }
+shell_quote() { printf '%q' "$1"; }
+bash() {
+  case "$1" in
+    */generate-metadata-bundle.sh) printf '%s\n' metadata.tar.zst ;;
+    */archive-release-input.sh) shift; printf '%s\0' "$@" ;;
+    *) return 2 ;;
+  esac
+}
+ZON_MINI_APP_INPUT_DIR="$1"
+ARCHIVE_RELEASE_INPUT_WRITE_TARBALL="$2"
+FREEZE_THIRD_PARTY_ONLY=0
+PRODUCT_VERSION=1.0.0 CODE_VERSION=1.0.0
+HOST_PACKAGES_ARGS=() BUNDLED_IMAGE_ARGS=()
+'''
+    generated = stub + text[start:end] + '\neval "$ARCHIVE_RELEASE_INPUT_LINES"\n'
+    with tempfile.TemporaryDirectory(prefix="reviewed mini-apps ") as reviewed:
+        for directory in ("", reviewed):
+            for write_tarball in ("0", "1"):
+                result = subprocess.run(
+                    ["bash", "-ec", generated, "test", directory, write_tarball],
+                    capture_output=True, check=True,
+                )
+                arguments = result.stdout.decode().rstrip("\0").split("\0")
+                if ("--skip-tarball" in arguments) != (write_tarball == "0"):
+                    raise AssertionError(f"incorrect tarball selection: {arguments}")
+                if ("--mini-app-input-dir" in arguments) != bool(directory):
+                    raise AssertionError(f"incorrect mini-app input selection: {arguments}")
+                if directory and arguments[arguments.index("--mini-app-input-dir") + 1] != "/reviewed-mini-apps":
+                    raise AssertionError(f"incorrect mini-app input mount: {arguments}")
+                if "--code-version" not in arguments or "--metadata-bundle" not in arguments:
+                    raise AssertionError(f"optional arguments terminated the archive command: {arguments}")
+
+
 def main() -> None:
     text = SCRIPT.read_text(encoding="utf-8")
+    check_release_input_command(text)
 
     dns_marker = 'echo "build-full-bundle: CoreDNS acquisition attempt'
     control_plane_marker = "make package-control-plane-image-archive"

@@ -25,6 +25,38 @@ STACK_PACK_IMAGES = {
 }
 
 
+def mini_app_repositories(artifacts: dict, root: Path, entries: dict, pack: str) -> tuple[str, ...]:
+    catalog_artifact = artifacts.get("miniAppCatalog")
+    path = "configuration/mini-apps.json"
+    prefix = "registry.local/mini-app-"
+    images = {
+        image["imageReference"]: image
+        for image in artifacts.get("extraOCIImages", [])
+        if isinstance(image, dict) and str(image.get("imageReference", "")).startswith(prefix)
+    }
+    if catalog_artifact is None:
+        if images or path in entries:
+            raise ValueError("mini-app images or signed catalog without release-input miniAppCatalog")
+        return ()
+
+    catalog = load_json(require_file_artifact(artifacts, "miniAppCatalog", root))
+    if pack == "foundation":
+        entry = require_bundle_entry(entries, path, "mini-app catalog")
+        if entry.get("component") != "configuration":
+            raise ValueError("mini-app catalog must be signed as configuration")
+        require_matching_bundle_digest(entry, catalog_artifact, path, "mini-app catalog")
+    names = []
+    for app in catalog["apps"]:
+        ref = app["imageReference"]
+        image = images.pop(ref, None)
+        if image is None or artifact_digest(image).removeprefix("sha256:") != app["archiveSha256"]:
+            raise ValueError(f"mini-app catalog image mismatch: {app['id']}")
+        names.append(image_ref_repository(ref))
+    if images:
+        raise ValueError("unregistered mini-app image in release-input")
+    return tuple(names)
+
+
 def first_named(root: Path, name: str) -> Optional[Path]:
     if not root.is_dir():
         return None
@@ -1070,6 +1102,7 @@ def main() -> int:
     }
 
     checked: dict = {"pack": pack}
+    standalone_app_repositories = mini_app_repositories(artifacts, release_input_path.parent, entries_by_path, pack)
     if pack == "foundation":
         bundle_values = load_bundle_values(bundle_manifest_path.parent, entries_by_path)
         checked.update(
@@ -1166,7 +1199,8 @@ def main() -> int:
             entries_by_path,
             [],
             bundle_dir=bundle_manifest_path.parent,
-            required_repositories=tuple(f"registry.local/{image}" for image in STACK_PACK_IMAGES[pack]),
+            required_repositories=tuple(f"registry.local/{image}" for image in STACK_PACK_IMAGES[pack])
+            + (standalone_app_repositories if pack == "app-stack" else ()),
         )
     elif pack == "storage-network":
         checked.update({
