@@ -784,6 +784,21 @@ echo "[3/5] Bundle extracted to ${BUNDLE_DIR}."
 
 chmod +x "${ZONCTL}"
 
+# A fresh retry with a durable bootstrap receipt must use the same release,
+# even when the distributor's version alias now points to another signed build.
+# zonctl verifies the selected manifest and its signature before staging.
+if [[ ! -f "${STATE_DIR}/installed-state.json" && -f "${STATE_DIR}/cluster-bootstrap-state.json" ]]; then
+  python3 - "${STATE_DIR}/cluster-bootstrap-state.json" "${BUNDLE_DIR}/release-manifest.json" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+state, manifest = (json.loads(Path(path).read_bytes()) for path in sys.argv[1:])
+if not state.get("releaseId") or state["releaseId"] != manifest.get("releaseId"):
+    raise SystemExit("install-release: fresh staged release differs from the selected bundle; resume the original signed release")
+PY
+fi
+
 # cluster-server-stage performs the signed embedded-etcd host preflight;
 # finalize performs its stricter live Kubernetes/etcd gate. Do not run the old
 # single-host preflight against an already staged server.

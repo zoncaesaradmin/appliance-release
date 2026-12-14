@@ -630,8 +630,28 @@ TARGET_INSTALLED_VERSION=""
 TARGET_INSTALLED_RELEASE_ID=""
 target_bootstrap_phase=""
 TARGET_ZONCTL_PRESENT="false"
+target_upgrade_probe_python='import json
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+
+def read(name):
+    path = root / name
+    return json.loads(path.read_bytes()) if path.is_file() else {}
+
+installed = read("installed-state.json")
+bootstrap = read("cluster-bootstrap-state.json")
+transaction = read("transaction.json")
+print(json.dumps({
+    "installedVersion": installed.get("installedVersion", ""),
+    "installedReleaseId": installed.get("installedReleaseId", ""),
+    "bootstrapPhase": bootstrap.get("phase", ""),
+    "finalizationInterrupted": transaction.get("type") == "cluster-finalize" and transaction.get("status") == "in-progress",
+    "zonctlPresent": Path("/usr/local/bin/zonctl").is_file(),
+}))'
 target_upgrade_probe_cmd="set -euo pipefail
-printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' python3 -c 'import json, pathlib; root=pathlib.Path(\"$(default_appliance_state_dir)\"); p=root/\"installed-state.json\"; b=root/\"cluster-bootstrap-state.json\"; installed=json.loads(p.read_text()) if p.is_file() else {}; bootstrap=json.loads(b.read_text()) if b.is_file() else {}; print(json.dumps({\"installedVersion\": installed.get(\"installedVersion\", \"\"), \"installedReleaseId\": installed.get(\"installedReleaseId\", \"\"), \"bootstrapPhase\": bootstrap.get(\"phase\", \"\"), \"zonctlPresent\": pathlib.Path(\"/usr/local/bin/zonctl\").is_file()}))'
+printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' python3 -c $(shell_quote "${target_upgrade_probe_python}") $(shell_quote "$(default_appliance_state_dir)")
 "
 run_clean_reinstall_discard_data() {
   if [[ -z "${TARGET_INSTALLED_VERSION}" && "${TARGET_ZONCTL_PRESENT}" != "true" && -z "${target_bootstrap_phase}" ]]; then
@@ -687,6 +707,7 @@ except (OSError, ValueError):
 print(str(data.get("bootstrapPhase", "") or "").strip())
 PY
 )"
+  target_finalization_interrupted="$(python3 -c 'import json, sys; print("true" if json.load(sys.stdin).get("finalizationInterrupted") else "false")' < "${target_upgrade_probe_log}")"
   target_zonctl_present="$(python3 - "${target_upgrade_probe_log}" <<'PY'
 import json
 import sys
@@ -716,11 +737,26 @@ PY
     EMBEDDED_ETCD_OPERATION="stage"
     APPLICATION_ONLY_REFRESH="0"
   elif [[ "${target_bootstrap_phase}" == "server-ready" ]]; then
-    [[ -n "${target_installed_version}" ]] || fail "target has a server-ready embedded-etcd stage but no installed receipt or verified pending recovery set; rerun with --clean-reinstall-preserve-data to create a protected recovery set"
-    [[ "${target_installed_version}" == "${RELEASE_VERSION}" ]] || fail "target has a server-ready embedded-etcd stage for version ${target_installed_version}; complete or explicitly recover that staged operation before selecting a different release"
-    EMBEDDED_ETCD_OPERATION="finalize"
     APPLICATION_ONLY_REFRESH="0"
-    log "target has an installed receipt and server-ready bootstrap state; resuming coordinated finalization"
+    if [[ -z "${target_installed_version}" ]]; then
+      if discover_pending_clean_recovery; then
+        fail "target has a verified pending recovery set; retry with --clean-reinstall-preserve-data"
+      fi
+      if [[ "${target_finalization_interrupted}" == "true" ]]; then
+        # Finalization already passed the peer gate. zonctl can resume its own
+        # journaled operation under the installer lock.
+        EMBEDDED_ETCD_OPERATION="finalize"
+        log "target has an interrupted fresh finalization; resuming the staged release"
+      else
+        # Re-enter stage so the coordinator can finish any pending peers.
+        EMBEDDED_ETCD_OPERATION="stage"
+        log "target has a server-ready fresh stage; resuming the staged release"
+      fi
+    else
+      [[ "${target_installed_version}" == "${RELEASE_VERSION}" ]] || fail "target has a server-ready embedded-etcd stage for version ${target_installed_version}; complete or explicitly recover that staged operation before selecting a different release"
+      EMBEDDED_ETCD_OPERATION="finalize"
+      log "target has an installed receipt and server-ready bootstrap state; resuming coordinated finalization"
+    fi
   elif [[ "${target_bootstrap_phase}" == "finalized" && -z "${target_installed_version}" ]]; then
     fail "target has a finalized embedded-etcd bootstrap receipt but no installed receipt; refusing to start a fresh install over an ambiguous appliance state"
   elif bool_true "${FORCE_APPLICATION_REFRESH}" && [[ -n "${target_installed_version}" ]]; then

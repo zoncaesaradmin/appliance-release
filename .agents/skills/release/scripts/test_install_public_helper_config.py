@@ -97,6 +97,45 @@ def _bash(script: str, env: dict[str, str] | None = None) -> subprocess.Complete
     )
 
 
+def test_fresh_stage_requires_original_release_id() -> None:
+    text = INSTALL_HELPER.read_text()
+    start = text.index('if [[ ! -f "${STATE_DIR}/installed-state.json" && -f "${STATE_DIR}/cluster-bootstrap-state.json" ]]; then')
+    gate = text[start:text.index("\nfi\n", start) + len("\nfi\n")]
+    with tempfile.TemporaryDirectory() as raw:
+        state = Path(raw) / "state"
+        bundle = Path(raw) / "bundle"
+        state.mkdir()
+        bundle.mkdir()
+        receipt = state / "cluster-bootstrap-state.json"
+        receipt.write_text(json.dumps({"releaseId": "original", "bundleVersion": "0.1.0"}))
+        manifest = bundle / "release-manifest.json"
+        env = {"STATE_DIR": str(state), "BUNDLE_DIR": str(bundle)}
+        for release_id, allowed in (("original", True), ("other-build", False), ("", False)):
+            manifest.write_text(json.dumps({"releaseId": release_id, "bundleVersion": "0.1.0"}))
+            result = _bash("set -e\n" + gate, env)
+            assert (result.returncode == 0) == allowed, result.stderr
+            if not allowed:
+                assert "resume the original signed release" in result.stderr
+
+
+def test_install_probe_reads_interrupted_finalization() -> None:
+    text = RUN_INSTALL.read_text()
+    probe = text.split("target_upgrade_probe_python='", 1)[1].split("\n}))'", 1)[0] + "\n}))"
+    with tempfile.TemporaryDirectory() as raw:
+        state = Path(raw)
+        (state / "cluster-bootstrap-state.json").write_text('{"phase":"server-ready"}')
+        for operation, status, expected in (
+            ("cluster-finalize", "in-progress", True),
+            ("cluster-finalize", "completed", False),
+            ("cluster-server-stage", "in-progress", False),
+        ):
+            (state / "transaction.json").write_text(json.dumps({"type": operation, "status": status}))
+            result = subprocess.run(["python3", "-c", probe, raw], capture_output=True, text=True, check=True)
+            data = json.loads(result.stdout)
+            assert data["bootstrapPhase"] == "server-ready"
+            assert data["finalizationInterrupted"] == expected
+
+
 def test_resolve_install_image_pull_registry_disabled() -> None:
     with tempfile.TemporaryDirectory(prefix="image-pull-off-") as tmp:
         cfg = Path(tmp) / "install.yaml"
@@ -343,7 +382,13 @@ def test_run_install_patches_image_pull_and_dns() -> None:
     assert 'EMBEDDED_ETCD_OPERATION="finalize"' not in clean_branch
     assert 'BOOTSTRAP_MODE="restore-recovery-set"' in text
     assert 'set_assign(text, \\\"RECOVERY_SET_PATH\\\"' in text
-    assert "server-ready embedded-etcd stage but no installed receipt" in text
+    fresh_resume = text.split('elif [[ "${target_bootstrap_phase}" == "server-ready" ]]', 1)[1].split('elif [[ "${target_bootstrap_phase}" == "finalized"', 1)[0]
+    assert 'EMBEDDED_ETCD_OPERATION="stage"' in fresh_resume
+    assert 'if [[ "${target_finalization_interrupted}" == "true" ]]' in fresh_resume
+    assert 'EMBEDDED_ETCD_OPERATION="finalize"' in fresh_resume
+    assert 'discover_pending_clean_recovery' in fresh_resume
+    assert 'verified pending recovery set; retry with --clean-reinstall-preserve-data' in fresh_resume
+    assert 'resuming the staged release' in fresh_resume
     assert "finalized embedded-etcd bootstrap receipt but no installed receipt" in text
     assert '\\\"finalize\\\" ]]' in text
     assert "factory-reset --output json" in text
@@ -538,6 +583,8 @@ def test_helper_patch_assign_roundtrip() -> None:
 def main() -> None:
     test_origin_config_validation_and_lifecycle_arguments()
     test_real_target_patcher_preserves_audience_origins_and_metadata()
+    test_fresh_stage_requires_original_release_id()
+    test_install_probe_reads_interrupted_finalization()
     test_resolve_install_image_pull_registry_disabled()
     test_resolve_install_image_pull_registry_from_env()
     test_reject_literal_image_pull_registry()

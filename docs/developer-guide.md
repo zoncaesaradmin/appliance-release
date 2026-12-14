@@ -19,22 +19,24 @@ omits test apps because its build supplies no reviewed app inputs.
 Qualify each signed candidate on a clean supported Ubuntu appliance with the
 application profile. Reset or replace the disposable target between rows.
 
-| `compiled-applications.json` | Standalone review inputs | Expected availability |
+| `compiled-applications.json` | Standalone review inputs | Expected optional apps |
 | --- | --- | --- |
 | `["monthly-fee"]` | Absent | Monthly Bills |
 | `[]` | Present | Standalone app |
 | `["monthly-fee"]` | Present | Both apps |
-| `[]` | Absent | No mini-apps |
+| `[]` | Absent | Neither Monthly Bills nor the standalone app |
 
 - Run the installed checks and exercise bootstrap, sign-in, Water Can, and
   provider management as appropriate for the profile. Check Monthly Bills links,
-  deep links, and the billing flows when selected, and confirm that omitted app
-  links, direct routes, and APIs are unavailable.
-- For a selected standalone app, check the preloaded digest, pod readiness,
-  namespace isolation, storage and log ownership, allowed and denied API
-  audiences, and data persistence after restarting the app. Confirm its image,
-  workload, and routes are absent in rows that omit it. Install the same signed
-  candidate under a core-only profile to confirm the app stack stays absent.
+  deep links, and the billing flows when selected. In the omission rows, also
+  check the operator catalog and provider offering list for the absent compiled
+  app. Water Can still uses the commerce-enabled profile in all four rows.
+- For a selected standalone app, retain the `zonctl verify` evidence for its
+  workload readiness, image pin, bound claim and host-directory ownership.
+  Check namespace isolation, allowed and denied API audiences, and data
+  persistence after restarting the app. Confirm the image, workload, and routes
+  are absent in rows that omit it. Install the same signed candidate under a
+  core-only profile to confirm the app stack stays absent.
 - Interrupt one fresh install after staging or deployment starts, then rerun
   the same signed candidate and confirm that it converges. Retain the installer
   evidence and installed test results for each row.
