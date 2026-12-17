@@ -125,8 +125,10 @@ build_flow:
   # target_arch: arm64
   target_arch: amd64
 
-  # Optional absolute path on the build host, outside the release workspace.
-  # Include the app-stack pack when supplying standalone app artifacts.
+  # Standard app-stack builds stage the reviewed selection from configs/zonapps.lock.json.
+  # For offline builds, seed it with make mirror-zonapps TARGET_ARCH=amd64.
+  # For a qualification build, override the selection with an absolute path
+  # on the build host outside the release workspace. Include app-stack.
   # mini_app_input_dir: /home/zonsys/reviewed-mini-apps
 
   # Optional durable third-party packaging freeze (large OCI archives / host-packages).

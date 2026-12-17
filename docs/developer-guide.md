@@ -1,6 +1,39 @@
 # Developer Guide
 
-## Include a reviewed mini-app in a fresh-install candidate
+## Ship reviewed mini-apps in a regular appliance release
+
+An appliance build that includes `app-stack` automatically stages the
+[locked mini-app selection](../configs/zonapps.lock.json) for its target
+architecture. The initial `amd64` selection contains [Water Can v0.1.0](https://github.com/zoncaesaradmin/zonapp-water-can/releases/tag/v0.1.0)
+and [Monthly Bills v0.1.0](https://github.com/zoncaesaradmin/zonapp-monthly-bills/releases/tag/v0.1.0).
+The `arm64` selection is empty until `arm64` builds are qualified.
+
+1. Publish the tested OCI archive, release descriptor, and scoped OpenAPI as
+   versioned GitHub release assets. Use the app ID from its manifest and
+   name the assets `<app-id>-<arch>.oci.tar`, `<app-id>-<arch>.release.json`,
+   and `<app-id>-<arch>.openapi.json`. Tag the tested source commit.
+2. Record the release version, full source commit, and SHA-256 of all three
+   files in `configs/zonapps.lock.json`. Use a new release tag for changed bytes.
+3. For offline build hosts, mirror the selected releases once per changed lock
+   from a connected machine with the LAN `DEV_REGISTRY`, `DEV_REGISTRY_TOKEN`,
+   and `DEV_REGISTRY_TLS_VERIFY` settings. The token needs `files.read` and
+   `files.write`. Repeating the command verifies existing assets.
+
+   ```sh
+   make mirror-zonapps TARGET_ARCH=amd64
+   ```
+
+4. Run the regular release workflow with `build_flow.mini_app_input_dir`
+   omitted. Online builds fetch from GitHub. Offline builds fetch the same
+   files from the LAN Artifact Server and fail if a locked file is missing
+   or has a different checksum.
+
+The foundation pack signs the app selection, and `app-stack` carries the
+images. `zonctl` installs them from the signed packs. Target appliances need
+no GitHub connection or app download. Operators still manage offering
+availability through the platform.
+
+## Qualify a new or updated mini-app in a fresh-install candidate
 
 ### Give the developer the kit
 
@@ -106,9 +139,9 @@ Use the signed application profile on a clean supported Ubuntu appliance.
    Confirm the customer sees the updated status. Check that an anonymous
    session, the wrong audience and another customer cannot read that bill.
 4. Restart the Monthly Bills workload and confirm the bill and payment
-   persist. For an omission candidate, leave the Monthly Bills submission
-   out and confirm the app and its routes are absent. Verify that the
-   normal provider workspace and Water Can continue to work.
+   persist. For an omission candidate, override the lock with a review
+   directory containing only Water Can. Confirm the Monthly Bills app and
+   routes are absent and verify the provider workspace and Water Can.
 
 Audience: developer machine, build machine, or CI runner.
 

@@ -112,6 +112,11 @@ seed-build-deps: seed-build-deps-build
 	$(MAKE) seed-build-deps-login
 	$(MAKE) seed-build-deps-push
 
+# Mirror the first-party app releases from the lock on a connected machine.
+.PHONY: mirror-zonapps
+mirror-zonapps:
+	python3 scripts/stage-zonapps.py --arch "$(TARGET_ARCH)" mirror
+
 # Durable third-party packaging freeze (product vs upstream).
 # Requires TARGET_ARCH and the same DEV_*/OFFLINE_BUILD env as build-full-bundle.
 # One-time prerequisite: bash ./scripts/bootstrap-build-host.sh
@@ -159,6 +164,7 @@ verify-json:
 
 .PHONY: verify-release-artifacts
 verify-release-artifacts:
+	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/test-stage-zonapps.py
 	@python3 scripts/test-runtime-packages.py
 	@python3 scripts/test-arch-scoped-build-cache-tags.py
 	@python3 scripts/test-online-build-retry-scope.py

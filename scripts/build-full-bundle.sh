@@ -64,7 +64,7 @@ Optional overrides:
   HELM_VERSION=v3.21.1
   HELM_BINARY=/abs/path/to/linux-amd64/helm
   VALUES_FILE_SOURCE=/ci/inputs/values-minimal.yaml
-  ZON_MINI_APP_INPUT_DIR=/abs/path/to/reviewed-mini-apps
+  ZON_MINI_APP_INPUT_DIR=/abs/path/to/reviewed-mini-apps  # optional override of the release lock
   # Host packages: always export-host-packages for mdns + wifi-client + wifi-ap under OS_VERSION
   # (ubuntu/<version>/amd64/*.deb). Install stages debs; enablement is day-2 only.
   # COMPONENT_CACHE_DIR=/var/cache/appliance-build/components  # optional dirty-only rebuild cache
@@ -1746,6 +1746,21 @@ else
   find "${EXPORT_DIR}" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
 fi
 mkdir -p "${REPOS_DIR}" "${ARTIFACTS_DIR}" "${INPUTS_DIR}" "${GENERATED_DIR}" "${EXPORT_DIR}"
+
+# The locked selection is the default input for a normal application bundle.
+# An explicit review directory still selects the inputs for a lab candidate.
+if [[ -z "${ZON_MINI_APP_INPUT_DIR:-}" ]] && ! bool_true "${FREEZE_THIRD_PARTY_ONLY}" && appliance_pack_wanted app-stack; then
+  mini_app_source=github
+  if offline_build_enabled; then
+    mini_app_source=lan
+  fi
+  locked_mini_apps="${WORKSPACE}/reviewed-mini-apps"
+  python3 "${SCRIPT_DIR}/stage-zonapps.py" --arch "${TARGET_ARCH}" stage \
+    --source "${mini_app_source}" --destination "${locked_mini_apps}"
+  if [[ -d "${locked_mini_apps}" ]]; then
+    ZON_MINI_APP_INPUT_DIR="${locked_mini_apps}"
+  fi
+fi
 
 clone_repo "${CODE_REPO_SOURCE}" "${code_git_ref}" "${CODE_REPO_DIR}"
 clone_repo "${CTL_REPO_SOURCE}" "${ctl_git_ref}" "${CTL_REPO_DIR}"

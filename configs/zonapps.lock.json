@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "architectures": {
+    "amd64": [
+      {
+        "id": "water-can",
+        "repository": "zoncaesaradmin/zonapp-water-can",
+        "version": "0.1.0",
+        "commit": "8b24dd0b4b4639b35546a4ac934b2457d5324431",
+        "sha256": {
+          "oci.tar": "58c76fcaa6b0db356d465acec099c55b63234c1e70dbc1919fce98262bfb3a2a",
+          "openapi.json": "ed0f222d4947d12ba8722a46adc6b4253304ef4053519d65abdfb0fca115e8ae",
+          "release.json": "64417d2f33082cd4eb4b0cb33b3e2b221f51759eb26f5a138968b7f494fb9fb3"
+        }
+      },
+      {
+        "id": "monthly-fee",
+        "repository": "zoncaesaradmin/zonapp-monthly-bills",
+        "version": "0.1.0",
+        "commit": "c454d5f0d797bc699cb121e9817c33439ab9bfc6",
+        "sha256": {
+          "oci.tar": "94e94f1ecbc90006b9c91aea6cc558c0fe42a01b44bc24363ebc36c9fd677f2a",
+          "openapi.json": "d499f270dde893000c25c64624412a650b85a7202b51cc7a2140a5efef57e36c",
+          "release.json": "cdd48d5cd5c79fd01dbea4eb79557a794376347cd5883cabd3af9dae4d241eea"
+        }
+      }
+    ],
+    "arm64": []
+  }
+}
