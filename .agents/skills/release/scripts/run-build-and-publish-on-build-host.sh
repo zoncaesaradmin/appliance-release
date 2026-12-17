@@ -125,7 +125,7 @@ reject_removed_build_publish_packaging_keys "${BUILD_PUBLISH_CONFIG}"
 
 # Live check on this Mac before touching the build host (refs fixed to main in product scripts).
 readonly code_git_ref="main"
-readonly ctl_git_ref="main"
+readonly ctl_git_ref="codex/mini-app-upgrade"
 log "running local live-build repo preflight against release=${REMOTE_REPO_REF}, appliance-code=${code_git_ref}, appliance-ctl=${ctl_git_ref}"
 preflight_live_release_inputs "$(skill_release_repo_root "${SCRIPT_DIR}")" "${REMOTE_REPO_REF}" "${code_git_ref}" "${ctl_git_ref}"
 

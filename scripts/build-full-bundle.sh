@@ -274,7 +274,7 @@ EOF
 
 # Fixed dependent-repo git refs (edit this script to pin a different branch).
 code_git_ref="main"
-ctl_git_ref="main"
+ctl_git_ref="codex/mini-app-upgrade"
 
 # Product version: PRODUCT_VERSION env overrides configs/default-product-version.
 default_product_version="$(tr -d '[:space:]' < "${RELEASE_REPO_DIR}/configs/default-product-version" 2>/dev/null || true)"
