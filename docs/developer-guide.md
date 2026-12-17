@@ -88,38 +88,27 @@ each declared audience and open the app from its workspace. Check that the API
 rejects anonymous and wrong-audience requests, and confirm account isolation
 and persistence after a pod restart for apps with durable data.
 
-### Qualify optional app combinations
+### Qualify the standalone Monthly Bills app
 
-For a fresh composition test, `compiled-applications.json` may select the
-compiled apps by ID. An empty array omits Monthly Bills. Omit the standalone
-artifact files to exercise its absence. The foundation pack signs the app
-catalog and `app-stack` carries the standalone OCI images. The default release
-omits test apps because its build supplies no reviewed app inputs.
+Build the OCI archive, release descriptor, and scoped OpenAPI together from
+the separate `zonapp-monthly-bills` repository. Add that reviewed submission to
+`build_flow.mini_app_input_dir` and leave the compiled app selection empty.
+Use the signed application profile on a clean supported Ubuntu appliance.
 
-Qualify each signed candidate on a clean supported Ubuntu appliance with the
-application profile. Reset or replace the disposable target between rows.
-
-| `compiled-applications.json` | Standalone review inputs | Expected optional apps |
-| --- | --- | --- |
-| `["monthly-fee"]` | Absent | Monthly Bills |
-| `[]` | Present | Standalone app |
-| `["monthly-fee"]` | Present | Both apps |
-| `[]` | Absent | Neither Monthly Bills nor the standalone app |
-
-- Run the installed checks and exercise bootstrap, sign-in, Water Can, and
-  provider management as appropriate for the profile. Check Monthly Bills links,
-  deep links, and the billing flows when selected. In the omission rows, also
-  check the operator catalog and provider offering list for the absent compiled
-  app. Water Can still uses the commerce-enabled profile in all four rows.
-- For a selected standalone app, retain the `zonctl verify` evidence for its
-  workload readiness, image pin, bound claim and host-directory ownership.
-  Check namespace isolation, allowed and denied API audiences, and data
-  persistence after restarting the app. Confirm the image, workload, and routes
-  are absent in rows that omit it. Install the same signed candidate under a
-  core-only profile to confirm the app stack stays absent.
-- Interrupt one fresh install after staging or deployment starts, then rerun
-  the same signed candidate and confirm that it converges. Retain the installer
-  evidence and installed test results for each row.
+1. Check that both workspaces show **Monthly Bills** under **Mini apps**.
+   Confirm the pinned image, ready workload, bound claim and directory
+   ownership with `zonctl verify`.
+2. Enable the Monthly Bills offering as an operator. Sign in as an
+   administrator of an internal provider linked to the test Zonity and
+   request participation. Preview the member roster and issue a bill.
+3. Sign in as a billed member in the customer workspace. Check the bill and
+   its amount, then record a payment reference in the provider workspace.
+   Confirm the customer sees the updated status. Check that an anonymous
+   session, the wrong audience and another customer cannot read that bill.
+4. Restart the Monthly Bills workload and confirm the bill and payment
+   persist. For an omission candidate, leave the Monthly Bills submission
+   out and confirm the app and its routes are absent. Verify that the
+   normal provider workspace and Water Can continue to work.
 
 Audience: developer machine, build machine, or CI runner.
 
