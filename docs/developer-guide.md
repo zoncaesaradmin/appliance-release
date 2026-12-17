@@ -28,6 +28,10 @@ The `arm64` selection is empty until `arm64` builds are qualified.
    files from the LAN Artifact Server and fail if a locked file is missing
    or has a different checksum.
 
+For an in-place upgrade to a new version, set `release.supported_upgrade_sources`
+to the comma-separated exact installed versions you intend to support. The
+build signs this list into the bundle and `zonctl` checks it before upgrading.
+
 The foundation pack signs the app selection, and `app-stack` carries the
 images. `zonctl` installs them from the signed packs. Target appliances need
 no GitHub connection or app download. Operators still manage offering

@@ -59,6 +59,7 @@ See docs/offline-build-deps.md.
 
 Optional overrides:
   PRODUCT_VERSION=0.1.0         # overrides configs/default-product-version
+  SUPPORTED_UPGRADE_SOURCES=0.1.0,0.1.1  # optional exact previous versions to sign
   RELEASE_WORK_ROOT=${TMPDIR:-/tmp}/appliance-build
   K3S_VERSION_OVERRIDE=v1.30.4+k3s1
   HELM_VERSION=v3.21.1
@@ -282,6 +283,18 @@ if [[ -z "${default_product_version}" ]]; then
   exit 2
 fi
 PRODUCT_VERSION="${USER_PRODUCT_VERSION:-${default_product_version}}"
+SUPPORTED_UPGRADE_ARGS=""
+if [[ -n "${SUPPORTED_UPGRADE_SOURCES:-}" ]]; then
+  version_pattern='[a-zA-Z0-9][a-zA-Z0-9.+_-]*'
+  if [[ ! "${SUPPORTED_UPGRADE_SOURCES}" =~ ^${version_pattern}(,${version_pattern})*$ ]]; then
+    echo 'build-full-bundle: SUPPORTED_UPGRADE_SOURCES must be comma-separated exact versions without spaces' >&2
+    exit 2
+  fi
+  IFS=, read -r -a upgrade_sources <<< "${SUPPORTED_UPGRADE_SOURCES}"
+  for upgrade_source in "${upgrade_sources[@]}"; do
+    SUPPORTED_UPGRADE_ARGS+=" --supported-upgrade-source ${upgrade_source}"
+  done
+fi
 CODE_REPO_SOURCE="${USER_CODE_REPO_SOURCE:-${CODE_REPO_SOURCE:-}}"
 CTL_REPO_SOURCE="${USER_CTL_REPO_SOURCE:-${CTL_REPO_SOURCE:-}}"
 HELM_BINARY="${USER_HELM_BINARY:-${HELM_BINARY:-}}"
@@ -2633,7 +2646,7 @@ ${PROVIDER_SVC_ARCHIVE_ARG_LINES}
 ${APPLICATION_IDENTITY_ARCHIVE_ARG_LINES}
 ${AUTH_SERVICE_ARCHIVE_ARG_LINES}
 
-RELEASE_INPUT_ARGS=(--out-file "/workspace/.run/release-input-${PRODUCT_VERSION}.tar.gz" ${ARCHIVE_RELEASE_INPUT_SKIP_ARG} ${MINI_APP_ARCHIVE_ARGS})
+RELEASE_INPUT_ARGS=(--out-file "/workspace/.run/release-input-${PRODUCT_VERSION}.tar.gz" ${ARCHIVE_RELEASE_INPUT_SKIP_ARG} ${MINI_APP_ARCHIVE_ARGS}${SUPPORTED_UPGRADE_ARGS})
 bash ./scripts/package/archive-release-input.sh \\
   "\${RELEASE_INPUT_ARGS[@]}" \\
   --code-version "\${CODE_VERSION}" \\

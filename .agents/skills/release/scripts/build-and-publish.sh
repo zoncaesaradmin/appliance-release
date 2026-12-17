@@ -120,6 +120,7 @@ reject_removed_build_publish_packaging_keys "${CONFIG_PATH}"
 resolve_bundle_store_mode "${CONFIG_PATH}" >/dev/null
 
 BUILD_FLOW_MODE="$(resolve_build_flow_mode "${CONFIG_PATH}")"
+SUPPORTED_UPGRADE_SOURCES="$(config_get_optional "${CONFIG_PATH}" "release.supported_upgrade_sources" || true)"
 MINI_APP_INPUT_DIR="$(config_get_optional "${CONFIG_PATH}" "build_flow.mini_app_input_dir" || true)"
 if [[ -n "${MINI_APP_INPUT_DIR}" && ( "${MINI_APP_INPUT_DIR}" != /* || "${MINI_APP_INPUT_DIR}" == *:* ) ]]; then
   fail "build_flow.mini_app_input_dir must be an absolute build-host path without a colon"
@@ -313,7 +314,9 @@ run_step() {
 }
 
 bootstrap_cmd="cd $(shell_quote "${REMOTE_CWD}") && set -euo pipefail && ${BUILD_PRODUCT_ENV_PREFIX}${BOOTSTRAP_CMD}"
-build_env_prefix="$(append_env_assignments "${BUILD_PRODUCT_ENV_PREFIX}" "ZON_MINI_APP_INPUT_DIR" "${MINI_APP_INPUT_DIR}")"
+build_env_prefix="$(append_env_assignments "${BUILD_PRODUCT_ENV_PREFIX}" \
+  "ZON_MINI_APP_INPUT_DIR" "${MINI_APP_INPUT_DIR}" \
+  "SUPPORTED_UPGRADE_SOURCES" "${SUPPORTED_UPGRADE_SOURCES}")"
 build_cmd="cd $(shell_quote "${REMOTE_CWD}") && set -euo pipefail && ${build_env_prefix}${BUILD_CMD}"
 publish_cmd="cd $(shell_quote "${REMOTE_CWD}") && set -euo pipefail && ${PUBLISH_PRODUCT_ENV_PREFIX}${EFFECTIVE_PUBLISH_CMD}"
 
