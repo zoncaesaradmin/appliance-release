@@ -4,24 +4,13 @@
 
 ### Give the developer the kit
 
-Developers download `zon-app-kit-v1.tar.gz` from the Artifact Server. Use the
-server's HTTPS origin for `ARTIFACT_SERVER` and an appliance bearer token with
-`files.read` for `ARTIFACT_READ_TOKEN`.
+Send developers to [Zonity Developers](https://zonity.in/developers/) for the
+public download, SHA-256 checksum, and quickstart. The archive includes the
+complete authoring and fixture test walkthrough. To publish a new version, run
+`make stage-app-kit KIT_VERSION=<new-version>` in `zonity-website` with the
+intended `appliance-code` revision checked out alongside it. The website README
+describes how to publish the archive and checksum through a website PR.
 
-```sh
-(
-  set -e
-  kit_base="${ARTIFACT_SERVER%/}/api/v1/files/developer-kits/zon-app-kit/v1"
-  for file in zon-app-kit-v1.tar.gz zon-app-kit-v1.tar.gz.sha256; do
-    printf 'Authorization: Bearer %s\n' "$ARTIFACT_READ_TOKEN" |
-      curl --fail --silent --show-error --header @- --output "$file" "$kit_base/$file"
-  done
-  shasum -a 256 -c zon-app-kit-v1.tar.gz.sha256
-)
-```
-
-The appliance-code maintainer builds the archive with `make mini-app-kit`.
-The archive includes the complete authoring and fixture test walkthrough.
 Agree on the app ID, numeric runtime UID/GID and target architecture with the
 developer. The developer builds in their own workspace and submits three
 files plus the matching source revision, build instructions, and test results.
