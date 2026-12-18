@@ -1,6 +1,6 @@
 # Zon Appliance / Zonited Project Context
 
-This repository is part of one product implemented across three repositories:
+This repository is part of one platform implemented across three repositories:
 
 | Repository | Responsibility |
 | --- | --- |
@@ -11,7 +11,8 @@ This repository is part of one product implemented across three repositories:
 The handoff is:
 
 ```text
-appliance-code → release-input → appliance-release signed bundle → appliance-ctl target install
+reviewed Zonapp builds → locked release staging → appliance-code release-input
+→ appliance-release signed packs → appliance-ctl target install
 ```
 
 ## Functional model

@@ -11,34 +11,13 @@ The normal flow is: `appliance-code` produces product artifacts → `appliance-r
 See [PROJECT.md](PROJECT.md) for the shared functional model and working
 guidelines across all three repositories.
 
-## Main Commands
+## Build and install
 
-- `make verify`
-  Local checks for this repo.
-- `make build-and-publish`
-  Build-host release sequence (bootstrap → build → publish). Prefer this
-  for CI: inject `DEV_*`, `RELEASE_WORK_ROOT`, and optional
-  `PRODUCT_VERSION` in the runner env; no script paths needed in the workflow.
-  Equivalent leaf scripts (same sequence):
-  1. `bash ./scripts/bootstrap-build-host.sh`
-  2. `bash ./scripts/build-full-bundle.sh`
-  3. `bash ./scripts/publish-release.sh`
-
-The build flow exports:
-
-- `appliance-<product-version>-foundation.tar.gz`
-- `release-signing.pub`
-
-## Build-Host Bootstrap
-
-The Linux build machine needs a one-time bootstrap for `appliance-code`'s
-Podman dev-container path:
-
-```bash
-export DEV_REGISTRY_USER=<github-username>
-export DEV_REGISTRY_TOKEN=<PAT with read:packages>
-bash ./scripts/bootstrap-build-host.sh
-```
+Start with the [release loop](docs/developer-guide.md#run-an-appliance-release).
+It builds, publishes, installs and verifies the signed appliance packs. An
+application release stages its standalone Zonapps from the
+[architecture-specific lock](configs/zonapps.lock.json). Run `make verify` for
+local repository checks.
 
 ## Documentation By Machine / Use Case
 

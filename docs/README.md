@@ -21,7 +21,7 @@ Use this index to find the one canonical document for your task.
 - Complete product component super-set and build stages:
   [component-catalog.md](component-catalog.md)
   ([components.yaml](components.yaml))
-- Offline build-host dependency seeding (sibling repo):
+- Offline build-host dependency seeding:
   [offline-build-deps.md](offline-build-deps.md)
 - Running the lower-level manual bundle assembly path:
   [manual-bundle-assembly.md](manual-bundle-assembly.md)
@@ -32,7 +32,6 @@ Use this index to find the one canonical document for your task.
 
 ## Specialized / Internal
 
-- Automation Runtime architecture and metadata contract:
 - PostgreSQL control-plane migration and deployment-profile implementation:
   [internal/postgresql-deployment-profile-plan.md](internal/postgresql-deployment-profile-plan.md)
 - Configuration archive, PostgreSQL recovery, and install bootstrap plan:

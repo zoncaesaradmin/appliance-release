@@ -46,7 +46,8 @@ At minimum, stage these install-ready artifacts somewhere local:
 Important notes:
 
 - the `release-input` chart archive is already bundle-ready
-- appliance-profile selection is not a bundle split in v1
+- assemble the delivery packs required by the install profile; the release loop
+  resolves the pack list from the signed release index
 - keep one portable `values.yaml` in the bundle and pass the chosen
   product-facing profile at install time
 
@@ -129,3 +130,10 @@ scp ./keys/release-signing.pub user@host:/tmp/
 
 After transfer, use [operator-guide.md](operator-guide.md) for the target-host
 install, upgrade, repair, uninstall, or reset steps.
+
+
+For a build-host-only CI job, `make build-and-publish` runs the same
+bootstrap, build and publish scripts as the release loop. Set `TARGET_ARCH`,
+`DEV_*` and `RELEASE_WORK_ROOT` in the runner environment. Use
+`make product-bundle CONFIG="$(pwd)/configs/product-bundle.sample.env"` to
+exercise assembly with placeholder inputs on an AMD64 Ubuntu build host.

@@ -114,7 +114,7 @@ def stage_files(selection, arch, output, lan):
         if (descriptor["id"], descriptor["version"], descriptor["architecture"], descriptor["archiveSha256"]) != (
                 app["id"], app["version"], arch, app["sha256"]["oci.tar"]):
             raise ValueError(f"Zonapp descriptor does not match the lock: {app['id']}")
-        print(f"verified Zonapp {app['id']} {app['version']} {arch} at {app['commit']} from {'LAN files' if lan else 'GitHub'}",
+        print(f"verified Zonapp {app['id']} {app['version']} {arch} from {'LAN files' if lan else 'GitHub'} (locked source {app['commit']})",
               file=sys.stderr)
 
 

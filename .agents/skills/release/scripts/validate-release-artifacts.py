@@ -40,6 +40,8 @@ def mini_app_repositories(artifacts: dict, root: Path, entries: dict, pack: str)
         return ()
 
     catalog = load_json(require_file_artifact(artifacts, "miniAppCatalog", root))
+    if not isinstance(catalog, dict) or set(catalog) != {"apps"} or not isinstance(catalog["apps"], list):
+        raise ValueError("mini-app catalog must contain an apps array")
     if pack == "foundation":
         entry = require_bundle_entry(entries, path, "mini-app catalog")
         if entry.get("component") != "configuration":

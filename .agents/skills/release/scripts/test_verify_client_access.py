@@ -21,6 +21,14 @@ ROOT = Path(__file__).resolve().parents[4]
 SCRIPT = ROOT / ".agents" / "skills" / "release" / "scripts" / "verify-client-access.sh"
 
 
+def fixture_environment() -> dict[str, str]:
+    env = os.environ.copy()
+    for name in ("APPLIANCE_FIRST_ADMIN_PASSWORD", "APPLIANCE_FIRST_OPERATOR_PASSWORD",
+                 "APPLIANCE_ACCESS_TOKEN", "APPLIANCE_OPERATOR_TOKEN"):
+        env.pop(name, None)
+    return env
+
+
 def test_direct_origin_policy_preserves_internal_ports_only() -> None:
     for origin, termination, ip, expected in (
         ("https://public.fixture.test:8443", "cloudflare", "127.0.0.1", "http://public.fixture.test"),
@@ -96,7 +104,7 @@ if args and pathlib.Path(args[0]).name == "verify-artifact-access.py":
 os.execv({sys.executable!r}, [{sys.executable!r}, *args])
 ''')
             python.chmod(0o755)
-            env = {**os.environ, **settings, "PATH": f"{tools}:{settings['PATH']}", "HOME": str(root),
+            env = {**fixture_environment(), **settings, "PATH": f"{tools}:{settings['PATH']}", "HOME": str(root),
                    "FIXTURE_PORT": str(server.server_port), "PROBE_LOG": str(root / "probes.jsonl"),
                    "ARTIFACT_PROBE_SEEN": str(root / "artifact-seen"),
                    "APPLIANCE_FIRST_ADMIN_PASSWORD": "fixture-password", "APPLIANCE_FIRST_OPERATOR_PASSWORD": "fixture-operator-password",
@@ -291,7 +299,7 @@ def test_positive_artifact_access_is_verified() -> None:
         thread.start()
         try:
             run_dir = tmp / "run"
-            env = os.environ.copy()
+            env = fixture_environment()
             env["APPLIANCE_ACCESS_TOKEN"] = "session-token"
             result = subprocess.run(
                 [
@@ -332,7 +340,7 @@ def test_artifact_access_reports_html_v2_misroute() -> None:
         thread.start()
         try:
             run_dir = tmp / "run"
-            env = os.environ.copy()
+            env = fixture_environment()
             env["APPLIANCE_ACCESS_TOKEN"] = "session-token"
             result = subprocess.run(
                 [
@@ -384,7 +392,7 @@ def test_disabled_artifact_access_rejects_ui_catchall_html() -> None:
         thread.start()
         try:
             run_dir = tmp / "run"
-            env = os.environ.copy()
+            env = fixture_environment()
             env["APPLIANCE_ACCESS_TOKEN"] = "session-token"
             result = subprocess.run(
                 [
@@ -421,7 +429,7 @@ def test_positive_artifact_access_accepts_denied_scope_token_with_empty_actions(
         thread.start()
         try:
             run_dir = tmp / "run"
-            env = os.environ.copy()
+            env = fixture_environment()
             env["APPLIANCE_ACCESS_TOKEN"] = "session-token"
             result = subprocess.run(
                 [
@@ -477,7 +485,7 @@ def test_verify_client_access_defaults_admin_denied_scope_to_informational() -> 
                 ),
                 encoding="utf-8",
             )
-            env = os.environ.copy()
+            env = fixture_environment()
             env["APPLIANCE_FIRST_ADMIN_PASSWORD"] = "fake-password"
             env.update(product_fixture(tmp, run_dir))
             result = subprocess.run(
@@ -534,7 +542,7 @@ def test_verify_client_access_prefers_bootstrap_admin_username() -> None:
                 ),
                 encoding="utf-8",
             )
-            env = os.environ.copy()
+            env = fixture_environment()
             env["APPLIANCE_FIRST_ADMIN_PASSWORD"] = "fake-password"
             env.update(product_fixture(tmp, run_dir))
             env["APPLIANCE_FIRST_OPERATOR_PASSWORD"] = "fake-operator-password"
@@ -594,9 +602,7 @@ def test_optional_bootstrap_verification_scopes() -> None:
                 if case == "derived-origin":
                     config["install"].update(appliance_name="fixture-appliance", dns_zone="fixture.test")
                 config_path.write_text(json.dumps(config))
-                env = {**os.environ, **product_fixture(tmp, run_dir), "HOME": str(tmp)}
-                for name in ("APPLIANCE_FIRST_ADMIN_PASSWORD", "APPLIANCE_FIRST_OPERATOR_PASSWORD", "APPLIANCE_ACCESS_TOKEN", "APPLIANCE_OPERATOR_TOKEN"):
-                    env.pop(name, None)
+                env = {**fixture_environment(), **product_fixture(tmp, run_dir), "HOME": str(tmp)}
                 if case in console_cases:
                     env["APPLIANCE_FIRST_ADMIN_PASSWORD"] = "console-password"
                 if case == "public-origin":
@@ -650,7 +656,7 @@ def test_artifact_access_fails_when_denied_scope_is_enforced() -> None:
         thread.start()
         try:
             run_dir = tmp / "run"
-            env = os.environ.copy()
+            env = fixture_environment()
             env["APPLIANCE_ACCESS_TOKEN"] = "session-token"
             result = subprocess.run(
                 [
@@ -702,7 +708,7 @@ def test_rejects_unexpected_status_and_shape() -> None:
                     "base_url": f"http://127.0.0.1:{server.server_port}", "username": "admin"}}))
                 result = subprocess.run(["bash", str(SCRIPT), "--config", str(config),
                                          "--run-dir", str(root / "run"), "--appliance-profile", "core"],
-                                        env={**os.environ, "APPLIANCE_FIRST_ADMIN_PASSWORD": "fixture-password"},
+                                        env={**fixture_environment(), "APPLIANCE_FIRST_ADMIN_PASSWORD": "fixture-password"},
                                         text=True, capture_output=True, timeout=30)
                 assert result.returncode != 0, (case, result.stdout)
             finally:
@@ -732,7 +738,7 @@ def test_login_failure_headers_are_always_redacted() -> None:
                     "base_url": f"http://127.0.0.1:{server.server_port}", "username": "admin"}}))
                 result = subprocess.run(["bash", str(SCRIPT), "--config", str(config),
                     "--run-dir", str(run_dir), "--appliance-profile", "core"],
-                    env={**os.environ, "APPLIANCE_FIRST_ADMIN_PASSWORD": "fixture-password"},
+                    env={**fixture_environment(), "APPLIANCE_FIRST_ADMIN_PASSWORD": "fixture-password"},
                     capture_output=True, text=True, timeout=30)
                 assert result.returncode != 0, (case, result.stdout)
                 meta = (run_dir / "logs/client-login-meta.txt").read_text()
