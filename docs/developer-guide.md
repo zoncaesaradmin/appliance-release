@@ -67,28 +67,29 @@ from the release index based on the profile's capabilities.
 Run the app preparation command once when the apps going into your appliance
 release have changed. Copy the [mini-app config example](../configs/mini-apps.example.yaml),
 set `kit_dir` to the extracted [Zonapp Kit](https://zonity.in/developers/), and
-list the local Git checkouts under `apps`, keyed by manifest ID. A path selects
-the current commit in a clean checkout. To use the same checkout while you
-have unrelated local edits, set `path` and `ref` for that app. `ref` can be a
-local tag, branch, or commit hash. The script packages only the selected
-commit and leaves staged, unstaged, and untracked files alone.
+list the local Git checkouts under `apps`, keyed by manifest ID. Repo paths
+are sufficient for routine runs.
 
 ```yaml
 kit_dir: ~/ws/zonapp-kit-v1
 apps:
-  water-can:
-    path: ~/ws/zonapp-water-can
-    ref: v0.1.4
-  monthly-fee:
-    path: ~/ws/zonapp-monthly-bills
-    ref: v0.1.4
+  water-can: ~/ws/zonapp-water-can
+  monthly-fee: ~/ws/zonapp-monthly-bills
 ```
 
-Fetch a published tag if it is missing locally. To publish new app changes,
-bump the version in `app.json` and `openapi.json` and include the changes in a
-local Git commit. The script pushes the release tag for that commit when it
-publishes. The app's GitHub `origin` must allow publishing tags and releases,
-and the published assets must be readable by the release tooling.
+The command selects the newest stable GitHub release with all three assets for
+the configured architecture. It verifies the remote source tag, so you can
+reuse a published release while your local checkout is on an older version or
+has local edits. It rejects an automatic selection below the current lock for
+that architecture.
+
+To publish new app changes, bump the version in `app.json` and `openapi.json`,
+commit the changes, and run the same command from a clean checkout. A committed
+app version newer than the latest complete release for the architecture is
+built from `HEAD`. The script pushes the matching release tag. The app's GitHub
+`origin` must allow publishing tags and releases, and the published assets must
+be readable by the release tooling. For a one-off pin, an app entry can still
+use `path` and `ref` with a local Git tag, branch, or commit hash.
 
 ```sh
 time bash scripts/prepare-zonapps.sh \
@@ -97,18 +98,19 @@ time bash scripts/prepare-zonapps.sh \
 ```
 
 Set `GITHUB_TOKEN` or `GH_TOKEN` in the workstation environment. The command
-uses the configured architecture and runs each selected app's `make package`
-from its committed source. The Go apps require Go, Node.js, and a running
-Linux Podman engine. Day-to-day testing still uses the app's fixture gateway
-and `make test`.
+uses the configured architecture and runs `make package` from committed source
+when an app needs a build. Building the Go apps requires Go, Node.js, and a
+running Linux Podman engine. Day-to-day testing still uses the app's fixture
+gateway and `make test`.
 
 The command publishes the app source tag and the OCI archive, OpenAPI contract,
-and release descriptor as GitHub release assets. An existing complete release
-for the same source tag can be reused after verifying its bytes. For an offline
+and release descriptor as release assets in each app's GitHub repository.
+Existing assets are reused after verifying their bytes. For an offline
 appliance build, the command also mirrors and verifies the selected assets
 using the LAN registry environment variables named in the build/publish
 config. It then updates [`configs/zonapps.lock.json`](../configs/zonapps.lock.json)
-with the version, full source commit, and all three SHA-256 checksums. Apps you
+with the version, full source commit, and all three SHA-256 checksums. The
+appliance-release Git repo tracks the lock for these artifacts. Apps you
 didn't select and the other architecture keep their current pins. The lock
 update stays uncommitted.
 

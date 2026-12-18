@@ -16,9 +16,9 @@ while (($#)); do
       cat <<'HELP'
 usage: prepare-zonapps.sh --mini-app-config PATH --build-publish-config PATH
 
-Build the configured apps from committed Git source, publish their GitHub
-release assets, and update configs/zonapps.lock.json. A path uses a clean HEAD.
-Set a path and ref for an app to select a commit from a checkout with local edits.
+Prepare the configured apps and update configs/zonapps.lock.json. A path selects
+the newest published release for the architecture, or publishes committed HEAD
+when it has a newer app version. Set path and ref to select a specific commit.
 Offline mode also mirrors the selected pins to the configured LAN Artifact
 Server. GITHUB_TOKEN (or GH_TOKEN) must have permission to publish app releases.
 
@@ -105,9 +105,6 @@ def repository_name(url):
 def app_source(app_id, repo, locked, ref=None):
     if Path(git(repo, "rev-parse", "--show-toplevel")).resolve() != repo:
         raise ValueError(f"{repo}: expected the root of a Zonapp checkout")
-    if ref is None and git(repo, "status", "--porcelain", "--untracked-files=normal"):
-        raise ValueError(f"{repo}: the checkout has local changes. Commit changes you want to publish, "
-                         f"or set apps.{app_id}.path and apps.{app_id}.ref to use a specific committed revision")
     repository = repository_name(git(repo, "remote", "get-url", "origin"))
     if repository.lower() != repository_name(git(repo, "remote", "get-url", "--push", "origin")).lower():
         raise ValueError(f"{repo}: fetch and push origins must identify the same GitHub repo")
@@ -130,19 +127,38 @@ def tag_commit(repo, tag_ref):
     return refs.get(tag_ref + "^{}") or refs.get(tag_ref)
 
 
+def github_releases(endpoint):
+    for page in range(1, 1_001):
+        entries = api(f"{endpoint}/releases?per_page=100&page={page}")
+        yield from entries
+        if len(entries) < 100:
+            return
+    raise ValueError(f"could not enumerate GitHub releases for {endpoint}")
+
+
 def find_release(endpoint, tag):
     release = api(f"{endpoint}/releases/tags/{tag}", missing_ok=True)
     if release is not None:
         return release
     # Drafts may be absent from the tag lookup. Find them on interrupted runs.
-    for page in range(1, 1_001):
-        entries = api(f"{endpoint}/releases?per_page=100&page={page}")
-        for entry in entries:
-            if entry["tag_name"] == tag:
-                return entry
-        if len(entries) < 100:
-            return None
-    raise ValueError(f"could not enumerate GitHub releases for {endpoint}")
+    return next((entry for entry in github_releases(endpoint) if entry["tag_name"] == tag), None)
+
+
+def version_key(version):
+    return tuple(map(int, version.split(".")))
+
+
+def latest_published_release(endpoint, app_id, arch):
+    required = {staging["asset_name"]({"id": app_id}, arch, ext) for ext in EXTENSIONS}
+    candidates = []
+    for release in github_releases(endpoint):
+        tag = release["tag_name"]
+        if (release["draft"] or release["prerelease"] or not tag.startswith("v")
+                or not VERSION.fullmatch(tag[1:])):
+            continue
+        if required <= {asset["name"] for asset in release["assets"]}:
+            candidates.append((tag[1:], release))
+    return max(candidates, key=lambda candidate: version_key(candidate[0]), default=(None, None))
 
 
 def build_package(app_id, repo, commit, arch, kit, work):
@@ -184,19 +200,34 @@ def asset_digests(entry, arch, release):
 
 def plan_app(app_id, repo, arch, kit, work, current, locked, ref=None):
     entry = app_source(app_id, repo, locked, ref)
-    tag = "v" + entry["version"]
-    remote = tag_commit(repo, "refs/tags/" + tag)
-    if remote is not None and remote != entry["commit"]:
-        raise ValueError(f"{app_id} {tag} points to another commit; bump app.json and OpenAPI versions")
     endpoint = "repos/" + entry["repository"]
-    release = find_release(endpoint, tag)
+    version, release = latest_published_release(endpoint, app_id, arch) if ref is None else (None, None)
+    use_published = version is not None and version_key(version) >= version_key(entry["version"])
+    selected_version = version if use_published else entry["version"]
+    if ref is None and current and version_key(selected_version) < version_key(current["version"]):
+        raise ValueError(f"{app_id}: automatic selection v{selected_version} would downgrade the "
+                         f"{arch} lock from v{current['version']}; restore the locked release or prepare a newer version")
+
+    tag = "v" + selected_version
+    remote = tag_commit(repo, "refs/tags/" + tag)
+    if not use_published:
+        if remote is not None and remote != entry["commit"]:
+            raise ValueError(f"{app_id} {tag} points to another commit; bump app.json and OpenAPI versions")
+        release = find_release(endpoint, tag)
     if release and not remote:
         raise ValueError(f"{app_id} {tag}: a GitHub release exists without a matching source tag")
+    if use_published:
+        if entry["commit"] != remote:
+            print(f"{app_id}: using published {tag} for {arch}; checkout HEAD v{entry['version']} "
+                  "is outside this release. Bump app.json and OpenAPI versions to publish local changes.", flush=True)
+        entry.update(version=selected_version, commit=remote)
     published = asset_digests(entry, arch, release)
     files = {}
     if set(published) == set(EXTENSIONS):
         entry["sha256"] = published
     else:
+        if ref is None and git(repo, "status", "--porcelain", "--untracked-files=normal"):
+            raise ValueError(f"{repo}: commit app changes and use a clean checkout to publish {tag}")
         files = build_package(app_id, repo, entry["commit"], arch, kit, work)
         checksums = {ext: staging["file_sha256"](file) for ext, file in files.items()}
         if any(checksums[ext] != digest for ext, digest in published.items()):
@@ -212,7 +243,7 @@ def publish(plan, arch):
     tag = "v" + entry["version"]
     ref = "refs/tags/" + tag
     remote = tag_commit(repo, ref)
-    if remote is None:
+    if remote is None and release is None:
         subprocess.run(["git", "-C", str(repo), "push", "origin", f"{entry['commit']}:{ref}"], check=True)
         remote = tag_commit(repo, ref)
     if remote != entry["commit"]:
@@ -230,10 +261,11 @@ def publish(plan, arch):
         asset = api(f"{endpoint}/releases/{release['id']}/assets", method="POST", filename=files[ext])
         if asset.get("digest") != "sha256:" + entry["sha256"][ext]:
             raise ValueError(f"GitHub did not verify the uploaded checksum for {files[ext].name}")
+    action = "Published" if files or release["draft"] else "Reused"
     if release["draft"]:
         api(f"{endpoint}/releases/{release['id']}", method="PATCH",
             data={"draft": False, "make_latest": "false"})
-    print(f"Published {entry['repository']} {tag} for {arch}", flush=True)
+    print(f"{action} {entry['repository']} {tag} for {arch}", flush=True)
 
 
 def configure_mirror(source):

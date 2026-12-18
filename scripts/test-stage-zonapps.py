@@ -171,22 +171,69 @@ class PrepareZonappsTests(unittest.TestCase):
                 self.prepare["prepare"]()
         self.assertEqual(self.lock.read_bytes(), original)
 
-    def test_reuses_assets_at_a_matching_source_tag(self):
-        app = {key: value for key, value in self.updated.items() if key != "sha256"}
-        release = {"assets": [
-            {"name": f"notes-amd64.{ext}", "digest": f"sha256:{digest}"}
-            for ext, digest in self.updated["sha256"].items()
+    def published_release(self, pin, *, arch="amd64", draft=False, prerelease=False):
+        return {"tag_name": f"v{pin['version']}", "draft": draft, "prerelease": prerelease, "assets": [
+            {"name": f"notes-{arch}.{ext}", "digest": f"sha256:{digest}"}
+            for ext, digest in pin["sha256"].items()
         ]}
 
-        def unexpected_build(*args):
-            self.fail("a complete published release should reuse the existing assets")
+    def test_explicit_ref_reuses_assets_at_a_matching_source_tag(self):
+        app = {key: value for key, value in self.updated.items() if key != "sha256"}
+        release = self.published_release(self.updated)
 
-        with patch.dict(self.prepare, {"app_source": lambda *args: app,
-                                       "tag_commit": lambda *args: app["commit"],
-                                       "find_release": lambda *args: release, "build_package": unexpected_build}):
-            result = self.prepare["plan_app"]("notes", self.root, "amd64", self.root, self.root, self.old, [self.old])
+        with patch.dict(self.prepare, {"app_source": lambda *args: app, "tag_commit": lambda *args: app["commit"],
+                                       "find_release": lambda *args: release}):
+            result = self.prepare["plan_app"]("notes", self.root, "amd64", self.root, self.root, self.old,
+                                              [self.old], "v1.1.0")
         self.assertEqual(result[0], self.updated)
         self.assertEqual(result[3], {})
+
+    def test_auto_selects_highest_complete_stable_release_over_old_head(self):
+        latest = self.updated | {"version": "1.10.0"}
+        newer = self.updated | {"version": "2.0.0"}
+        releases = [self.published_release(latest), self.published_release(newer, arch="arm64"),
+                    self.published_release(newer, draft=True), self.published_release(newer, prerelease=True),
+                    self.published_release(self.updated | {"version": "1.9.0"})]
+        head = {key: value for key, value in self.old.items() if key != "sha256"}
+
+        def tag_commit(repo, ref):
+            self.assertEqual(ref, "refs/tags/v1.10.0")
+            return latest["commit"]
+
+        with patch.dict(self.prepare, {"app_source": lambda *args: head, "tag_commit": tag_commit,
+                                       "github_releases": lambda *args: releases}):
+            entry, _, _, files = self.prepare["plan_app"]("notes", self.root, "amd64", self.root, self.root,
+                                                         self.old, [self.old])
+        self.assertEqual(entry, latest)
+        self.assertEqual(files, {})
+
+    def test_auto_selects_new_version_from_head_for_packaging(self):
+        head = {key: value for key, value in self.updated.items() if key != "sha256"}
+        releases = [self.published_release(self.old)]
+        files = {ext: self.root / f"notes.{ext}" for ext in zonapps.RELEASE_FILES}
+        for ext, path in files.items():
+            path.write_text(ext)
+
+        def build(app_id, repo, commit, arch, kit, work):
+            self.assertEqual((app_id, commit, arch), ("notes", head["commit"], "amd64"))
+            return files
+
+        with patch.dict(self.prepare, {"app_source": lambda *args: head, "tag_commit": lambda *args: None,
+                                       "github_releases": lambda *args: releases, "find_release": lambda *args: None,
+                                       "git": lambda *args: "", "build_package": build}):
+            entry, _, release, packaged = self.prepare["plan_app"]("notes", self.root, "amd64", self.root,
+                                                                 self.root, self.old, [self.old])
+        self.assertIsNone(release)
+        self.assertEqual(packaged, files)
+        self.assertEqual(entry, head | {"sha256": {ext: zonapps.file_sha256(path) for ext, path in files.items()}})
+
+    def test_auto_selection_preserves_newer_lock(self):
+        head = {key: value for key, value in self.old.items() if key != "sha256"}
+        with patch.dict(self.prepare, {"app_source": lambda *args: head,
+                                       "github_releases": lambda *args: [self.published_release(self.old)]}):
+            with self.assertRaisesRegex(ValueError, "would downgrade the amd64 lock"):
+                self.prepare["plan_app"]("notes", self.root, "amd64", self.root, self.root,
+                                         self.updated, [self.updated])
 
     def test_explicit_ref_selects_committed_source_from_a_dirty_checkout(self):
         _, repo, _, _ = self.plan
@@ -216,8 +263,10 @@ class PrepareZonappsTests(unittest.TestCase):
         self.assertEqual((entry["commit"], entry["version"]), (source, "1.0.0"))
         self.assertEqual(git(repo, "status", "--porcelain"), status)
         self.assertEqual(json.loads(manifest.read_text())["version"], "2.0.0")
-        with self.assertRaisesRegex(ValueError, "checkout has local changes"):
-            app_source("notes", repo, [self.old])
+        with patch.dict(self.prepare, {"github_releases": lambda *args: [], "tag_commit": lambda *args: None,
+                                       "find_release": lambda *args: None}):
+            with self.assertRaisesRegex(ValueError, "use a clean checkout to publish"):
+                self.prepare["plan_app"]("notes", repo, "amd64", self.root, self.root, self.old, [self.old])
         with self.assertRaisesRegex(ValueError, "does not resolve to a local Git commit"):
             app_source("notes", repo, [self.old], "missing-ref")
 
