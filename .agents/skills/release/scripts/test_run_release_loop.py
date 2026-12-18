@@ -18,7 +18,7 @@ def write_executable(path: Path, text: str) -> None:
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
 
-def run_case(failure_stage="dependency", verify_local=False) -> None:
+def run_case(failure_stage="dependency", verify_local=False, target_arch="amd64") -> None:
     with tempfile.TemporaryDirectory(prefix="release-loop-test-") as raw:
         root = Path(raw)
         repos = root / "ws"
@@ -96,7 +96,7 @@ echo release-success
             f"  remote_build_root: {root / 'remote-build'}\n"
             "build_flow:\n"
             "  mode: offline\n"
-            "  target_arch: amd64\n"
+            f"  target_arch: {target_arch}\n"
             "bundle_store:\n"
             "  mode: static_http\n"
             "  base_url: http://127.0.0.1:8080\n"
@@ -112,7 +112,7 @@ echo release-success
             commit,
             "#!/usr/bin/env bash\n"
             "set -eu\n"
-            "printf '%s\\n' \"$*\" >> \"$COMMIT_LOG\"\n",
+            "printf '%s %s\\n' \"$TARGET_ARCH\" \"$*\" >> \"$COMMIT_LOG\"\n",
         )
         env = os.environ | {
             "COMMIT_LOG": str(commit_log),
@@ -153,7 +153,9 @@ echo release-success
             for line in runner_args.read_text(encoding="utf-8").splitlines()
         )
         assert all(("--verify-local" in line) == verify_local for line in runner_args.read_text().splitlines())
-        assert len(commit_log.read_text(encoding="utf-8").splitlines()) == int(attempts)
+        commits = commit_log.read_text(encoding="utf-8").splitlines()
+        assert len(commits) == int(attempts)
+        assert all(line.startswith(f"{target_arch} ") for line in commits), commits
         suite_calls = state / "suite.calls"
         assert (len(suite_calls.read_text().splitlines()) if suite_calls.exists() else 0) == (int(attempts) if verify_local else 0)
         assert seeded.exists() == (failure_stage == "dependency")
@@ -189,7 +191,7 @@ def test_discard_data_flag_is_forwarded_and_exclusive() -> None:
 
 if __name__ == "__main__":
     run_case()
-    run_case(verify_local=True)
+    run_case(verify_local=True, target_arch="arm64")
     for stage in ("install", "targetVerify", "clientVerify"):
         run_case(stage)
     test_install_retry_reuses_build_artifacts()

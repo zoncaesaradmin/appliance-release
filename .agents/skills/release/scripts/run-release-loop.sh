@@ -87,7 +87,7 @@ run_logged() {
 run_commit() {
   local log_path=$1
   local args=(--root "$REPO_ROOT" --message "$COMMIT_MESSAGE")
-  run_logged "$log_path" bash "$COMMIT_SCRIPT" "${args[@]}"
+  run_logged "$log_path" env TARGET_ARCH="$TARGET_ARCH" bash "$COMMIT_SCRIPT" "${args[@]}"
 }
 
 run_release() {
