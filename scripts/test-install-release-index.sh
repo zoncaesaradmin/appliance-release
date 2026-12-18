@@ -131,8 +131,15 @@ pack_id_is_published std-llm "foundation" && fail "std-llm must not be published
 req="$(required_packs_for_profile_from_index "${TMP}/all-packs.yaml" "application-core" | tr '\n' ' ' | sed 's/[[:space:]]*$//')"
 [[ "${req}" == "app-stack geo-stack provider-stack" ]] || fail "application-core packs: '${req}'"
 
-archive="$(pack_filename_from_index "${TMP}/all-packs.yaml" "storage-network")"
+archive="$(pack_filename_from_index "${TMP}/all-packs.yaml" "storage-network" amd64)"
 [[ "${archive}" == "appliance-0.1.0-storage-network-amd64.tar.gz" ]] || fail "storage-network archive: '${archive}'"
+sed 's/amd64/arm64/g' "${TMP}/all-packs.yaml" >"${TMP}/arm64.yaml"
+archive="$(pack_filename_from_index "${TMP}/arm64.yaml" "foundation" arm64)"
+[[ "${archive}" == "appliance-0.1.0-foundation-arm64.tar.gz" ]] || fail "arm64 foundation archive: '${archive}'"
+if pack_filename_from_index "${TMP}/arm64.yaml" foundation amd64 >"${TMP}/wrong-arch.log" 2>&1; then
+  fail "amd64 installer selected an arm64 pack"
+fi
+grep -q 'targets arm64, expected amd64' "${TMP}/wrong-arch.log" || fail 'wrong architecture error missing'
 mkdir -p "${TMP}/generic-pack"
 touch "${TMP}/generic-pack/manifest.json"
 tar -C "${TMP}" -czf "${TMP}/generic-pack.tar.gz" generic-pack

@@ -3043,7 +3043,7 @@ echo
 echo "next step on the build machine:"
 echo "  # PRODUCT_VERSION defaults from configs/default-product-version"
 echo "  # export dir is \$RELEASE_WORK_ROOT/export"
-echo "  # uploads to https://\$DEV_REGISTRY/api/v1/files/appliance/<version>/"
+echo "  # uploads to https://\$DEV_REGISTRY/api/v1/files/appliance/<version>/<arch>/"
 echo "  export RELEASE_WORK_ROOT=${RELEASE_WORK_ROOT}"
 echo "  # DEV_REGISTRY + DEV_REGISTRY_TOKEN (+ DEV_IMAGE_REPO / TLS) from build"
 echo "  # publish follows export/release-index.yaml (same packs as this build)"

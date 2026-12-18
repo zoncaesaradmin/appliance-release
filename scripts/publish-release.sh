@@ -17,7 +17,7 @@ Normal operation uses the authenticated appliance file API. First-appliance
 bootstrap may copy into a build-host HTTP document root until that API exists.
 
 Uploads to:
-  https://$DEV_REGISTRY/api/v1/files/appliance/<version>/
+  https://$DEV_REGISTRY/api/v1/files/appliance/<version>/<arch>/
 
 Normal appliance_files mode (default):
   DEV_REGISTRY              Artifact/dev registry host (no scheme)
@@ -41,7 +41,7 @@ published in that release.
 Options:
   --release-work-root DIR   Same as RELEASE_WORK_ROOT
   --product-version VERSION Same as PRODUCT_VERSION
-  --latest-alias            Also upload under appliance/latest/
+  --latest-alias            Also upload under appliance/latest/<arch>/
   --help                    Show this help
 
 Example (after bootstrap + build-full-bundle on the build host):
@@ -185,7 +185,7 @@ require_file "${RELEASE_INDEX}" "release index"
 require_file "${PUBLIC_KEY_FILE}" "release signing public key"
 require_file "${INSTALL_HELPER}" "install helper script"
 
-PACK_FILENAMES_TEXT="$(python3 - "${RELEASE_INDEX}" <<'PY'
+RELEASE_INDEX_SELECTION="$(python3 - "${RELEASE_INDEX}" "${PRODUCT_VERSION}" <<'PY'
 from pathlib import Path
 import sys
 
@@ -231,14 +231,20 @@ if any(pack not in known for pack in pack_ids) or len(pack_ids) != len(set(pack_
     raise SystemExit("publish-release: release index contains an unknown or duplicate delivery pack")
 if len(packs) != len(pack_ids) or len(packs) != len(set(packs)) or any(not name for name in packs):
     raise SystemExit("publish-release: release index must provide one unique archive filename per delivery pack")
+version = sys.argv[2]
+for name, pack_id in zip(packs, pack_ids):
+    if name != f"appliance-{version}-{pack_id}-{architecture}.tar.gz":
+        raise SystemExit(f"publish-release: archive filename does not match the version, pack and architecture: {name}")
+print(architecture)
 print("\n".join(packs))
 PY
 )"
+RELEASE_ARCH="${RELEASE_INDEX_SELECTION%%$'\n'*}"
 PACK_FILENAMES=()
 while IFS= read -r pack_filename; do
   [[ -n "${pack_filename}" ]] || continue
   PACK_FILENAMES+=("${pack_filename}")
-done < <(printf '%s\n' "${PACK_FILENAMES_TEXT}")
+done <<<"${RELEASE_INDEX_SELECTION#*$'\n'}"
 
 RELEASE_FILE_PAYLOADS=()
 for pack_file in "${PACK_FILENAMES[@]}"; do
@@ -370,19 +376,20 @@ RELEASE_PAYLOADS=(
   "${PUBLISHED_INSTALL_HELPER}"
 )
 
-REMOTE_VERSION_DIR="${PUBLIC_BASE_URL}/${PATH_PREFIX}/${PRODUCT_VERSION}"
+VERSION_PATH="${PATH_PREFIX}/${PRODUCT_VERSION}/${RELEASE_ARCH}"
+LATEST_PATH="${PATH_PREFIX}/latest/${RELEASE_ARCH}"
+REMOTE_VERSION_DIR="${PUBLIC_BASE_URL}/${VERSION_PATH}"
 if [[ "${PUBLISH_MODE}" == "appliance_files" ]]; then
   upload_payloads_to_api_dir "${REMOTE_VERSION_DIR}"
   if [[ "${LATEST_ALIAS}" == "1" ]]; then
-    REMOTE_LATEST_DIR="${PUBLIC_BASE_URL}/${PATH_PREFIX}/latest"
-    upload_payloads_to_api_dir "${REMOTE_LATEST_DIR}"
+    upload_payloads_to_api_dir "${PUBLIC_BASE_URL}/${LATEST_PATH}"
   fi
   echo "published release files via appliance file API:"
 else
   STATIC_ROOT="$(trim_trailing_slashes "${PUBLISH_STATIC_ROOT}")"
-  copy_payloads_to_static_dir "${STATIC_ROOT}/${PATH_PREFIX}/${PRODUCT_VERSION}"
+  copy_payloads_to_static_dir "${STATIC_ROOT}/${VERSION_PATH}"
   if [[ "${LATEST_ALIAS}" == "1" ]]; then
-    copy_payloads_to_static_dir "${STATIC_ROOT}/${PATH_PREFIX}/latest"
+    copy_payloads_to_static_dir "${STATIC_ROOT}/${LATEST_PATH}"
   fi
   echo "published release files to static HTTP document root ${STATIC_ROOT}:"
 fi

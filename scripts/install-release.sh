@@ -410,12 +410,17 @@ echo "  extra-tls-sans:    ${EXTRA_TLS_SANS:-none}"
 echo "  auth-otp-delivery: ${AUTH_SERVICE_OTP_DELIVERY_MODE:-event (default)}"
 echo "  node-name:         ${NODE_NAME:-host-hostname}"
 
-mkdir -p "${OUT_DIR}"
+case "$(uname -m)" in
+  amd64|x86_64) HOST_ARCH=amd64 ;;
+  arm64|aarch64) HOST_ARCH=arm64 ;;
+  *) echo 'install-release: host architecture must be amd64 or arm64' >&2; exit 2 ;;
+esac
 
-REMOTE_DIR="${BASE_URL}/${PATH_PREFIX}/${PRODUCT_VERSION}"
+REMOTE_DIR="${BASE_URL}/${PATH_PREFIX}/${PRODUCT_VERSION}/${HOST_ARCH}"
 if [[ "${USE_LATEST}" == "1" ]]; then
-  REMOTE_DIR="${BASE_URL}/${PATH_PREFIX}/latest"
+  REMOTE_DIR="${BASE_URL}/${PATH_PREFIX}/latest/${HOST_ARCH}"
 fi
+mkdir -p "${OUT_DIR}"
 
 BUNDLE_ARCHIVE=""
 RELEASE_INDEX_FILE="release-index.yaml"
@@ -584,7 +589,8 @@ PY
 pack_filename_from_index() {
   local index_path="$1"
   local wanted_pack="$2"
-  python3 - "${index_path}" "${wanted_pack}" <<'PY'
+  local host_arch="$3"
+  python3 - "${index_path}" "${wanted_pack}" "${host_arch}" <<'PY'
 from pathlib import Path
 import sys
 
@@ -596,8 +602,10 @@ except ImportError:
     yaml = None
 
 filename = ""
+architecture = ""
 if yaml is not None:
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    architecture = str(data.get("architecture") or "").strip()
     for item in data.get("packs") or []:
         if isinstance(item, dict) and str(item.get("id") or "").strip() == wanted:
             filename = str(item.get("filename") or "").strip()
@@ -606,6 +614,9 @@ else:
     in_packs = False
     current_id = ""
     for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("architecture:"):
+            architecture = line.split(":", 1)[1].strip()
+            continue
         if line.startswith("packs:"):
             in_packs = True
             continue
@@ -619,9 +630,11 @@ else:
         elif current_id == wanted and stripped.startswith("filename:"):
             filename = stripped.split(":", 1)[1].strip()
             break
+if architecture != sys.argv[3]:
+    raise SystemExit(f"install-release: {path} targets {architecture or 'unknown'}, expected {sys.argv[3]}")
 if not filename:
     raise SystemExit(f"install-release: package {wanted!r} is not published in {path}")
-if "/" in filename or filename in (".", ".."):
+if "/" in filename or not filename.endswith(f"-{architecture}.tar.gz"):
     raise SystemExit(f"install-release: invalid archive filename for package {wanted!r}")
 print(filename)
 PY
@@ -692,7 +705,7 @@ for payload in "${RELEASE_METADATA_FILES[@]}"; do
   curl_download "${OUT_DIR}/${payload}" "${REMOTE_DIR}/${payload}"
 done
 
-BUNDLE_ARCHIVE="$(pack_filename_from_index "${OUT_DIR}/${RELEASE_INDEX_FILE}" "foundation")"
+BUNDLE_ARCHIVE="$(pack_filename_from_index "${OUT_DIR}/${RELEASE_INDEX_FILE}" "foundation" "${HOST_ARCH}")"
 
 REQUIRED_PACKS_TEXT="$(required_packs_for_profile_from_index "${OUT_DIR}/${RELEASE_INDEX_FILE}" "${APPLIANCE_PROFILE}")"
 REQUIRED_PACKS=()
@@ -716,7 +729,8 @@ done
 
 REQUIRED_PACK_ARCHIVES=()
 for pack_id in "${REQUIRED_PACKS[@]}"; do
-  REQUIRED_PACK_ARCHIVES+=("$(pack_filename_from_index "${OUT_DIR}/${RELEASE_INDEX_FILE}" "${pack_id}")")
+  archive="$(pack_filename_from_index "${OUT_DIR}/${RELEASE_INDEX_FILE}" "${pack_id}" "${HOST_ARCH}")"
+  REQUIRED_PACK_ARCHIVES+=("${archive}")
 done
 
 echo "[1/5] Downloading delivery packs from ${REMOTE_DIR} ..."

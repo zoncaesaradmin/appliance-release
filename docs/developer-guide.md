@@ -427,11 +427,18 @@ capability packages are absent from that release.
 
 Publish uploads to:
 
-`https://$DEV_REGISTRY/api/v1/files/appliance/<version>/`
+`https://$DEV_REGISTRY/api/v1/files/appliance/<version>/<arch>/`
 
 Optional: `bash ./scripts/publish-release.sh --latest-alias` also
-uploads under `appliance/latest/`. `PRODUCT_VERSION` defaults from
+uploads under `appliance/latest/<arch>/`. Each architecture has its own
+index, checksums, and signing key. `PRODUCT_VERSION` defaults from
 `configs/default-product-version`.
+
+Use the same release-loop command for both architectures. Set
+`build_flow.target_arch` to `amd64` or `arm64` to match every target. The
+installer checks the target architecture before a reset and selects the matching
+bundle directory. For simultaneous builds on one host, use separate
+`release_workspace.remote_build_root` directories.
 
 For the first online appliance build, before an appliance files API exists,
 publish to a temporary build-host HTTP root:
@@ -446,7 +453,7 @@ python3 -m http.server 28081 --directory /home/zonsys/releases
 ```
 
 This produces URLs under
-`http://192.168.1.152:28081/appliance/<version>/`. Keep this temporary server
+`http://192.168.1.152:28081/appliance/<version>/<arch>/`. Keep this temporary server
 LAN-restricted. Once the artifact-server appliance is installed and healthy,
 seed it and use `bundle_store.mode: appliance_files` for subsequent releases.
 

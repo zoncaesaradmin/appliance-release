@@ -159,7 +159,7 @@ Notes:
   for the embedded-etcd inventory and K3s node identity.
   Omit the block for preload-only.
 - Publish always uses the appliance file API on `DEV_REGISTRY`
-  (`https://$DEV_REGISTRY/api/v1/files/appliance/<version>/`). Token/TLS reuse
+  (`https://$DEV_REGISTRY/api/v1/files/appliance/<version>/<arch>/`). Token/TLS reuse
   `DEV_REGISTRY_TOKEN` / `DEV_REGISTRY_TLS_VERIFY`. Optional config overrides:
   `registry_env`, `token_env`, `tls_verify_env`, `files_path`, or a `base_url`
   that already ends in the files path. `static_http` / SSH publish was removed.

@@ -78,6 +78,8 @@ require_cmd python3
 
 parse_target_host_cluster "${DEVHOST_CONFIG}"
 require_embedded_etcd_product_targets
+RELEASE_ARCH="$(resolve_target_arch_from_config "${BUILD_PUBLISH_CONFIG}")"
+require_target_host_architectures "${RELEASE_ARCH}"
 
 RELEASE_VERSION=""
 if [[ -n "${PRODUCT_VERSION:-}" ]]; then
@@ -289,10 +291,10 @@ run_embedded_etcd_flow() {
   scp -q "${inventory_local}" "${TARGET_BOOTSTRAP_HOST}:${inventory_remote}"
 
   if [[ "${BUNDLE_TRANSPORT}" == "devhost_scp" ]]; then
-    bootstrap_release_dir="${REMOTE_BUNDLE_ROOT}/appliance/${RELEASE_VERSION}"
+    bootstrap_release_dir="${REMOTE_BUNDLE_ROOT}/appliance/${RELEASE_VERSION}/${RELEASE_ARCH}"
     if ! ssh -q -T "${TARGET_BOOTSTRAP_HOST}" "test -f $(shell_quote "${bootstrap_release_dir}/release-index.yaml")"; then
       log "copying validated bundle export to ${TARGET_BOOTSTRAP_HOST}:${REMOTE_BUNDLE_ROOT}/"
-      if ! stage_target_bundle_export "${BUNDLE_EXPORT_DIR}" "${TARGET_BOOTSTRAP_HOST}" "${REMOTE_BUNDLE_ROOT}" "${RELEASE_VERSION}" "${target_sudo_password}"; then
+      if ! stage_target_bundle_export "${BUNDLE_EXPORT_DIR}" "${TARGET_BOOTSTRAP_HOST}" "${REMOTE_BUNDLE_ROOT}" "${RELEASE_VERSION}" "${RELEASE_ARCH}" "${target_sudo_password}"; then
         cleanup_target_bundle_export "${TARGET_BOOTSTRAP_HOST}" "${REMOTE_BUNDLE_ROOT}" "${target_sudo_password}" >/dev/null 2>&1 || true
         fail "could not copy validated bundle export to ${TARGET_BOOTSTRAP_HOST}"
       fi
@@ -346,7 +348,7 @@ run_embedded_etcd_flow() {
     if [[ "${BUNDLE_TRANSPORT}" == "devhost_scp" ]]; then
       peer_cleanup+="; printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' rm -rf -- $(shell_quote "${REMOTE_BUNDLE_ROOT}")"
       log "copying validated bundle export to ${alias}:${REMOTE_BUNDLE_ROOT}/"
-      if ! stage_target_bundle_export "${BUNDLE_EXPORT_DIR}" "${alias}" "${REMOTE_BUNDLE_ROOT}" "${RELEASE_VERSION}" "${target_sudo_password}"; then
+      if ! stage_target_bundle_export "${BUNDLE_EXPORT_DIR}" "${alias}" "${REMOTE_BUNDLE_ROOT}" "${RELEASE_VERSION}" "${RELEASE_ARCH}" "${target_sudo_password}"; then
         cleanup_target_bundle_export "${alias}" "${REMOTE_BUNDLE_ROOT}" "${target_sudo_password}" >/dev/null 2>&1 || true
         fail "could not copy validated bundle export to ${alias}"
       fi

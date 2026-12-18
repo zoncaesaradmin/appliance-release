@@ -120,7 +120,7 @@ curl -ksS --http1.1 \
 Suggested layout:
 
 ```text
-api/v1/files/appliance/<version>/
+api/v1/files/appliance/<version>/<arch>/
   appliance-<version>-foundation-<arch>.tar.gz
   appliance-<version>-storage-network-<arch>.tar.gz
   appliance-<version>-std-llm-<arch>.tar.gz   # when built
@@ -132,16 +132,19 @@ api/v1/files/appliance/<version>/
 ```
 
 Installers must download archive names from `release-index.yaml` (not hardcode
-`appliance-<version>-foundation.tar.gz`).
+`appliance-<version>-foundation-<arch>.tar.gz`).
 
 Upload the standard release bundle files (always stream with `-T`):
 
 ```bash
 VERSION=0.1.0
-BASE="${APPLIANCE}/api/v1/files/appliance/${VERSION}"
+TARGET_ARCH=amd64
+BASE="${APPLIANCE}/api/v1/files/appliance/${VERSION}/${TARGET_ARCH}"
 
 curl -ksS -X POST -H "Authorization: Bearer ${ACCESS_TOKEN}" -H 'Content-Type: application/octet-stream' \
-  -T "./appliance-${VERSION}-foundation.tar.gz" "${BASE}/appliance-${VERSION}-foundation.tar.gz"
+  -T "./appliance-${VERSION}-foundation-${TARGET_ARCH}.tar.gz" "${BASE}/appliance-${VERSION}-foundation-${TARGET_ARCH}.tar.gz"
+curl -ksS -X POST -H "Authorization: Bearer ${ACCESS_TOKEN}" -H 'Content-Type: application/octet-stream' \
+  -T ./release-index.yaml "${BASE}/release-index.yaml"
 curl -ksS -X POST -H "Authorization: Bearer ${ACCESS_TOKEN}" -H 'Content-Type: application/octet-stream' \
   -T ./release-signing.pub "${BASE}/release-signing.pub"
 curl -ksS -X POST -H "Authorization: Bearer ${ACCESS_TOKEN}" -H 'Content-Type: application/octet-stream' \

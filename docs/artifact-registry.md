@@ -20,7 +20,7 @@ appliance file API on the same DEV_REGISTRY host used for OCI, not as OCI/ORAS
 artifacts. The Artifact Server (`/v2`) remains for container images.
 
 - keep OCI images and ORAS artifacts on the authenticated registry at `/v2`
-- publish signed bundles to `https://$DEV_REGISTRY/api/v1/files/appliance/<version>/`
+- publish signed bundles to `https://$DEV_REGISTRY/api/v1/files/appliance/<version>/<arch>/`
 
 In build-publish config (see also
 `.agents/skills/release/references/config.build-publish.example.yaml`):

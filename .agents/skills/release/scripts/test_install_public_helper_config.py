@@ -97,6 +97,27 @@ def _bash(script: str, env: dict[str, str] | None = None) -> subprocess.Complete
     )
 
 
+def test_architecture_preflight_and_scp_layout() -> None:
+    setup = f'source "{COMMON_SH}"; ' + r'''
+ssh() {
+  case "$*" in
+    *"amd-host uname -m") echo x86_64 ;;
+    *"arm-host uname -m") echo aarch64 ;;
+    *) printf '%s\n' "$*" ;;
+  esac
+}
+scp() { printf '%s\n' "$*"; }
+'''
+    for arch, host in (("amd64", "amd-host"), ("arm64", "arm-host")):
+        result = _bash(setup + f'TARGET_HOST_ALIASES={host}; require_target_host_architectures {arch}; '
+                       f'stage_target_bundle_export /tmp/export {host} /tmp/zon-appliance-bundle-test 0.1.0 {arch}')
+        assert result.returncode == 0, result.stderr
+        assert f"{host}:/tmp/zon-appliance-bundle-test/appliance/0.1.0/{arch}/" in result.stdout
+    mixed = _bash(setup + "TARGET_HOST_ALIASES=$'amd-host\\narm-host'; require_target_host_architectures amd64")
+    assert mixed.returncode != 0
+    assert "target arm-host is arm64, but build_flow.target_arch selects amd64" in mixed.stderr
+
+
 def test_fresh_stage_requires_original_release_id() -> None:
     text = INSTALL_HELPER.read_text()
     start = text.index('if [[ ! -f "${STATE_DIR}/installed-state.json" && -f "${STATE_DIR}/cluster-bootstrap-state.json" ]]; then')
@@ -583,6 +604,7 @@ def test_helper_patch_assign_roundtrip() -> None:
 def main() -> None:
     test_origin_config_validation_and_lifecycle_arguments()
     test_real_target_patcher_preserves_audience_origins_and_metadata()
+    test_architecture_preflight_and_scp_layout()
     test_fresh_stage_requires_original_release_id()
     test_install_probe_reads_interrupted_finalization()
     test_resolve_install_image_pull_registry_disabled()

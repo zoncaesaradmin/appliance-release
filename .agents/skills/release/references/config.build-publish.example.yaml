@@ -122,6 +122,7 @@ build_flow:
 
   # REQUIRED product architecture (amd64|arm64). Empty/omitted fails closed —
   # there is no amd64 default. One build = one TARGET_ARCH.
+  # Must match every target in the devhost config.
   # Archive names: appliance-<version>-<pack>-<arch>.tar.gz
   # target_arch: amd64
   # target_arch: arm64
@@ -188,7 +189,7 @@ build_flow:
 bundle_store:
   # Normal steady-state mode: LAN Artifact Server files API (same DEV_* as
   # offline tooling):
-  #   https://$DEV_REGISTRY/api/v1/files/appliance/<version>/
+  #   https://$DEV_REGISTRY/api/v1/files/appliance/<version>/<arch>/
   mode: appliance_files
   registry_env: DEV_REGISTRY
   username_env: DEV_REGISTRY_USER

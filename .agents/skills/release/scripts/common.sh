@@ -1148,8 +1148,9 @@ stage_target_bundle_export() {
   local target="$2"
   local remote_root="$3"
   local release_version="$4"
-  local sudo_password="${5:-}"
-  local remote_release_dir="${remote_root}/appliance/${release_version}"
+  local release_arch="$5"
+  local sudo_password="${6:-}"
+  local remote_release_dir="${remote_root}/appliance/${release_version}/${release_arch}"
   local remove_cmd=""
   [[ "${remote_root}" == /tmp/zon-appliance-bundle-* ]] || fail "refusing unsafe target bundle root: ${remote_root}"
   if [[ -n "${sudo_password}" ]]; then
@@ -1254,6 +1255,24 @@ resolve_target_arch_from_config() {
       fail "build_flow.target_arch must be amd64|arm64 (got: ${value})"
       ;;
   esac
+}
+
+# Detect a wrong build/target pairing before any target lifecycle operation.
+require_target_host_architectures() {
+  local expected="$1"
+  local alias machine actual
+  while IFS= read -r alias; do
+    [[ -n "${alias}" ]] || continue
+    machine="$(ssh -q -T -o BatchMode=yes -o ConnectTimeout=10 "${alias}" 'uname -m')" || \
+      fail "could not determine target architecture on ${alias}"
+    case "${machine}" in
+      amd64|x86_64) actual=amd64 ;;
+      arm64|aarch64) actual=arm64 ;;
+      *) fail "unsupported target architecture '${machine}' on ${alias}" ;;
+    esac
+    [[ "${actual}" == "${expected}" ]] || \
+      fail "target ${alias} is ${actual}, but build_flow.target_arch selects ${expected}"
+  done <<<"${TARGET_HOST_ALIASES}"
 }
 
 # Config: build_flow.third_party_freeze.{mode,root}

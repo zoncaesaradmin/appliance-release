@@ -14,18 +14,19 @@ PUBLISH = ROOT / "scripts" / "publish-release.sh"
 PACK_NAME = "appliance-0.1.0-foundation-amd64.tar.gz"
 
 
-def prepare_export(root: Path) -> Path:
+def prepare_export(root: Path, arch: str = "amd64") -> Path:
     work = root / "work"
     export = work / "export"
     export.mkdir(parents=True)
-    (export / PACK_NAME).write_bytes(b"signed-pack-placeholder\n")
-    (export / "release-signing.pub").write_text("public-key-placeholder\n", encoding="utf-8")
+    pack_name = f"appliance-0.1.0-foundation-{arch}.tar.gz"
+    (export / pack_name).write_bytes(b"signed-pack-placeholder\n")
+    (export / "release-signing.pub").write_text(f"public-key-placeholder-{arch}\n", encoding="utf-8")
     (export / "release-index.yaml").write_text(
         "version: 0.1.0\n"
-        "architecture: amd64\n"
+        f"architecture: {arch}\n"
         "packs:\n"
         "  - id: foundation\n"
-        f"    filename: {PACK_NAME}\n",
+        f"    filename: {pack_name}\n",
         encoding="utf-8",
     )
     return work
@@ -50,7 +51,7 @@ def run_static_http_test() -> None:
         env.pop("DEV_REGISTRY", None)
         env.pop("DEV_REGISTRY_TOKEN", None)
         result = subprocess.run(
-            ["bash", str(PUBLISH)],
+            ["bash", str(PUBLISH), "--latest-alias"],
             env=env,
             text=True,
             stdout=subprocess.PIPE,
@@ -60,7 +61,7 @@ def run_static_http_test() -> None:
         if result.returncode != 0:
             raise AssertionError(result.stdout)
 
-        published = document_root / "appliance" / "0.1.0"
+        published = document_root / "appliance" / "0.1.0" / "amd64"
         expected = {
             PACK_NAME,
             "release-index.yaml",
@@ -84,6 +85,18 @@ def run_static_http_test() -> None:
 
         if "static HTTP document root" not in result.stdout:
             raise AssertionError(result.stdout)
+
+        original = {path.name: path.read_bytes() for path in published.iterdir()}
+        env["RELEASE_WORK_ROOT"] = str(prepare_export(root / "arm", "arm64"))
+        subprocess.run(["bash", str(PUBLISH), "--latest-alias"], env=env, check=True, capture_output=True)
+        for version in ("0.1.0", "latest"):
+            release = document_root / "appliance" / version
+            assert {path.name: path.read_bytes() for path in (release / "amd64").iterdir()} == original
+            arm = release / "arm64"
+            assert "architecture: arm64\n" in (arm / "release-index.yaml").read_text()
+            assert "public-key-placeholder-arm64\n" == (arm / "release-signing.pub").read_text()
+            assert "appliance-0.1.0-foundation-arm64.tar.gz" in (arm / "sha256sum.txt").read_text()
+        assert not (document_root / "appliance/0.1.0/release-index.yaml").exists()
 
 
 def run_appliance_files_regression_test() -> None:
@@ -138,7 +151,7 @@ def run_appliance_files_regression_test() -> None:
         urls = curl_log.read_text(encoding="utf-8").splitlines()
         if len(urls) != 5:
             raise AssertionError(f"expected five API uploads, got {urls}")
-        expected_prefix = "https://artifacts.example/api/v1/files/appliance/0.1.0/"
+        expected_prefix = "https://artifacts.example/api/v1/files/appliance/0.1.0/amd64/"
         if any(not url.startswith(expected_prefix) for url in urls):
             raise AssertionError(f"unexpected API destinations: {urls}")
         if "published release files via appliance file API" not in result.stdout:

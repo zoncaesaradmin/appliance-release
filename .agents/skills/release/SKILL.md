@@ -172,7 +172,7 @@ Important rules:
 
 Normal publish/install download uses the appliance file API:
 
-- `https://$DEV_REGISTRY/api/v1/files/appliance/<version>/`
+- `https://$DEV_REGISTRY/api/v1/files/appliance/<version>/<arch>/`
 - token/TLS: `DEV_REGISTRY_TOKEN` / `DEV_REGISTRY_TLS_VERIFY`
 
 When no appliance file API exists yet, `bundle_store.mode: static_http` copies
