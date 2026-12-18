@@ -1,0 +1,9 @@
+# Paths can be absolute, relative to this file, or use ~/.
+kit_dir: ~/ws/zonapp-kit-v1
+apps:
+  # A path uses the current commit and requires a clean checkout.
+  water-can: ~/ws/zonapp-water-can
+  # Use path and ref to select a local Git tag, branch, or commit even with local edits.
+  # monthly-fee:
+  #   path: ~/ws/zonapp-monthly-bills
+  #   ref: v0.1.4

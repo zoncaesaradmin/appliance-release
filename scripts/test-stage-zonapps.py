@@ -3,6 +3,7 @@
 import hashlib
 import importlib.util
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -107,6 +108,118 @@ class StageZonappsTests(unittest.TestCase):
             zonapps.load_selection(lock, "amd64")
         for architecture in zonapps.ARCHITECTURES:
             zonapps.load_selection(zonapps.LOCK, architecture)
+
+
+class PrepareZonappsTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        repo_root = Path(__file__).resolve().parents[1]
+        source = (repo_root / "scripts/prepare-zonapps.sh").read_text().split(" <<'PYTHON'\n")[1]
+        source = source.removesuffix("PYTHON\n")
+        app_dir = self.root / "notes"
+        app_dir.mkdir()
+        kit_dir = self.root / "kit"
+        kit_dir.mkdir()
+        (kit_dir / "kit.mjs").touch()
+        app_config = self.root / "mini-apps.yaml"
+        app_config.write_text("kit_dir: kit\napps:\n  notes: notes\n")
+        build_config = self.root / "build.yaml"
+        build_config.write_text("build_flow:\n  target_arch: amd64\n  mode: online\n")
+        self.prepare = {"__name__": "prepare_zonapps"}
+        with patch.object(sys, "argv", ["prepare", str(repo_root), str(app_config), str(build_config)]):
+            exec(compile(source, "prepare-zonapps.sh", "exec"), self.prepare)
+        self.lock = self.root / "zonapps.lock.json"
+        self.prepare.update(LOCK=self.lock, token="test-token")
+        self.old = {"id": "notes", "repository": "example/notes", "version": "1.0.0",
+                    "commit": "1" * 40, "sha256": dict.fromkeys(zonapps.RELEASE_FILES, "a" * 64)}
+        self.updated = self.old | {"version": "1.1.0", "commit": "2" * 40,
+                                   "sha256": dict.fromkeys(zonapps.RELEASE_FILES, "b" * 64)}
+        self.other = self.old | {"id": "other", "repository": "example/other"}
+        self.initial = {"schemaVersion": 1, "architectures": {"amd64": [self.old, self.other], "arm64": [self.old]}}
+        self.lock.write_text(json.dumps(self.initial))
+        self.plan = (self.updated, app_dir, None, {})
+
+    def test_updates_selected_architecture_only_after_publication_and_verification(self):
+        events = []
+
+        def publish(plan, arch):
+            self.assertEqual((plan, arch), (self.plan, "amd64"))
+            events.append("publish")
+
+        def verify(selection, arch, destination, lan):
+            self.assertEqual(json.loads(self.lock.read_text()), self.initial)
+            self.assertEqual((selection, arch, lan), ([self.updated], "amd64", False))
+            events.append("verify")
+
+        with patch.dict(self.prepare, {"plan_app": lambda *args: self.plan, "publish": publish}), \
+             patch.dict(self.prepare["staging"], {"stage": verify}):
+            self.prepare["prepare"]()
+        self.assertEqual(events, ["publish", "verify"])
+        self.assertEqual(json.loads(self.lock.read_text())["architectures"],
+                         {"amd64": [self.updated, self.other], "arm64": [self.old]})
+
+    def test_verification_failure_preserves_the_original_lock(self):
+        def fail(*args, **kwargs):
+            raise ValueError("test checksum mismatch")
+
+        original = self.lock.read_bytes()
+        with patch.dict(self.prepare, {"plan_app": lambda *args: self.plan, "publish": lambda *args: None}), \
+             patch.dict(self.prepare["staging"], {"stage": fail}):
+            with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                self.prepare["prepare"]()
+        self.assertEqual(self.lock.read_bytes(), original)
+
+    def test_reuses_assets_at_a_matching_source_tag(self):
+        app = {key: value for key, value in self.updated.items() if key != "sha256"}
+        release = {"assets": [
+            {"name": f"notes-amd64.{ext}", "digest": f"sha256:{digest}"}
+            for ext, digest in self.updated["sha256"].items()
+        ]}
+
+        def unexpected_build(*args):
+            self.fail("a complete published release should reuse the existing assets")
+
+        with patch.dict(self.prepare, {"app_source": lambda *args: app,
+                                       "tag_commit": lambda *args: app["commit"],
+                                       "find_release": lambda *args: release, "build_package": unexpected_build}):
+            result = self.prepare["plan_app"]("notes", self.root, "amd64", self.root, self.root, self.old, [self.old])
+        self.assertEqual(result[0], self.updated)
+        self.assertEqual(result[3], {})
+
+    def test_explicit_ref_selects_committed_source_from_a_dirty_checkout(self):
+        _, repo, _, _ = self.plan
+        repo = repo.resolve()
+        git = self.prepare["git"]
+        git(repo, "init", "--quiet")
+        git(repo, "remote", "add", "origin", "https://github.com/example/notes.git")
+        manifest = repo / "app.json"
+        manifest.write_text(json.dumps({"id": "notes", "version": "1.0.0"}))
+        git(repo, "add", "app.json")
+        git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.org",
+            "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Add app")
+        source = git(repo, "rev-parse", "HEAD")
+        git(repo, "tag", "--no-sign", "v1.0.0")
+        manifest.write_text(json.dumps({"id": "notes", "version": "2.0.0"}))
+        git(repo, "add", "app.json")
+        (repo / "draft.txt").write_text("local edit")
+        status = git(repo, "status", "--porcelain")
+
+        self.prepare["mini_config"].write_text(
+            "kit_dir: kit\napps:\n  notes:\n    path: notes\n    ref: v1.0.0\n"
+        )
+        config = self.prepare["load_config"](self.prepare["mini_config"])
+        checkout, ref = self.prepare["app_checkout"]("notes", config["apps"]["notes"])
+        app_source = self.prepare["app_source"]
+        entry = app_source("notes", checkout, [self.old], ref)
+        self.assertEqual((entry["commit"], entry["version"]), (source, "1.0.0"))
+        self.assertEqual(git(repo, "status", "--porcelain"), status)
+        self.assertEqual(json.loads(manifest.read_text())["version"], "2.0.0")
+        with self.assertRaisesRegex(ValueError, "checkout has local changes"):
+            app_source("notes", repo, [self.old])
+        with self.assertRaisesRegex(ValueError, "does not resolve to a local Git commit"):
+            app_source("notes", repo, [self.old], "missing-ref")
 
 
 if __name__ == "__main__":

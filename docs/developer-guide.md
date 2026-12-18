@@ -64,32 +64,64 @@ from the release index based on the profile's capabilities.
 
 ## Ship reviewed mini-apps in a regular appliance release
 
-The [Zonapp lock](../configs/zonapps.lock.json) selects Water Can and Monthly
-Bills for `amd64`. Its `arm64` list is empty pending qualification. The
-[public Zonapp Kit](https://zonity.in/developers/) is the starting point for app
-authors.
+Run the app preparation command once when the apps going into your appliance
+release have changed. Copy the [mini-app config example](../configs/mini-apps.example.yaml),
+set `kit_dir` to the extracted [Zonapp Kit](https://zonity.in/developers/), and
+list the local Git checkouts under `apps`, keyed by manifest ID. A path selects
+the current commit in a clean checkout. To use the same checkout while you
+have unrelated local edits, set `path` and `ref` for that app. `ref` can be a
+local tag, branch, or commit hash. The script packages only the selected
+commit and leaves staged, unstaged, and untracked files alone.
 
-1. **Build and review the submission.** Keep app source in its own repo. Test
-   the declared audiences with the kit fixture, review the source and browser
-   code, and check route ownership and runtime UID/GID. Package the image,
-   descriptor, and scoped OpenAPI together. Use the same architecture as the
-   candidate appliance.
-2. **Publish the tested revision.** Tag the tested source commit and publish
-   three GitHub release assets named `<app-id>-<arch>.oci.tar`,
-   `<app-id>-<arch>.release.json`, and `<app-id>-<arch>.openapi.json`. The
-   descriptor's version must match the release tag. Use a new version for
-   changed bytes.
-3. **Update the lock.** Pin the repo, version, full source commit, and SHA-256
-   of each file for the intended architecture. For offline builds run
-   `make mirror-zonapps TARGET_ARCH=amd64` from a connected machine with the
-   configured LAN files API credentials. Repeat with `TARGET_ARCH=arm64` when
-   that selection is qualified. Mirroring checks the pinned bytes.
-4. **Run the appliance release.** Select the application packs and omit
-   `build_flow.mini_app_input_dir`. The build stages the locked inputs,
-   validates them again during product export, signs the app catalog into
-   `foundation`, and puts the pinned images in `app-stack`. The installer
-   preloads those images and configures Helm from the signed catalog. The target
-   needs no access to GitHub or the app repositories.
+```yaml
+kit_dir: ~/ws/zonapp-kit-v1
+apps:
+  water-can:
+    path: ~/ws/zonapp-water-can
+    ref: v0.1.4
+  monthly-fee:
+    path: ~/ws/zonapp-monthly-bills
+    ref: v0.1.4
+```
+
+Fetch a published tag if it is missing locally. To publish new app changes,
+bump the version in `app.json` and `openapi.json` and include the changes in a
+local Git commit. The script pushes the release tag for that commit when it
+publishes. The app's GitHub `origin` must allow publishing tags and releases,
+and the published assets must be readable by the release tooling.
+
+```sh
+time bash scripts/prepare-zonapps.sh \
+  --mini-app-config "$HOME/ec2-mini-apps.yaml" \
+  --build-publish-config "$HOME/ec2-build-publish.yaml"
+```
+
+Set `GITHUB_TOKEN` or `GH_TOKEN` in the workstation environment. The command
+uses the configured architecture and runs each selected app's `make package`
+from its committed source. The Go apps require Go, Node.js, and a running
+Linux Podman engine. Day-to-day testing still uses the app's fixture gateway
+and `make test`.
+
+The command publishes the app source tag and the OCI archive, OpenAPI contract,
+and release descriptor as GitHub release assets. An existing complete release
+for the same source tag can be reused after verifying its bytes. For an offline
+appliance build, the command also mirrors and verifies the selected assets
+using the LAN registry environment variables named in the build/publish
+config. It then updates [`configs/zonapps.lock.json`](../configs/zonapps.lock.json)
+with the version, full source commit, and all three SHA-256 checksums. Apps you
+didn't select and the other architecture keep their current pins. The lock
+update stays uncommitted.
+
+Review the lock diff before running the regular appliance release. The loop
+commits and pushes the lock along with your other platform release changes.
+Leave `build_flow.mini_app_input_dir` unset so the build host uses that lock.
+
+```sh
+time bash .agents/skills/release/scripts/run-release-loop.sh \
+  --config "$HOME/ec2-devhost.yaml" \
+  --build-publish-config "$HOME/ec2-build-publish.yaml" \
+  --install-config "$HOME/ec2-install.yaml"
+```
 
 For **qualification before publishing**, use the same release loop with a
 unique candidate release version and `release.publish_latest_alias: false`.
