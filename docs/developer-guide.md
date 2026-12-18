@@ -83,10 +83,15 @@ reuse a published release while your local checkout is on an older version or
 has local edits. It rejects an automatic selection below the current lock for
 that architecture.
 
-To publish new app changes, bump the version in `app.json` and `openapi.json`,
-commit the changes, and run the same command from a clean checkout. A committed
-app version newer than the latest complete release for the architecture is
-built from `HEAD`. The script pushes the matching release tag. The app's GitHub
+To publish changes to a single-file app, bump `info.version` in `openapi.json`,
+commit the changes, and run the same command from a clean checkout. Use a kit
+that supports `x-application`. The kit derives the app manifest from the
+OpenAPI title and version and the `x-application` metadata. It exports the
+published contract without the extension. For an existing two-file app, bump
+`app.json`. The build copies that version into the packaged OpenAPI document.
+A committed version newer than the latest complete release for the architecture
+is built from `HEAD`.
+The script pushes the matching release tag. The app's GitHub
 `origin` must allow publishing tags and releases, and the published assets must
 be readable by the release tooling. For a one-off pin, an app entry can still
 use `path` and `ref` with a local Git tag, branch, or commit hash.
@@ -113,6 +118,10 @@ with the version, full source commit, and all three SHA-256 checksums. The
 appliance-release Git repo tracks the lock for these artifacts. Apps you
 didn't select and the other architecture keep their current pins. The lock
 update stays uncommitted.
+
+Verified copies of the OCI archive, OpenAPI document and release descriptor
+are available under `artifacts/zonapps/<app-id>/v<version>/<arch>/` in the
+appliance-release checkout. These local copies are ignored by Git.
 
 Review the lock diff before running the regular appliance release. The loop
 commits and pushes the lock along with your other platform release changes.

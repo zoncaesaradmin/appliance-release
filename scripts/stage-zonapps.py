@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Stage or mirror the locked Zonapp artifacts for one appliance architecture."""
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -16,8 +17,7 @@ RELEASE_FILES = ("oci.tar", "openapi.json", "release.json")
 LOCK = Path(__file__).resolve().parent.parent / "configs/zonapps.lock.json"
 
 
-def load_selection(path, arch):
-    lock = json.loads(path.read_text())
+def validate_selection(lock, arch):
     if lock["schemaVersion"] != 1 or set(lock["architectures"]) != ARCHITECTURES:
         raise ValueError("invalid Zonapp lock schema or architecture selection")
     selection = lock["architectures"][arch]
@@ -118,32 +118,40 @@ def stage_files(selection, arch, output, lan):
               file=sys.stderr)
 
 
+@contextmanager
+def staged_directory(destination):
+    if destination is not None:
+        if destination.exists() or destination.is_symlink():
+            raise ValueError(f"Zonapp staging destination already exists: {destination}")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+    parent = destination.parent if destination is not None else None
+    with tempfile.TemporaryDirectory(prefix=".zonapps-", dir=parent) as temporary:
+        verified = Path(temporary) / "reviewed"
+        verified.mkdir()
+        yield verified
+        if destination is not None:
+            verified.rename(destination)
+
+
 def stage(selection, arch, dest, lan):
     if not selection:
         print(f"Zonapp lock selects no apps for {arch}", file=sys.stderr)
         return
-    if dest.exists() or dest.is_symlink():
-        raise ValueError(f"Zonapp staging destination already exists: {dest}")
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".zonapps-", dir=dest.parent) as temporary:
-        verified = Path(temporary) / "reviewed"
-        verified.mkdir()
+    with staged_directory(dest) as verified:
         stage_files(selection, arch, verified, lan)
-        verified.rename(dest)
 
 
-def mirror(selection, arch):
+def mirror(selection, arch, destination=None):
     if not selection:
         return
     base = lan_base()
-    with tempfile.TemporaryDirectory(prefix="zonapps-mirror-") as temporary:
-        source = Path(temporary)
+    with staged_directory(destination) as source:
         stage_files(selection, arch, source, lan=False)
         for app in selection:
             for extension in RELEASE_FILES:
                 dest = f"{lan_directory(base, app, arch)}/{asset_name(app, arch, extension)}"
                 local = source / f"{app['id']}.{extension}"
-                check = source / "mirror-check"
+                check = source.parent / "mirror-check"
                 present = transfer(dest, check, lan=True, allow_missing=True)
                 if not present:
                     transfer(dest, local, lan=True, upload=True)
@@ -164,7 +172,7 @@ def main():
     commands.add_parser("mirror", help="mirror verified GitHub artifacts into the existing LAN files API")
     args = parser.parse_args()
     try:
-        selection = load_selection(args.lock, args.arch)
+        selection = validate_selection(json.loads(args.lock.read_text()), args.arch)
         if args.command == "stage":
             stage(selection, args.arch, args.destination, args.source == "lan")
         else:

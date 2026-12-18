@@ -33,6 +33,9 @@ go.work.sum
 .run/
 bin/
 
+# Verified local copies of published Zonapp release assets
+/artifacts/zonapps/
+
 # Python bytecode from release scripts
 __pycache__/
 *.py[cod]

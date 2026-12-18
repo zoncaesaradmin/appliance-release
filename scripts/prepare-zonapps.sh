@@ -19,6 +19,8 @@ usage: prepare-zonapps.sh --mini-app-config PATH --build-publish-config PATH
 Prepare the configured apps and update configs/zonapps.lock.json. A path selects
 the newest published release for the architecture, or publishes committed HEAD
 when it has a newer app version. Set path and ref to select a specific commit.
+The release uses the version in openapi.json for single-file apps or app.json
+for legacy apps. It stages verified assets under artifacts/zonapps/.
 Offline mode also mirrors the selected pins to the configured LAN Artifact
 Server. GITHUB_TOKEN (or GH_TOKEN) must have permission to publish app releases.
 
@@ -44,6 +46,7 @@ import os
 from pathlib import Path
 import re
 import runpy
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -102,7 +105,16 @@ def repository_name(url):
     return match[1]
 
 
-def app_source(app_id, repo, locked, ref=None):
+def read_source_manifest(source_file, data, kit):
+    if source_file == "app.json":
+        return json.loads(data)
+    try:
+        return json.loads(subprocess.check_output(["node", str(kit), "manifest", "-"], input=data, text=True))
+    except subprocess.CalledProcessError as error:
+        raise ValueError("cannot read application metadata from openapi.json; use a kit that supports x-application") from error
+
+
+def app_source(app_id, repo, locked, ref, kit):
     if Path(git(repo, "rev-parse", "--show-toplevel")).resolve() != repo:
         raise ValueError(f"{repo}: expected the root of a Zonapp checkout")
     repository = repository_name(git(repo, "remote", "get-url", "origin"))
@@ -115,9 +127,19 @@ def app_source(app_id, repo, locked, ref=None):
         commit = git(repo, "rev-parse", "--quiet", "--verify", "--end-of-options", f"{revision}^{{commit}}")
     except subprocess.CalledProcessError as error:
         raise ValueError(f"{repo}: {revision!r} does not resolve to a local Git commit") from error
-    manifest = json.loads(git(repo, "show", f"{commit}:app.json"))
+    files = git(repo, "ls-tree", "--name-only", commit, "--", "app.json", "openapi.json").splitlines()
+    source_file = "app.json" if "app.json" in files else "openapi.json"
+    if source_file not in files:
+        raise ValueError(f"{repo}: expected app.json or openapi.json at {revision!r}")
+    manifest = read_source_manifest(source_file, git(repo, "show", f"{commit}:{source_file}"), kit)
     if manifest["id"] != app_id or not VERSION.fullmatch(manifest["version"]):
-        raise ValueError(f"{repo}: expected app ID {app_id} and a semantic version in app.json")
+        raise ValueError(f"{repo}: expected app ID {app_id} and a semantic version in {source_file}")
+    if ref is None:
+        source_path = repo / source_file
+        working = json.loads(source_path.read_text()) if source_path.is_file() else {}
+        working_info = working if source_file == "app.json" else working.get("info", {})
+        if working_info.get("version") != manifest["version"]:
+            raise ValueError(f"{repo}: commit the version or layout change in {source_file} before preparing a release")
     return {"id": app_id, "repository": repository, "version": manifest["version"], "commit": commit}
 
 
@@ -148,10 +170,10 @@ def version_key(version):
     return tuple(map(int, version.split(".")))
 
 
-def latest_published_release(endpoint, app_id, arch):
+def latest_published_release(releases, app_id, arch):
     required = {staging["asset_name"]({"id": app_id}, arch, ext) for ext in EXTENSIONS}
     candidates = []
-    for release in github_releases(endpoint):
+    for release in releases:
         tag = release["tag_name"]
         if (release["draft"] or release["prerelease"] or not tag.startswith("v")
                 or not VERSION.fullmatch(tag[1:])):
@@ -169,14 +191,21 @@ def build_package(app_id, repo, commit, arch, kit, work):
         subprocess.run(["git", "-C", str(repo), "archive", commit], stdout=archive, check=True)
     subprocess.run(["tar", "-xf", str(work / f"{app_id}.source.tar"), "-C", str(checkout)], check=True)
     manifest, contract = checkout / "app.json", checkout / "openapi.json"
-    subprocess.run(["node", str(kit), "validate", str(manifest), str(contract)], check=True)
+    if manifest.is_file():
+        stamp_openapi_version(manifest, contract)
+        subprocess.run(["node", str(kit), "validate", str(manifest), str(contract)], check=True)
+        source = manifest
+        expected_contract = contract.read_bytes()
+    else:
+        source = contract
+        expected_contract = subprocess.check_output(["node", str(kit), "contract", str(source)])
     subprocess.run(["make", "package", f"KIT={kit.parent}", f"TARGET_ARCH={arch}"], cwd=checkout, check=True)
     submission = checkout / "release" / arch
     verified = checkout / "verified.release.json"
-    subprocess.run(["node", str(kit), "package", str(manifest),
+    subprocess.run(["node", str(kit), "package", str(source),
                     str(submission / f"{app_id}.oci.tar"), arch, str(verified)], check=True)
     if (json.loads(verified.read_text()) != json.loads((submission / f"{app_id}.release.json").read_text())
-            or contract.read_bytes() != (submission / f"{app_id}.openapi.json").read_bytes()):
+            or expected_contract != (submission / f"{app_id}.openapi.json").read_bytes()):
         raise ValueError(f"{app_id}: packaged descriptor or OpenAPI differs from the validated app")
     files = {}
     for ext in EXTENSIONS:
@@ -184,6 +213,14 @@ def build_package(app_id, repo, commit, arch, kit, work):
         (submission / f"{app_id}.{ext}").rename(path)
         files[ext] = path
     return files
+
+
+def stamp_openapi_version(manifest, contract):
+    version = json.loads(manifest.read_text())["version"]
+    spec = json.loads(contract.read_text())
+    if spec["info"].get("version") != version:
+        spec["info"]["version"] = version
+        contract.write_text(json.dumps(spec, indent=2, ensure_ascii=False) + "\n")
 
 
 def asset_digests(entry, arch, release):
@@ -199,9 +236,10 @@ def asset_digests(entry, arch, release):
 
 
 def plan_app(app_id, repo, arch, kit, work, current, locked, ref=None):
-    entry = app_source(app_id, repo, locked, ref)
+    entry = app_source(app_id, repo, locked, ref, kit)
     endpoint = "repos/" + entry["repository"]
-    version, release = latest_published_release(endpoint, app_id, arch) if ref is None else (None, None)
+    releases = None if ref is not None else list(github_releases(endpoint))
+    version, release = latest_published_release(releases or [], app_id, arch)
     use_published = version is not None and version_key(version) >= version_key(entry["version"])
     selected_version = version if use_published else entry["version"]
     if ref is None and current and version_key(selected_version) < version_key(current["version"]):
@@ -212,14 +250,15 @@ def plan_app(app_id, repo, arch, kit, work, current, locked, ref=None):
     remote = tag_commit(repo, "refs/tags/" + tag)
     if not use_published:
         if remote is not None and remote != entry["commit"]:
-            raise ValueError(f"{app_id} {tag} points to another commit; bump app.json and OpenAPI versions")
-        release = find_release(endpoint, tag)
+            raise ValueError(f"{app_id} {tag} points to another commit; bump the app version")
+        release = (find_release(endpoint, tag) if releases is None else
+                   next((candidate for candidate in releases if candidate["tag_name"] == tag), None))
     if release and not remote:
         raise ValueError(f"{app_id} {tag}: a GitHub release exists without a matching source tag")
     if use_published:
         if entry["commit"] != remote:
             print(f"{app_id}: using published {tag} for {arch}; checkout HEAD v{entry['version']} "
-                  "is outside this release. Bump app.json and OpenAPI versions to publish local changes.", flush=True)
+                  "is outside this release. Bump the app version to publish local changes.", flush=True)
         entry.update(version=selected_version, commit=remote)
     published = asset_digests(entry, arch, release)
     files = {}
@@ -228,11 +267,12 @@ def plan_app(app_id, repo, arch, kit, work, current, locked, ref=None):
     else:
         if ref is None and git(repo, "status", "--porcelain", "--untracked-files=normal"):
             raise ValueError(f"{repo}: commit app changes and use a clean checkout to publish {tag}")
-        files = build_package(app_id, repo, entry["commit"], arch, kit, work)
-        checksums = {ext: staging["file_sha256"](file) for ext, file in files.items()}
+        packaged = build_package(app_id, repo, entry["commit"], arch, kit, work)
+        checksums = {ext: staging["file_sha256"](file) for ext, file in packaged.items()}
         if any(checksums[ext] != digest for ext, digest in published.items()):
             raise ValueError(f"{app_id} {tag}: existing release assets differ; use a new app version")
         entry["sha256"] = checksums
+        files = {ext: path for ext, path in packaged.items() if ext not in published}
     if current and current["version"] == entry["version"] and current != entry:
         raise ValueError(f"{app_id} {tag}: the current lock pins different bytes or source for that version")
     return entry, repo, release, files
@@ -252,13 +292,8 @@ def publish(plan, arch):
     if not release:
         release = api(endpoint + "/releases", method="POST",
                       data={"tag_name": tag, "name": tag, "draft": True, "make_latest": "false"})
-    existing = asset_digests(entry, arch, release)
-    if any(entry["sha256"][ext] != digest for ext, digest in existing.items()):
-        raise ValueError(f"{entry['id']} {tag}: GitHub assets changed before publication")
-    for ext in EXTENSIONS:
-        if ext in existing:
-            continue
-        asset = api(f"{endpoint}/releases/{release['id']}/assets", method="POST", filename=files[ext])
+    for ext, path in files.items():
+        asset = api(f"{endpoint}/releases/{release['id']}/assets", method="POST", filename=path)
         if asset.get("digest") != "sha256:" + entry["sha256"][ext]:
             raise ValueError(f"GitHub did not verify the uploaded checksum for {files[ext].name}")
     action = "Published" if files or release["draft"] else "Reused"
@@ -291,6 +326,24 @@ def app_checkout(app_id, source):
     return (mini_config.parent / Path(path).expanduser()).resolve(strict=True), ref
 
 
+def save_local_assets(selection, arch, verified):
+    for app in selection:
+        destination = ROOT / "artifacts/zonapps" / app["id"] / f"v{app['version']}" / arch
+        destination.mkdir(parents=True, exist_ok=True)
+        # Replace each generated file atomically so interrupted copies can be rerun.
+        with tempfile.TemporaryDirectory(prefix=".stage-", dir=destination) as directory:
+            temporary = Path(directory)
+            for ext in EXTENSIONS:
+                name = f"{app['id']}.{ext}"
+                target = destination / name
+                if target.is_file() and staging["file_sha256"](target) == app["sha256"][ext]:
+                    continue
+                source = temporary / name
+                shutil.copyfile(verified / name, source)
+                os.replace(source, target)
+        print(f"Saved verified assets in {destination}", flush=True)
+
+
 def prepare():
     config = load_config(mini_config)
     if set(config) != {"kit_dir", "apps"}:
@@ -314,22 +367,23 @@ def prepare():
         work = Path(directory)
         original = LOCK.read_bytes()
         lock = json.loads(original)
-        current = {row["id"]: row for row in staging["load_selection"](LOCK, arch)}
+        previous = staging["validate_selection"](lock, arch)
+        current = {row["id"]: row for row in previous}
         locked = [row for rows in lock["architectures"].values() for row in rows]
         plans = [plan_app(name, repo, arch, kit, work, current.get(name), locked, ref)
                  for name, (repo, ref) in checkouts.items()]
         updates = {entry["id"]: entry for entry, _, _, _ in plans}
         current.update(updates)
         lock["architectures"][arch] = list(current.values())
-        candidate = work / "candidate.lock.json"
-        candidate.write_text(json.dumps(lock, indent=2) + "\n")
-        staging["load_selection"](candidate, arch)
+        staging["validate_selection"](lock, arch)
         for plan in plans:
             publish(plan, arch)
+        selection = list(updates.values())
+        verified = work / "verified"
         if mode == "offline":
-            staging["mirror"](list(updates.values()), arch)
+            staging["mirror"](selection, arch, verified)
         else:
-            staging["stage"](list(updates.values()), arch, work / "verified", lan=False)
+            staging["stage"](selection, arch, verified, lan=False)
 
         # Serialize writers without leaving a lock file in the release checkout.
         fd = os.open(LOCK.parent, os.O_RDONLY)
@@ -337,9 +391,10 @@ def prepare():
             fcntl.flock(fd, fcntl.LOCK_EX)
             if LOCK.read_bytes() != original:
                 raise ValueError("the release lock changed during preparation; rerun with the current lock")
-            if lock != json.loads(original):
+            save_local_assets(selection, arch, verified)
+            if lock["architectures"][arch] != previous:
                 with tempfile.NamedTemporaryFile(dir=LOCK.parent, prefix=".zonapps-", delete=False) as output:
-                    output.write(candidate.read_bytes())
+                    output.write((json.dumps(lock, indent=2) + "\n").encode())
                 replacement = Path(output.name)
                 try:
                     replacement.chmod(LOCK.stat().st_mode & 0o777)

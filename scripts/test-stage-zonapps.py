@@ -84,8 +84,11 @@ class StageZonappsTests(unittest.TestCase):
         self.assertFalse(self.dest.exists())
 
     def test_mirror_then_offline_stage(self):
-        zonapps.mirror([self.app], "amd64")
+        verified = self.root / "verified"
+        zonapps.mirror([self.app], "amd64", verified)
         self.assertEqual(len(self.uploads), 3)
+        self.assertEqual({p.name: p.read_bytes() for p in verified.iterdir()},
+                         {f"notes.{name}": data for name, data in self.files.items()})
         zonapps.mirror([self.app], "amd64")
         self.assertEqual(len(self.uploads), 3)
         self.requests.clear()
@@ -97,17 +100,18 @@ class StageZonappsTests(unittest.TestCase):
         asset = f"{LAN_APP}/notes-amd64.oci.tar"
         self.lan[asset] = b"changed"
         with self.assertRaisesRegex(ValueError, "mirror checksum mismatch"):
-            zonapps.mirror([self.app], "amd64")
+            zonapps.mirror([self.app], "amd64", self.dest)
         self.assertEqual(self.uploads, [])
         self.assertEqual(self.lan[asset], b"changed")
+        self.assertFalse(self.dest.exists())
 
     def test_release_lock_declares_both_architectures(self):
-        lock = self.root / "lock.json"
-        lock.write_text(json.dumps({"schemaVersion": 1, "architectures": {"amd64": [self.app]}}))
+        lock = {"schemaVersion": 1, "architectures": {"amd64": [self.app]}}
         with self.assertRaisesRegex(ValueError, "architecture selection"):
-            zonapps.load_selection(lock, "amd64")
+            zonapps.validate_selection(lock, "amd64")
+        current = json.loads(zonapps.LOCK.read_bytes())
         for architecture in zonapps.ARCHITECTURES:
-            zonapps.load_selection(zonapps.LOCK, architecture)
+            zonapps.validate_selection(current, architecture)
 
 
 class PrepareZonappsTests(unittest.TestCase):
@@ -131,7 +135,7 @@ class PrepareZonappsTests(unittest.TestCase):
         with patch.object(sys, "argv", ["prepare", str(repo_root), str(app_config), str(build_config)]):
             exec(compile(source, "prepare-zonapps.sh", "exec"), self.prepare)
         self.lock = self.root / "zonapps.lock.json"
-        self.prepare.update(LOCK=self.lock, token="test-token")
+        self.prepare.update(ROOT=self.root, LOCK=self.lock, token="test-token")
         self.old = {"id": "notes", "repository": "example/notes", "version": "1.0.0",
                     "commit": "1" * 40, "sha256": dict.fromkeys(zonapps.RELEASE_FILES, "a" * 64)}
         self.updated = self.old | {"version": "1.1.0", "commit": "2" * 40,
@@ -153,10 +157,16 @@ class PrepareZonappsTests(unittest.TestCase):
             self.assertEqual((selection, arch, lan), ([self.updated], "amd64", False))
             events.append("verify")
 
-        with patch.dict(self.prepare, {"plan_app": lambda *args: self.plan, "publish": publish}), \
+        def save(selection, arch, verified):
+            self.assertEqual(json.loads(self.lock.read_text()), self.initial)
+            self.assertEqual((selection, arch, verified.name), ([self.updated], "amd64", "verified"))
+            events.append("save")
+
+        with patch.dict(self.prepare, {"plan_app": lambda *args: self.plan, "publish": publish,
+                                       "save_local_assets": save}), \
              patch.dict(self.prepare["staging"], {"stage": verify}):
             self.prepare["prepare"]()
-        self.assertEqual(events, ["publish", "verify"])
+        self.assertEqual(events, ["publish", "verify", "save"])
         self.assertEqual(json.loads(self.lock.read_text())["architectures"],
                          {"amd64": [self.updated, self.other], "arm64": [self.old]})
 
@@ -219,13 +229,47 @@ class PrepareZonappsTests(unittest.TestCase):
             return files
 
         with patch.dict(self.prepare, {"app_source": lambda *args: head, "tag_commit": lambda *args: None,
-                                       "github_releases": lambda *args: releases, "find_release": lambda *args: None,
+                                       "github_releases": lambda *args: releases,
                                        "git": lambda *args: "", "build_package": build}):
             entry, _, release, packaged = self.prepare["plan_app"]("notes", self.root, "amd64", self.root,
                                                                  self.root, self.old, [self.old])
         self.assertIsNone(release)
         self.assertEqual(packaged, files)
         self.assertEqual(entry, head | {"sha256": {ext: zonapps.file_sha256(path) for ext, path in files.items()}})
+
+    def test_automatic_retry_uploads_only_missing_draft_assets(self):
+        app = {key: value for key, value in self.updated.items() if key != "sha256"}
+        files = {ext: self.root / ext for ext in zonapps.RELEASE_FILES}
+        for ext, path in files.items():
+            path.write_text(ext)
+        checksums = {ext: zonapps.file_sha256(path) for ext, path in files.items()}
+        draft = self.published_release(app | {"sha256": {"oci.tar": checksums["oci.tar"]}}, draft=True)
+        draft["id"] = 42
+        listed = []
+        uploaded = []
+        finalized = []
+
+        def list_releases(endpoint):
+            listed.append(endpoint)
+            return [draft]
+
+        def api(path, *, method, filename=None, data=None):
+            if method == "PATCH":
+                self.assertEqual((path, data), ("repos/example/notes/releases/42", {"draft": False, "make_latest": "false"}))
+                finalized.append(path)
+                return draft | {"draft": False}
+            self.assertEqual((path, method), ("repos/example/notes/releases/42/assets", "POST"))
+            uploaded.append(filename.name)
+            return {"digest": f"sha256:{checksums[filename.name]}"}
+
+        with patch.dict(self.prepare, {"app_source": lambda *args: app, "tag_commit": lambda *args: app["commit"],
+                                       "github_releases": list_releases, "api": api,
+                                       "git": lambda *args: "", "build_package": lambda *args: files}):
+            plan = self.prepare["plan_app"]("notes", self.root, "amd64", self.root, self.root, self.old, [self.old])
+            self.prepare["publish"](plan, "amd64")
+        self.assertEqual(listed, ["repos/example/notes"])
+        self.assertEqual(uploaded, ["openapi.json", "release.json"])
+        self.assertEqual(finalized, ["repos/example/notes/releases/42"])
 
     def test_auto_selection_preserves_newer_lock(self):
         head = {key: value for key, value in self.old.items() if key != "sha256"}
@@ -259,16 +303,40 @@ class PrepareZonappsTests(unittest.TestCase):
         config = self.prepare["load_config"](self.prepare["mini_config"])
         checkout, ref = self.prepare["app_checkout"]("notes", config["apps"]["notes"])
         app_source = self.prepare["app_source"]
-        entry = app_source("notes", checkout, [self.old], ref)
+        entry = app_source("notes", checkout, [self.old], ref, None)
         self.assertEqual((entry["commit"], entry["version"]), (source, "1.0.0"))
         self.assertEqual(git(repo, "status", "--porcelain"), status)
         self.assertEqual(json.loads(manifest.read_text())["version"], "2.0.0")
-        with patch.dict(self.prepare, {"github_releases": lambda *args: [], "tag_commit": lambda *args: None,
-                                       "find_release": lambda *args: None}):
-            with self.assertRaisesRegex(ValueError, "use a clean checkout to publish"):
-                self.prepare["plan_app"]("notes", repo, "amd64", self.root, self.root, self.old, [self.old])
+        with self.assertRaisesRegex(ValueError, "commit the version or layout change in app.json"):
+            app_source("notes", repo, [self.old], None, None)
         with self.assertRaisesRegex(ValueError, "does not resolve to a local Git commit"):
-            app_source("notes", repo, [self.old], "missing-ref")
+            app_source("notes", repo, [self.old], "missing-ref", None)
+
+    def test_package_stamps_openapi_from_manifest_version(self):
+        manifest = self.root / "app.json"
+        contract = self.root / "openapi.json"
+        manifest.write_text('{"version":"1.1.0"}\n')
+        for info in ({"title": "Notes", "version": "1.0.0"}, {"title": "Notes"}):
+            with self.subTest(info=info):
+                original = {"info": info, "paths": {"/notes": {}}}
+                contract.write_text(json.dumps(original))
+                self.prepare["stamp_openapi_version"](manifest, contract)
+                self.assertEqual(json.loads(contract.read_text()), original | {"info": info | {"version": "1.1.0"}})
+
+    def test_saved_local_assets_can_be_reused_or_restored(self):
+        verified = self.root / "verified"
+        verified.mkdir()
+        for ext in zonapps.RELEASE_FILES:
+            (verified / f"notes.{ext}").write_text(ext)
+        app = self.updated | {"sha256": {ext: zonapps.file_sha256(verified / f"notes.{ext}")
+                                         for ext in zonapps.RELEASE_FILES}}
+        save = self.prepare["save_local_assets"]
+        save([app], "amd64", verified)
+        output = self.root / "artifacts/zonapps/notes/v1.1.0/amd64"
+        (output / "notes.oci.tar").write_text("interrupted copy")
+        save([app], "amd64", verified)
+        self.assertEqual({file.name: file.read_bytes() for file in output.iterdir()},
+                         {file.name: file.read_bytes() for file in verified.iterdir()})
 
 
 if __name__ == "__main__":

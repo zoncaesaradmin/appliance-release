@@ -53,9 +53,10 @@ Product source (`appliance-code`, `appliance-ctl`) is **not** seeded here. Use
 the release skill workspace sync onto the build host for offline source trees
 (`OFFLINE_BUILD=1` / `USE_LOCAL_CHECKOUTS=1`).
 
-For releases with `app-stack`, also run `make mirror-zonapps TARGET_ARCH=amd64`
-on a connected machine after updating the [first-party mini-app lock](../configs/zonapps.lock.json).
-This seeds the versioned app releases into the LAN files API. Offline builds
+In offline mode, `prepare-zonapps.sh` mirrors the selected app releases as it
+updates the [mini-app lock](../configs/zonapps.lock.json). To seed a new or
+restored artifact server from an existing lock, run
+`make mirror-zonapps TARGET_ARCH=amd64` on a connected machine. Offline builds
 verify the same checksums as online builds. See the [mini-app release workflow](developer-guide.md#ship-reviewed-mini-apps-in-a-regular-appliance-release).
 
 ## Auth
