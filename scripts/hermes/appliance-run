@@ -341,7 +341,7 @@ parse_args() {
     [[ "$APP_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || die "--version must be a published MAJOR.MINOR.PATCH version"
     APP_RELEASE_URL="https://github.com/zoncaesaradmin/zonapp-water-can/releases/download/v${APP_VERSION}"
     SERVICE_KEY="$APP_ID"
-    DEPLOY_NAMESPACE=ace-mini-apps
+    DEPLOY_NAMESPACE=ace-apps-mini
     DEPLOYMENT_NAME="$APP_ID"
     CONTAINER_NAME=app
     return
@@ -570,9 +570,9 @@ fi
 namespace="${DEPLOY_NAMESPACE:?DEPLOY_NAMESPACE is required}"
 deployment="${DEPLOYMENT_NAME:?DEPLOYMENT_NAME is required}"
 container="${CONTAINER_NAME:?CONTAINER_NAME is required}"
-if [[ "$namespace" == ace-mini-apps ]]; then
+if [[ "$namespace" == ace-apps-mini ]]; then
   candidates=()
-  for candidate in "$namespace/$deployment" "$namespace/mini-app-$deployment" "ace-apps/mini-app-$deployment"; do
+  for candidate in "$namespace/$deployment" "ace-mini-apps/$deployment" "ace-mini-apps/mini-app-$deployment" "ace-apps/mini-app-$deployment"; do
     found="$("${kubectl[@]}" -n "${candidate%/*}" get deployment "${candidate#*/}" --ignore-not-found -o name)"
     if [[ -n "$found" ]]; then
       candidates+=("$candidate")

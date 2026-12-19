@@ -140,8 +140,9 @@ and use the SSH destination for the node running it.
 Hermes downloads the versioned GitHub release descriptor and OCI archive,
 verifies the checksum, architecture and image digest, and streams the archive
 to K3s. The appliance uses the imported digest without pulling from GitHub.
-Only the `water-can` deployment in `ace-mini-apps` rolls. The runner also
-recognizes earlier deployments named `mini-app-water-can`. It restores the
+The runner refreshes the `water-can` deployment in `ace-apps-mini`. It can
+also locate the earlier deployment in `ace-mini-apps` or the prefixed
+`mini-app-water-can` deployment in either legacy namespace. It restores the
 previous image if the rollout fails.
 
 The default package architecture is `amd64`. For a published ARM64 package,

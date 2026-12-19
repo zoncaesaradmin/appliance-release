@@ -58,7 +58,7 @@ if args[:4] == ["ctr", "-n", "k8s.io", "images"]:
         raise AssertionError(args)
     sys.exit(0)
 
-namespace = os.environ.get("TEST_MINI_APPS_NAMESPACE", "ace-mini-apps")
+namespace = os.environ.get("TEST_MINI_APPS_NAMESPACE", "ace-apps-mini")
 deployment = os.environ.get("TEST_DEPLOYMENT", "water-can")
 assert args[:2] == ["kubectl", "-n"], args
 action, *rest = args[3:]
@@ -66,7 +66,7 @@ if action == "get" and "--ignore-not-found" in rest:
     assert rest[0] == "deployment", args
     found = (args[2], rest[1])
     if found == (namespace, deployment) or (os.environ.get("TEST_DUPLICATE_DEPLOYMENTS")
-                                             and found == ("ace-mini-apps", "mini-app-water-can")):
+                                             and found == ("ace-mini-apps", "water-can")):
         print("deployment.apps/" + rest[1])
     sys.exit(0)
 assert args[2] == namespace, args
@@ -157,11 +157,13 @@ class ZonappRefreshTest(unittest.TestCase):
         self.assertEqual((self.root / "current-image").read_text(), OLD_IMAGE)
         self.assertIn(f"rollout {OLD_IMAGE}", (self.root / "events").read_text())
 
-    def test_refreshes_prefixed_deployments_in_either_namespace(self):
-        self.env["TEST_DEPLOYMENT"] = "mini-app-water-can"
-        for namespace in ("ace-apps", "ace-mini-apps"):
-            with self.subTest(namespace=namespace):
+    def test_refreshes_deployments_in_previous_namespaces(self):
+        for namespace, deployment in (("ace-apps", "mini-app-water-can"),
+                                      ("ace-mini-apps", "mini-app-water-can"),
+                                      ("ace-mini-apps", "water-can")):
+            with self.subTest(namespace=namespace, deployment=deployment):
                 self.env["TEST_MINI_APPS_NAMESPACE"] = namespace
+                self.env["TEST_DEPLOYMENT"] = deployment
                 result = self.run_refresh()
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual((self.root / "current-image").read_text(), self.image)
