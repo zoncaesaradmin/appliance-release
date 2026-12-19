@@ -5,23 +5,23 @@
       {
         "id": "water-can",
         "repository": "zoncaesaradmin/zonapp-water-can",
-        "version": "0.1.4",
-        "commit": "0dd8ea53ca8c93d9bcee53bc1d15aedf0be3392d",
+        "version": "0.1.6",
+        "commit": "b209f3f5623e3e66d2043899fc8005e3ccb14202",
         "sha256": {
-          "oci.tar": "6fe6beb09b96cfd0fc17e7f2b96c24fd1b3066af0f31bdf309c3cc47eb0cc139",
-          "openapi.json": "3bd4d3298294c4d5b1003c1ca7fac217e5680205d6ea47891be63fccaa5340a4",
-          "release.json": "1c5e2dc80408c8f8d4e56d0d3328a55594036e20e144060fc48fa82dfa83ad7f"
+          "oci.tar": "171b212c9f7e2a3280e5d27d118fcccee63eb3099ddfc7d48f26c956ee85d55a",
+          "openapi.json": "822c1862adb2dfe91435be53845aae68e9f7621cb63559360ae9fca6d38c4abc",
+          "release.json": "1777327d9057aa1e2bb6cbf6bde4ca42433da93bb460d03d2e02c8facaafb5a2"
         }
       },
       {
         "id": "monthly-fee",
         "repository": "zoncaesaradmin/zonapp-monthly-bills",
-        "version": "0.1.4",
-        "commit": "0ea2fa0c9029c13f2b483c6c91eb9d47eebfb613",
+        "version": "0.1.5",
+        "commit": "c02213658fb95b53c3814b59f2ca108d6fb7e29a",
         "sha256": {
-          "oci.tar": "64fafeb8a5032500767d8bf422d9d9853562c8bfafad3b2cd9107931dd0de7f2",
-          "openapi.json": "dd7733276ffd4c7ec92f5ad30c46db901b048d7384c7d8fdf524f43064d4376f",
-          "release.json": "b16b174c44159b020b103f1fa4b966d2d54fd972392eb7a81a63666b7ae581fa"
+          "oci.tar": "c03fe472aeea6d2b458446cf7c23208fc40af72f18dad5788e746ca02cfb4b15",
+          "openapi.json": "c361143fe36c52fdff341be553c771c45846618b4c3f4ecc551a02c73ba371af",
+          "release.json": "e1c5f390bbaaa17de15496146755aa15637d1330c5b0f7e181c886595f3327fd"
         }
       }
     ],
