@@ -4,4 +4,4 @@ apps:
   # A path tracks the newest release for the configured build architecture.
   # Commit a newer app version on HEAD to build and publish it.
   water-can: zonapp-water-can
-  monthly-fee: zonapp-monthly-bills
+  monthly-fee: zonapp-bills

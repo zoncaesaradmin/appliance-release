@@ -169,9 +169,9 @@ Other protocol routes and their authorization policy remain unchanged. No image
 pin, runtime-config, storage, bootstrap creation, install or reset changes are
 needed for this correction.
 
-## Installed Water Can and Monthly Bills smoke
+## Installed Water Can and Bills smoke
 
-The client selects Water Can and Monthly Bills from the successful target
+The client selects Water Can and Bills from the successful target
 verification run. `zonctl status` emits mini-app workload checks from the
 install receipt, which records the selection resolved from the verified signed
 catalog for the installed profile. A release without either app has no probes
@@ -180,7 +180,7 @@ for that app. For a standalone client run, use the same run directory as
 
 For selected apps the client sends customer and provider GET requests through
 ingress and requires HTTP 401 or 403 without a session. Authorized Water Can
-requests check the deployed workspace response. Authorized Monthly Bills
+requests check the deployed workspace response. Authorized Bills
 requests check the customer bills response and the provider or Admin Team
 billing context. The Admin Team check reads the current UTC month. A supplied
 denied scope must return HTTP 403 even with the billing session.
@@ -197,7 +197,7 @@ session uses `__Host-app_session`. Provider and Admin Team sessions use
   "provider": {"origin": "https://provider.example.test", "session": "<Water Can provider session value>"},
   "monthlyBills": {
     "origin": "https://provider.example.test",
-    "session": "<Monthly Bills staff session value>",
+    "session": "<Bills staff session value>",
     "zonityId": "<Zonity assigned to this Admin Team member>",
     "deniedScopeId": "<another Zonity outside that assignment>"
   }

@@ -44,7 +44,7 @@ The build command below uses Zonapp Kit 1.0.7 or later.
    The kit's `README.md` has the copy command and fixture tests.
 
 2. **Build from the app repo.** Open the app's checkout and run the same
-   command for Water Can, Monthly Bills or another Go app using the kit.
+   command for Water Can, Bills or another Go app using the kit.
 
    ```sh
    bash "$ZON_WS/zonapp-kit/build-app.sh"
