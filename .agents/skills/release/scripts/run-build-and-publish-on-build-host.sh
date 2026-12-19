@@ -170,6 +170,31 @@ if [[ -z "${REMOTE_CONFIG_PATH}" ]]; then
   REMOTE_CONFIG_PATH="${REMOTE_HOME}/.config/appliance-release/build-publish.yaml"
 fi
 
+storage_log="${RUN_DIR}/logs/build-host-storage.log"
+remote_storage_cmd="set -- $(shell_quote "${REMOTE_CONFIG_PATH}") $(shell_quote "${REMOTE_REPO_PATH}") $(shell_quote "${remote_run_root}")"
+remote_storage_cmd+=$'\n'
+remote_storage_cmd+="$(cat <<'EOF'
+set -euo pipefail
+for destination; do
+  existing="${destination}"
+  while [[ ! -e "${existing}" ]]; do
+    existing="$(dirname -- "${existing}")"
+  done
+  free="$(df -k --output=avail,iavail -- "${existing}" | tail -n 1)"
+  read -r blocks inodes <<<"${free}"
+  if [[ "${blocks}" == 0 || "${inodes}" == 0 ]]; then
+    printf 'Build-host filesystem for %s is full (%s KiB available, %s free inodes). Free space before retrying.\n' \
+      "${destination}" "${blocks}" "${inodes}" >&2
+    df -h -- "${existing}" >&2
+    exit 1
+  fi
+done
+EOF
+)"
+if ! run_ssh_logged "${BUILD_HOST}" "${storage_log}" "${remote_storage_cmd}"; then
+  fail "build-host storage check failed on ${BUILD_HOST}; see ${storage_log}"
+fi
+
 log "build-host=${BUILD_HOST}"
 log "local build-publish-config=${BUILD_PUBLISH_CONFIG}"
 log "remote build-publish-config=${REMOTE_CONFIG_PATH}"
@@ -214,7 +239,8 @@ remote_cmd+="bash $(shell_quote "${remote_worker}") \"\${args[@]}\""
 log "running build-and-publish.sh --local on ${BUILD_HOST} (env from devhost)"
 if ! run_ssh_logged "${BUILD_HOST}" "${worker_log}" "${remote_cmd}"; then
   if ! python3 "${SCRIPT_DIR}/release_stage.py" \
-      "${RUN_DIR}/metadata/stages-build-host.jsonl" capture "${worker_log}" -; then
+      "${RUN_DIR}/metadata/stages-build-host.jsonl" capture "${worker_log}" - \
+      2>"${RUN_DIR}/logs/build-host-stage-evidence.log"; then
     log "build-host stage evidence unavailable; preserving original worker failure"
   fi
   fail "build/publish on ${BUILD_HOST} failed; see ${worker_log}"

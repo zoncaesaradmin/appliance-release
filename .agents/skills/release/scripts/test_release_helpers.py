@@ -32,7 +32,7 @@ mkdir -p "$RUN_DIR/metadata" "$RUN_DIR/logs" "$RUN_DIR/artifacts"
 
 class ReleaseHelpersTest(unittest.TestCase):
     def test_failed_worker_transports_bounded_stages_without_reuse_receipt(self):
-        for failure in ("build", "publish"):
+        for failure in ("storage", "worker-start", "build", "publish"):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as raw:
                 root = Path(raw)
                 release = root / "appliance-release"
@@ -68,8 +68,20 @@ exit 17
                 (fake_bin / "ssh").write_text('''#!/bin/bash
 cmd="${!#}"
 if [[ "$cmd" == *'printf %s "$HOME"'* ]]; then printf %s "$FIXTURE/remote-home"; exit 0; fi
-if [[ "$cmd" == *'args=(--local'* ]]; then exec bash "$FIXTURE/worker.sh"; fi
+if [[ "$cmd" == *'df -k --output=avail,iavail'* && "$FAIL_STAGE" == storage ]]; then
+  exec bash -c "${cmd/bash -lc/bash -c}"
+fi
+if [[ "$cmd" == *'args=(--local'* ]]; then
+  if [[ "$FAIL_STAGE" == worker-start ]]; then
+    echo 'mkdir: No space left on device' >&2
+    exit 2
+  fi
+  exec bash "$FIXTURE/worker.sh"
+fi
 exit 0
+''')
+                (fake_bin / "df").write_text('''#!/bin/bash
+if [[ "$1" == -k ]]; then printf 'Avail IAvail\n0 2000\n'; else printf 'root filesystem at 100%%\n'; fi
 ''')
                 (fake_bin / "scp").write_text("#!/bin/bash\nexit 0\n")
                 (fake_bin / "git").write_text("#!/bin/bash\nexit 99\n")
@@ -93,6 +105,17 @@ exit 0
                     "--run-dir", str(run)], env=env, capture_output=True, text=True, timeout=30)
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertFalse((run / "metadata/build-publish.json").exists())
+                if failure == "storage":
+                    self.assertIn("0 KiB available", (run / "logs/build-host-storage.log").read_text())
+                    self.assertFalse((run / "logs/build-host-config-transfer.log").exists())
+                    self.assertFalse((run / "logs/build-and-publish-remote.log").exists())
+                    continue
+                if failure == "worker-start":
+                    self.assertIn("No space left on device", (run / "logs/build-and-publish-remote.log").read_text())
+                    self.assertIn("stage evidence unavailable", result.stdout + result.stderr)
+                    self.assertNotIn("Traceback", result.stdout + result.stderr)
+                    self.assertTrue((run / "logs/build-host-stage-evidence.log").is_file())
+                    continue
                 self.assertIn("failure-without-newline\nRELEASE_BUILD_STAGE_EVIDENCE=",
                               (run / "logs/build-and-publish-remote.log").read_text())
                 journal = run / "metadata/stages-build-host.jsonl"

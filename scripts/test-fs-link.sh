@@ -54,3 +54,32 @@ create_gzip_tarball "${gzip_archive}" "${TMP}" "gzip-src"
 tar -tzf "${gzip_archive}" | grep -q 'gzip-src/nested/blob.bin' || fail "gzip archive missing expected entry"
 
 echo "test-fs-link: gzip ok"
+
+# Simulate tar writing a truncated archive before its compressor runs out of space.
+for failed_dest in "${TMP}/new-pack.tar.gz" "${gzip_archive}"; do
+  if (
+    tar() {
+      while (( $# )); do
+        if [[ "$1" == "-cf" ]]; then
+          printf 'partial archive\n' >"$2"
+          printf 'gzip: stdout: No space left on device\n' >&2
+          return 2
+        fi
+        shift
+      done
+      return 99
+    }
+    create_gzip_tarball "${failed_dest}" "${TMP}" "gzip-src"
+  ) >"${TMP}/gzip-failure.log" 2>&1; then
+    fail "archive write failure was ignored"
+  else
+    [[ "$?" == 2 ]] || fail "archive write exit status was lost"
+  fi
+  grep -Fq "could not export ${failed_dest}" "${TMP}/gzip-failure.log" || fail "failed archive path was omitted"
+done
+[[ ! -e "${TMP}/new-pack.tar.gz" ]] || fail "failed export left a partial pack"
+if compgen -G "${TMP}/.pack-archive.*" >/dev/null; then
+  fail "failed export left a staging directory"
+fi
+tar -tzf "${gzip_archive}" | grep -q 'gzip-src/nested/blob.bin' || fail "failed replacement lost the complete archive"
+echo "test-fs-link: failed exports leave no partial packs"
