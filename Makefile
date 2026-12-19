@@ -165,6 +165,7 @@ verify-json:
 .PHONY: verify-release-artifacts
 verify-release-artifacts:
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/test-stage-zonapps.py
+	@python3 scripts/test-hermes-appliance-run.py
 	@python3 scripts/test-runtime-packages.py
 	@python3 scripts/test-arch-scoped-build-cache-tags.py
 	@python3 scripts/test-online-build-retry-scope.py

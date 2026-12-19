@@ -18,6 +18,7 @@ usage() {
   cat <<'EOF'
 Usage:
   appliance-run image-refresh --service SERVICE [options]
+  appliance-run zonapp-refresh --app water-can --version VERSION [--target HOST] [--dry-run]
 
 Build and publish one allowlisted code-backed service on the build host, then
 roll it out by immutable digest to its Kubernetes deployment. All privileged
@@ -31,13 +32,23 @@ Allowlisted services currently include:
 
 The old `ui-refresh` command remains an alias for `image-refresh --service ui`.
 
-Options:
+The `zonapp-refresh` command downloads a published package on Hermes and
+streams the verified image archive to the target. It refreshes the running app
+deployment and leaves the installed signed bundle receipt as it was.
+
+Image refresh options:
   --service NAMES    Comma-separated services to refresh (required)
   --source-ref REF   Git ref fetched on the build host (default: main)
   --transport MODE   registry (default) or archive (stream OCI archive over SSH)
   --build-host HOST  SSH destination (default: zonsys@192.168.1.151)
-  --target HOST      SSH destination (default: zonsys@192.168.1.155)
   --registry HOST    Artifact registry host (registry transport; default: 192.168.1.156)
+
+Zonapp refresh options:
+  --app ID           Published app to refresh (currently water-can)
+  --version VERSION  Published app version, for example 0.1.7
+
+Shared options:
+  --target HOST      SSH destination (default: zonsys@192.168.1.155)
   --dry-run          Validate inputs and print the planned workflow only
   -h, --help         Show this help
 
@@ -246,40 +257,43 @@ parse_args() {
   COMMAND="${1:-}"
   [[ -n "$COMMAND" ]] || { usage; exit 2; }
   shift || true
+  SOURCE_REF="main"
+  TRANSPORT="registry"
+  SERVICE_ARGUMENT=""
+  APP_ID=""
+  APP_VERSION=""
+  DRY_RUN=0
   case "$COMMAND" in
-    ui-refresh)
-      SERVICE_KEY=ui
-      ;;
-    image-refresh)
-      SERVICE_KEY=""
-      ;;
+    ui-refresh) COMMAND=image-refresh; SERVICE_ARGUMENT=ui ;;
+    image-refresh) ;;
+    zonapp-refresh) TRANSPORT=archive ;;
     *)
       die "unknown workflow: $COMMAND"
       ;;
   esac
 
-  SOURCE_REF="main"
-  TRANSPORT="registry"
-  SERVICE_ARGUMENT=""
-  DRY_RUN=0
   while (($#)); do
     case "$1" in
       --service)
+        [[ "$COMMAND" == image-refresh ]] || die "--service requires image-refresh"
         (($# >= 2)) || die "--service needs a value"
         SERVICE_ARGUMENT="$2"
         shift 2
         ;;
       --source-ref)
+        [[ "$COMMAND" == image-refresh ]] || die "--source-ref requires image-refresh"
         (($# >= 2)) || die "--source-ref needs a value"
         SOURCE_REF="$2"
         shift 2
         ;;
       --transport)
+        [[ "$COMMAND" == image-refresh ]] || die "--transport requires image-refresh"
         (($# >= 2)) || die "--transport needs a value"
         TRANSPORT="$2"
         shift 2
         ;;
       --build-host)
+        [[ "$COMMAND" == image-refresh ]] || die "--build-host requires image-refresh"
         (($# >= 2)) || die "--build-host needs a value"
         BUILD_HOST="$2"
         shift 2
@@ -290,8 +304,21 @@ parse_args() {
         shift 2
         ;;
       --registry)
+        [[ "$COMMAND" == image-refresh ]] || die "--registry requires image-refresh"
         (($# >= 2)) || die "--registry needs a value"
         REGISTRY_HOST="$2"
+        shift 2
+        ;;
+      --app)
+        [[ "$COMMAND" == zonapp-refresh ]] || die "--app requires zonapp-refresh"
+        (($# >= 2)) || die "--app needs a value"
+        APP_ID="$2"
+        shift 2
+        ;;
+      --version)
+        [[ "$COMMAND" == zonapp-refresh ]] || die "--version requires zonapp-refresh"
+        (($# >= 2)) || die "--version needs a value"
+        APP_VERSION="$2"
         shift 2
         ;;
       --dry-run)
@@ -307,6 +334,18 @@ parse_args() {
         ;;
     esac
   done
+  validate_host "$TARGET_HOST"
+  [[ "$TARGET_ARCH" == amd64 || "$TARGET_ARCH" == arm64 ]] || die "APPLIANCE_TARGET_ARCH must be amd64 or arm64"
+  if [[ "$COMMAND" == zonapp-refresh ]]; then
+    [[ "$APP_ID" == water-can ]] || die "zonapp-refresh requires --app water-can"
+    [[ "$APP_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || die "--version must be a published MAJOR.MINOR.PATCH version"
+    APP_RELEASE_URL="https://github.com/zoncaesaradmin/zonapp-water-can/releases/download/v${APP_VERSION}"
+    SERVICE_KEY="$APP_ID"
+    DEPLOY_NAMESPACE=ace-mini-apps
+    DEPLOYMENT_NAME="$APP_ID"
+    CONTAINER_NAME=app
+    return
+  fi
   [[ -n "$SERVICE_ARGUMENT" ]] || die "image-refresh requires --service"
   [[ "$TRANSPORT" == registry || "$TRANSPORT" == archive ]] || die "--transport must be registry or archive"
   SERVICE_KEYS=()
@@ -325,11 +364,11 @@ parse_args() {
 }
 
 prepare_run() {
-  validate_host "$BUILD_HOST"
-  validate_host "$TARGET_HOST"
-  validate_registry "$REGISTRY_HOST"
-  validate_ref "$SOURCE_REF"
-  [[ "$TARGET_ARCH" == amd64 || "$TARGET_ARCH" == arm64 ]] || die "APPLIANCE_TARGET_ARCH must be amd64 or arm64"
+  if [[ "$COMMAND" == image-refresh ]]; then
+    validate_host "$BUILD_HOST"
+    validate_registry "$REGISTRY_HOST"
+    validate_ref "$SOURCE_REF"
+  fi
   [[ -d "$STATE_DIR" || -w "$(dirname "$STATE_DIR")" ]] || die "state directory parent is not writable: $STATE_DIR"
   mkdir -p "$STATE_DIR/logs"
   exec 9>"$STATE_DIR/run.lock"
@@ -339,10 +378,87 @@ prepare_run() {
   RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
   LOG_FILE="$STATE_DIR/logs/$RUN_ID.log"
   exec > >(tee -a "$LOG_FILE") 2>&1
+  if [[ "$COMMAND" == zonapp-refresh ]]; then
+    zonapp_plan
+    return
+  fi
   local services_csv
   services_csv="$(IFS=,; printf '%s' "${SERVICE_KEYS[*]}")"
   printf '%s: workflow=image-refresh services=%s source=%s transport=%s build=%s target=%s registry=%s arch=%s\n' \
     "$SCRIPT_NAME" "$services_csv" "$SOURCE_REF" "$TRANSPORT" "$BUILD_HOST" "$TARGET_HOST" "$REGISTRY_HOST" "$TARGET_ARCH"
+}
+
+zonapp_plan() {
+  printf '%s: workflow=zonapp-refresh app=%s version=%s transport=archive target=%s arch=%s\n' \
+    "$SCRIPT_NAME" "$APP_ID" "$APP_VERSION" "$TARGET_HOST" "$TARGET_ARCH"
+}
+
+download_zonapp() {
+  local package_name descriptor
+  require_command curl
+  require_command python3
+  ZONAPP_WORK="$(mktemp -d "${TMPDIR:-/tmp}/zonapp-refresh.XXXXXX")"
+  trap 'rm -rf -- "$ZONAPP_WORK"' EXIT
+  package_name="$APP_ID-$TARGET_ARCH"
+  descriptor="$ZONAPP_WORK/$package_name.release.json"
+  ARCHIVE_PATH="$ZONAPP_WORK/$package_name.oci.tar"
+  echo "zonapp-refresh: downloading $APP_ID v$APP_VERSION for $TARGET_ARCH"
+  local curl_flags=(--disable --fail --silent --show-error --location --proto '=https'
+    --proto-redir '=https' --connect-timeout 15 --max-time 300 --retry 2)
+  curl "${curl_flags[@]}" --output "$descriptor" "$APP_RELEASE_URL/$package_name.release.json"
+  curl "${curl_flags[@]}" --output "$ARCHIVE_PATH" "$APP_RELEASE_URL/$package_name.oci.tar"
+  IMAGE_REF="$(python3 - "$APP_ID" "$APP_VERSION" "$TARGET_ARCH" "$descriptor" "$ARCHIVE_PATH" <<'PYTHON'
+import hashlib
+import json
+import re
+import sys
+import tarfile
+from pathlib import Path
+
+app, version, architecture, descriptor_path, archive_path = sys.argv[1:]
+repository = f"registry.local/mini-app-{app}"
+
+def read_blob(archive, digest):
+    if not re.fullmatch(r"sha256:[a-f0-9]{64}", digest):
+        raise ValueError("invalid OCI blob digest")
+    data = archive.extractfile("blobs/" + digest.replace(":", "/", 1)).read()
+    if hashlib.sha256(data).hexdigest() != digest.split(":", 1)[1]:
+        raise ValueError("OCI blob bytes differ from their digest")
+    return json.loads(data)
+
+try:
+    descriptor = json.loads(Path(descriptor_path).read_bytes())
+    if (descriptor["id"], descriptor["version"], descriptor["architecture"]) != (app, version, architecture):
+        raise ValueError("release descriptor does not match the requested app, version and architecture")
+    image = descriptor["imageReference"]
+    digest = image.removeprefix(repository + "@")
+    if not re.fullmatch(r"sha256:[a-f0-9]{64}", digest) or image != f"{repository}@{digest}":
+        raise ValueError("release descriptor does not pin an image digest for the requested app")
+
+    archive_hash = hashlib.sha256()
+    with open(archive_path, "rb") as archive:
+        for chunk in iter(lambda: archive.read(1024 * 1024), b""):
+            archive_hash.update(chunk)
+    if archive_hash.hexdigest() != descriptor["archiveSha256"]:
+        raise ValueError("OCI archive checksum differs from the published release descriptor")
+
+    with tarfile.open(archive_path, "r:") as archive:
+        manifest, = json.load(archive.extractfile("index.json"))["manifests"]
+        if (manifest["digest"], manifest["mediaType"],
+                manifest["annotations"]["org.opencontainers.image.ref.name"]) != (
+                digest, "application/vnd.oci.image.manifest.v1+json", f"{repository}:bundled"):
+            raise ValueError("OCI archive manifest differs from the published image pin")
+        manifest_data = read_blob(archive, digest)
+        config = read_blob(archive, manifest_data["config"]["digest"])
+        if (config["os"], config["architecture"]) != ("linux", architecture):
+            raise ValueError("OCI image platform differs from the requested architecture")
+    print(image)
+except (AttributeError, KeyError, OSError, TypeError, ValueError, tarfile.TarError) as error:
+    sys.exit(f"zonapp-refresh: invalid published package: {error}")
+PYTHON
+)" || die "could not verify $APP_ID v$APP_VERSION"
+  IMPORTED_REF=""
+  echo "zonapp-refresh: verified $IMAGE_REF"
 }
 
 build_payload() {
@@ -454,6 +570,23 @@ fi
 namespace="${DEPLOY_NAMESPACE:?DEPLOY_NAMESPACE is required}"
 deployment="${DEPLOYMENT_NAME:?DEPLOYMENT_NAME is required}"
 container="${CONTAINER_NAME:?CONTAINER_NAME is required}"
+if [[ "$namespace" == ace-mini-apps ]]; then
+  candidates=()
+  for candidate in "$namespace/$deployment" "$namespace/mini-app-$deployment" "ace-apps/mini-app-$deployment"; do
+    found="$("${kubectl[@]}" -n "${candidate%/*}" get deployment "${candidate#*/}" --ignore-not-found -o name)"
+    if [[ -n "$found" ]]; then
+      candidates+=("$candidate")
+    fi
+  done
+  if (("${#candidates[@]}" > 1)); then
+    echo "mini-app move is incomplete for $deployment" >&2
+    exit 1
+  fi
+  if (("${#candidates[@]}" == 1)); then
+    namespace="${candidates[0]%/*}"
+    deployment="${candidates[0]#*/}"
+  fi
+fi
 old_image="$("${kubectl[@]}" -n "$namespace" get deployment "$deployment" -o jsonpath="{.spec.template.spec.containers[?(@.name=='$container')].image}")"
 [[ -n "$old_image" ]] || { echo "could not read current image for $container" >&2; exit 1; }
 old_pull_policy="$("${kubectl[@]}" -n "$namespace" get deployment "$deployment" -o jsonpath="{.spec.template.spec.containers[?(@.name=='$container')].imagePullPolicy}")"
@@ -530,6 +663,7 @@ run_build() {
     [[ "$IMAGE_REF" =~ ^localhost/${SERVICE_IMAGE_NAME}@sha256:[0-9a-f]{64}$ ]] || die "archive build did not return a valid local image reference"
     [[ "$ARCHIVE_PATH" =~ ^/tmp/zon-image-refresh-[a-z0-9-]+-[0-9a-f]+\.oci\.tar$ ]] || die "archive build did not return a valid archive path"
     [[ "$IMAGE_TAG" =~ ^image-refresh-[a-z0-9-]+-[0-9a-f]+$ ]] || die "archive build did not return a valid image tag"
+    IMPORTED_REF="localhost/${SERVICE_IMAGE_NAME}:${IMAGE_TAG}"
   else
     [[ "$IMAGE_REF" =~ ^${REGISTRY_HOST//./\.}/appliance-images/${RUNTIME_IMAGE_NAME}@sha256:[0-9a-f]{64}$ ]] || die "build did not return a valid image reference"
   fi
@@ -537,29 +671,58 @@ run_build() {
 }
 
 cleanup_remote_archive() {
-  [[ "$TRANSPORT" == archive && -n "${ARCHIVE_PATH:-}" ]] || return 0
+  [[ "$COMMAND" == image-refresh && "$TRANSPORT" == archive && -n "${ARCHIVE_PATH:-}" ]] || return 0
   local quoted_archive
   printf -v quoted_archive '%q' "$ARCHIVE_PATH"
   ssh -T -o BatchMode=yes "$BUILD_HOST" "rm -f -- $quoted_archive" >/dev/null 2>&1 || true
 }
 
+stream_archive() {
+  if [[ "$COMMAND" == zonapp-refresh ]]; then
+    cat -- "$ARCHIVE_PATH"
+  else
+    ssh -nT -o BatchMode=yes "$BUILD_HOST" "cat -- $(shell_quote "$ARCHIVE_PATH")"
+  fi
+}
+
 import_archive() {
-  local password
-  local imported_ref="localhost/${SERVICE_IMAGE_NAME}:${IMAGE_TAG}"
-  local quoted_imported_ref quoted_image_ref import_command
-  printf -v quoted_imported_ref '%q' "$imported_ref"
-  printf -v quoted_image_ref '%q' "$IMAGE_REF"
-  import_command="if command -v k3s >/dev/null 2>&1; then k3s ctr -n k8s.io images import --digests - && k3s ctr -n k8s.io images tag --force $quoted_imported_ref $quoted_image_ref; elif command -v ctr >/dev/null 2>&1; then ctr -n k8s.io images import --digests - && ctr -n k8s.io images tag --force $quoted_imported_ref $quoted_image_ref; else echo 'k3s/ctr is required to import an image archive' >&2; exit 1; fi"
-  echo "image-refresh: importing OCI archive into K3s on $TARGET_HOST"
+  local password payload import_command
+  payload="$(cat <<'EOF'
+set -Eeuo pipefail
+source_ref="$1"
+image_ref="$2"
+if command -v k3s >/dev/null 2>&1; then
+  ctr_images=(k3s ctr -n k8s.io images)
+elif command -v ctr >/dev/null 2>&1; then
+  ctr_images=(ctr -n k8s.io images)
+else
+  echo 'k3s/ctr is required to import an image archive' >&2
+  exit 1
+fi
+"${ctr_images[@]}" import --digests -
+if [[ -z "$source_ref" ]]; then
+  # Containerd can import a published archive under a generated reference.
+  # Select the verified manifest digest even if a :bundled alias already exists.
+  source_ref="$("${ctr_images[@]}" ls | awk -v digest="${image_ref#*@}" \
+    '$3 == digest && !found { print $1; found=1 }')"
+  [[ -n "$source_ref" ]] || { echo "imported image digest not found: $image_ref" >&2; exit 1; }
+fi
+if [[ "$source_ref" != "$image_ref" ]]; then
+  "${ctr_images[@]}" tag --force "$source_ref" "$image_ref"
+fi
+EOF
+)"
+  printf -v import_command 'bash -c %q -- %q %q' "$payload" "$IMPORTED_REF" "$IMAGE_REF"
+  echo "$COMMAND: importing OCI archive into K3s on $TARGET_HOST"
   if ssh -T -o BatchMode=yes "$TARGET_HOST" "sudo -n -p '' true" >/dev/null 2>&1; then
-    if ! ssh -nT -o BatchMode=yes "$BUILD_HOST" "cat -- $(printf '%q' "$ARCHIVE_PATH")" | \
-      ssh -T -o BatchMode=yes "$TARGET_HOST" "sudo -n -p '' sh -c $(printf '%q' "$import_command")"; then
+    if ! stream_archive | ssh -T -o BatchMode=yes "$TARGET_HOST" "sudo -n -p '' $import_command"; then
       return 1
     fi
   else
+    check_password_file
     password="$(<"$SUDO_PASSWORD_FILE")"
-    if ! { printf '%s\n' "$password"; ssh -nT -o BatchMode=yes "$BUILD_HOST" "cat -- $(printf '%q' "$ARCHIVE_PATH")"; } | \
-      ssh -T -o BatchMode=yes "$TARGET_HOST" "sudo -S -p '' sh -c $(printf '%q' "$import_command")"; then
+    if ! { printf '%s\n' "$password"; stream_archive; } | \
+      ssh -T -o BatchMode=yes "$TARGET_HOST" "sudo -S -p '' $import_command"; then
       return 1
     fi
   fi
@@ -567,7 +730,7 @@ import_archive() {
 
 run_deploy() {
   local payload quoted_image password
-  echo "image-refresh: service=$SERVICE_KEY deploying immutable digest on $TARGET_HOST"
+  echo "$COMMAND: service=$SERVICE_KEY deploying immutable digest on $TARGET_HOST"
   if [[ "$TRANSPORT" == archive ]]; then
     IMAGE_PULL_POLICY=Never
     if ! import_archive; then
@@ -595,6 +758,7 @@ run_deploy() {
       die "remote $SERVICE_KEY deployment failed"
     fi
   else
+    check_password_file
     password="$(<"$SUDO_PASSWORD_FILE")"
     if ! {
       printf '%s\n' "$password"
@@ -618,10 +782,21 @@ main() {
     exit 0
   fi
   parse_args "$@"
+  if [[ "$COMMAND" == zonapp-refresh ]] && ((DRY_RUN)); then
+    zonapp_plan
+    echo "zonapp-refresh: dry-run only; no download or remote commands executed"
+    exit 0
+  fi
   require_command ssh
   require_command tee
   require_command flock
   prepare_run
+  if [[ "$COMMAND" == zonapp-refresh ]]; then
+    download_zonapp
+    run_deploy
+    echo "zonapp-refresh: log=$LOG_FILE"
+    return
+  fi
   if ((DRY_RUN)); then
     check_password_file
     for SERVICE_KEY in "${SERVICE_KEYS[@]}"; do

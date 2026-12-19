@@ -9,6 +9,11 @@ and host-baseline guidance in one place.
 All lifecycle commands below should be run with `sudo`, because the appliance
 state directory is `/var/lib/zon/state` and the installer owns K3s on the host.
 
+Standalone Zonapps such as Water Can and Monthly Bills run in `ace-mini-apps`.
+Their deployments are named `water-can` and `monthly-fee`.
+The upgrade stops their legacy pods before mounting their existing local data
+from the new namespace. The public routes stay the same.
+
 The `ace-apps` namespace contains co-packaged UI, host-agent, and Automation
 Runtime components. Shared application prerequisites are isolated in
 `ace-core` and are installed before `ace-apps`.

@@ -10,7 +10,7 @@ Hermes (152) ──SSH──> build host (151) ──push──> artifact server
 ```
 
 Nothing is installed on the target. A failed target rollout restores the
-previous UI image automatically.
+previous image automatically.
 
 ## One-time install on Hermes
 
@@ -125,6 +125,33 @@ Before streaming the deployment script, the runner probes non-interactive
 one; passwordless or cached sudo therefore cannot accidentally interpret the
 password as a shell command.
 
+## Refresh a published Water Can package
+
+Run on Hermes with the updated runner. Choose an existing Water Can deployment
+and use the SSH destination for the node running it.
+
+```bash
+/home/zonsys/.local/bin/appliance-run zonapp-refresh \
+  --app water-can \
+  --version 0.1.7 \
+  --target ubuntu@example-appliance
+```
+
+Hermes downloads the versioned GitHub release descriptor and OCI archive,
+verifies the checksum, architecture and image digest, and streams the archive
+to K3s. The appliance uses the imported digest without pulling from GitHub.
+Only the `water-can` deployment in `ace-mini-apps` rolls. The runner also
+recognizes earlier deployments named `mini-app-water-can`. It restores the
+previous image if the rollout fails.
+
+The default package architecture is `amd64`. For a published ARM64 package,
+set `APPLIANCE_TARGET_ARCH=arm64`. Add `--dry-run` to print the plan without
+downloading the package or connecting to the target.
+
+Use this live refresh for testing an image against the installed platform.
+The installed signed bundle still records its original pin. Apply a signed
+bundle containing the new version when it needs to become the installed pin.
+
 ## Configuration overrides
 
 The defaults match the current LAN layout. For another target, set environment
@@ -137,6 +164,5 @@ export APPLIANCE_REGISTRY_HOST=192.168.1.156
 export APPLIANCE_SUDO_PASSWORD_FILE="$HOME/.config/zon-appliance-automation/secrets/target-default.sudo"
 ```
 
-No full release bundle is created by this workflow. Use the existing signed
-release runner for a complete appliance release; use this runner only for
-targeted code-backed service image refreshes.
+Use the signed release runner for a complete appliance release. The Hermes
+runner handles targeted service and published Zonapp image refreshes.
