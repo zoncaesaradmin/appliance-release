@@ -62,6 +62,30 @@ bootstrapping the first Artifact Server, use `bundle_store.mode: static_http`
 for a temporary LAN-served build-host export. The install profile selects packs
 from the release index based on the profile's capabilities.
 
+## Stage a developer kit release
+
+Keep `appliance-code`, `appliance-release`, and `zonity-website` in adjacent
+checkouts. Use a clean `appliance-code` checkout at the commit to release.
+Commit the kit changes and the release version in
+`appliance-code/mini-apps/kit/VERSION`. Install the kit build dependencies
+with Node.js 22 or later, then run from `appliance-release`.
+
+```sh
+npm ci --prefix ../appliance-code/services/controlplane-ui
+bash scripts/release-zonapp-kit.sh
+```
+
+Omit `--version` to use the committed version in `appliance-code`. To select
+a different release version for that commit, pass `--version MAJOR.MINOR.PATCH`.
+The command calls the website's `stage-app-kit` target, verifies the archive
+and checksum, updates the Developers page, and refreshes `../zonapp-kit` from
+those exact bytes. `../zonapp-kit/RELEASE.json` records the release version,
+source commit, and archive checksum. Set `KIT=../zonapp-kit` for local app
+builds or use the same directory as `kit_dir` for app release preparation.
+
+Review and commit the website page, archive, and checksum for the normal
+website deployment. The command stages those changes locally.
+
 ## Ship reviewed mini-apps in a regular appliance release
 
 Run the app preparation command once when the apps going into your appliance
@@ -71,7 +95,7 @@ list the local Git checkouts under `apps`, keyed by manifest ID. Repo paths
 are sufficient for routine runs.
 
 ```yaml
-kit_dir: ~/ws/zonapp-kit-v1
+kit_dir: ~/ws/zonapp-kit
 apps:
   water-can: ~/ws/zonapp-water-can
   monthly-fee: ~/ws/zonapp-monthly-bills
