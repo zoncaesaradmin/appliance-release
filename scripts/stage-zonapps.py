@@ -141,11 +141,11 @@ def stage(selection, arch, dest, lan):
         stage_files(selection, arch, verified, lan)
 
 
-def mirror(selection, arch, destination=None):
+def mirror(selection, arch):
     if not selection:
         return
     base = lan_base()
-    with staged_directory(destination) as source:
+    with staged_directory(None) as source:
         stage_files(selection, arch, source, lan=False)
         for app in selection:
             for extension in RELEASE_FILES:

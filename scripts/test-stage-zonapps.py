@@ -84,11 +84,8 @@ class StageZonappsTests(unittest.TestCase):
         self.assertFalse(self.dest.exists())
 
     def test_mirror_then_offline_stage(self):
-        verified = self.root / "verified"
-        zonapps.mirror([self.app], "amd64", verified)
+        zonapps.mirror([self.app], "amd64")
         self.assertEqual(len(self.uploads), 3)
-        self.assertEqual({p.name: p.read_bytes() for p in verified.iterdir()},
-                         {f"notes.{name}": data for name, data in self.files.items()})
         zonapps.mirror([self.app], "amd64")
         self.assertEqual(len(self.uploads), 3)
         self.requests.clear()
@@ -100,7 +97,7 @@ class StageZonappsTests(unittest.TestCase):
         asset = f"{LAN_APP}/notes-amd64.oci.tar"
         self.lan[asset] = b"changed"
         with self.assertRaisesRegex(ValueError, "mirror checksum mismatch"):
-            zonapps.mirror([self.app], "amd64", self.dest)
+            zonapps.mirror([self.app], "amd64")
         self.assertEqual(self.uploads, [])
         self.assertEqual(self.lan[asset], b"changed")
         self.assertFalse(self.dest.exists())
@@ -156,19 +153,13 @@ class PrepareZonappsTests(unittest.TestCase):
 
         def verify(selection, arch, destination, lan):
             self.assertEqual(json.loads(self.lock.read_text()), self.initial)
-            self.assertEqual((selection, arch, lan), ([self.updated], "amd64", False))
+            self.assertEqual((selection, arch, destination, lan), ([self.updated], "amd64", None, False))
             events.append("verify")
 
-        def save(selection, arch, verified):
-            self.assertEqual(json.loads(self.lock.read_text()), self.initial)
-            self.assertEqual((selection, arch, verified.name), ([self.updated], "amd64", "verified"))
-            events.append("save")
-
-        with patch.dict(self.prepare, {"plan_app": lambda *args: self.plan, "publish": publish,
-                                       "save_local_assets": save}), \
+        with patch.dict(self.prepare, {"plan_app": lambda *args: self.plan, "publish": publish}), \
              patch.dict(self.prepare["staging"], {"stage": verify}):
             self.prepare["prepare"]()
-        self.assertEqual(events, ["publish", "verify", "save"])
+        self.assertEqual(events, ["publish", "verify"])
         self.assertEqual(json.loads(self.lock.read_text())["architectures"],
                          {"amd64": [self.updated, self.other], "arm64": [self.old]})
 
@@ -324,21 +315,6 @@ class PrepareZonappsTests(unittest.TestCase):
                 contract.write_text(json.dumps(original))
                 self.prepare["stamp_openapi_version"](manifest, contract)
                 self.assertEqual(json.loads(contract.read_text()), original | {"info": info | {"version": "1.1.0"}})
-
-    def test_saved_local_assets_can_be_reused_or_restored(self):
-        verified = self.root / "verified"
-        verified.mkdir()
-        for ext in zonapps.RELEASE_FILES:
-            (verified / f"notes.{ext}").write_text(ext)
-        app = self.updated | {"sha256": {ext: zonapps.file_sha256(verified / f"notes.{ext}")
-                                         for ext in zonapps.RELEASE_FILES}}
-        save = self.prepare["save_local_assets"]
-        save([app], "amd64", verified)
-        output = self.root / "artifacts/zonapps/notes/v1.1.0/amd64"
-        (output / "notes.oci.tar").write_text("interrupted copy")
-        save([app], "amd64", verified)
-        self.assertEqual({file.name: file.read_bytes() for file in output.iterdir()},
-                         {file.name: file.read_bytes() for file in verified.iterdir()})
 
 
 if __name__ == "__main__":

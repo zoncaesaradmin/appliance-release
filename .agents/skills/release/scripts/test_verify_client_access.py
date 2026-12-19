@@ -253,33 +253,6 @@ class FakeApplianceHandler(BaseHTTPRequestHandler):
         if self.path == "/api/v1/tokens" and getattr(self.server, "artifact_enabled", False):
             self._write_json(201, {"id": "token-1", "token": "apt_fake.registry-token"})
             return
-
-        if self.path == "/mcp":
-            method = payload.get("method")
-            if method == "initialize":
-                self._write_json(
-                    200,
-                    {
-                        "jsonrpc": "2.0",
-                        "id": payload.get("id"),
-                        "result": {"protocolVersion": "2025-11-25"},
-                    },
-                    {"Mcp-Session-Id": "fake-mcp-session"},
-                )
-                return
-            if method == "tools/list":
-                self._write_json(200, {"jsonrpc": "2.0", "id": payload.get("id"), "result": {"tools": []}})
-                return
-            if method == "tools/call":
-                self._write_json(
-                    200,
-                    {
-                        "jsonrpc": "2.0",
-                        "id": payload.get("id"),
-                        "error": {"code": -32601, "message": "Tool not found"},
-                    },
-                )
-                return
         self._write_json(404, {"code": "not_found"})
 
     def do_DELETE(self) -> None:
@@ -638,7 +611,7 @@ def test_optional_bootstrap_verification_scopes() -> None:
                 if case in origin_cases:
                     assert client["checks"]["productAPI"]["baseUrl"] == env["PRODUCT_EXPECT_BASE_URL"]
                 if case in ("no-accounts", "operator-only"):
-                    assert client["unrunAuthenticatedChecks"] == ["login", "session", "operators", "builder", "artifact"]
+                    assert client["unrunAuthenticatedChecks"] == ["login", "session", "operators", "artifact"]
                     product = client["checks"]["productAPI"]
                     assert product["status"] == "warning" and product["unrunChecks"] == ["console-session"], product
             finally:

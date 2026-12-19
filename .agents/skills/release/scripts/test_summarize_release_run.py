@@ -286,7 +286,7 @@ def test_local_test_receipts_are_not_deployment_requirements() -> None:
 def test_optional_account_checks_are_visible_and_do_not_mask_failures() -> None:
     with tempfile.TemporaryDirectory(prefix="optional-account-summary-") as tmp_dir:
         run_dir = Path(tmp_dir)
-        client = {"status": "warning", "unrunAuthenticatedChecks": ["login", "session", "operators", "builder", "artifact"],
+        client = {"status": "warning", "unrunAuthenticatedChecks": ["login", "session", "operators", "artifact"],
                   "checks": {"productAPI": {"status": "warning"}}}
         write_json(run_dir / "metadata/client-verify.json", client)
         write_json(run_dir / "metadata/installed-api.json", {"status": "warning", "unrunChecks": ["console-session"]})

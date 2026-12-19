@@ -261,7 +261,6 @@ client_verification:
 # client_verification:
 #   base_url: https://192.168.1.151   # or product FQDN when landns is also enabled
 #   username: admin
-#     expect_disabled: true
 #   artifact:
 #     enabled: false
 #     expect_denied_scope: true

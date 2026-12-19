@@ -80,8 +80,8 @@ class ResultsTest(unittest.TestCase):
                 (root / "logs/verify.log").write_text(envelope("verify", {
                     "manifestValid": True, "entriesFailed": [], "entriesVerified": 1}))
                 args = [str(root / "verify.json"), "install", "devhost", "target",
-                        "status", "verify", "health", "version", "smoke", "ui", "false", "", "",
-                        "1", "0", "0", "0", "0", "0", "", "",
+                        "status", "verify", "health", "version", "smoke", "ui", "",
+                        "1", "0", "0", "0", "0", "0", "",
                         "true" if other_failed else "false", str(root), "true", "true"]
                 result = subprocess.run(["python3", "-", *args], input=program, text=True,
                                         capture_output=True, env={**os.environ, "PYTHONPATH": str(scripts)})

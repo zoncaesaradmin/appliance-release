@@ -43,11 +43,11 @@ failed verification, and the former null `entriesFailed` schema error fail close
 The existing `allow_verify_schema_bug` key is accepted for configuration continuity
 but no longer permits invalid verification evidence.
 
-The client checks require HTTP 200 for login/session/operators and MCP success
-responses, with JSON media type for the early authenticated checks. Session
-identity must match the requested session user; the operator list must be an
-array. Unexpected redirects, unexpected 2xx statuses, authorization failures,
-and malformed response shapes fail. Client evidence starts failed and becomes
+The client checks require HTTP 200 and JSON responses for login, session, and
+operator list requests. Session identity must match the requested user, and
+the operator list must be an array. Unexpected redirects, unexpected 2xx
+statuses, authorization failures, and malformed response shapes fail. Client
+evidence starts failed and becomes
 passed only after all checks, including the artifact checks, finish.
 
 The summary includes installed API revision/evidence, preserves genuine warning

@@ -138,8 +138,6 @@ SERVICE_HEALTH_CMD="${SERVICE_HEALTH_CMD:-$(config_get_optional "${INSTALL_CONFI
 APP_VERSION_CMD="${APP_VERSION_CMD:-$(config_get_optional "${INSTALL_CONFIG}" "verification.app_version_command" || true)}"
 SMOKE_TEST_CMD="${SMOKE_TEST_CMD:-$(config_get_optional "${INSTALL_CONFIG}" "verification.smoke_test_command" || true)}"
 UI_HOME_CMD="${UI_HOME_CMD:-$(config_get_optional "${INSTALL_CONFIG}" "verification.ui_home_command" || true)}"
-BUILDER_ENABLED="false"
-BUILDER_API_CMD=""
 ARTIFACT_ENABLED="$(config_get_optional "${INSTALL_CONFIG}" "verification.artifact.enabled" || true)"
 ARTIFACT_READINESS_CMD="${ARTIFACT_READINESS_CMD:-$(config_get_optional "${INSTALL_CONFIG}" "verification.artifact.readiness_command" || true)}"
 DNS_ENABLED="$(config_get_optional "${INSTALL_CONFIG}" "verification.dns.enabled" || true)"
@@ -287,7 +285,6 @@ service_health_code="0"
 app_version_code="0"
 smoke_test_code=""
 ui_home_code=""
-builder_api_code=""
 artifact_readiness_code=""
 dns_readiness_code=""
 failure_log_code=""
@@ -609,16 +606,13 @@ fi
 if [[ -n "${ui_home_code}" && "${ui_home_code}" != "0" ]]; then
   overall_failed="true"
 fi
-if [[ -n "${builder_api_code}" && "${builder_api_code}" != "0" ]]; then
-  overall_failed="true"
-fi
 if [[ -n "${artifact_readiness_code}" && "${artifact_readiness_code}" != "0" ]]; then
   overall_failed="true"
 fi
 if [[ -n "${dns_readiness_code}" && "${dns_readiness_code}" != "0" ]]; then
   overall_failed="true"
 fi
-final_failed="$(PYTHONPATH="$(dirname "${BASH_SOURCE[0]}")" python3 - "${RUN_DIR}/metadata/verify.json" "${INSTALL_CONFIG}" "${DEVHOST_CONFIG}" "${TARGET_HOST}" "${STATUS_CMD}" "${VERIFY_CMD}" "${SERVICE_HEALTH_CMD}" "${APP_VERSION_CMD}" "${SMOKE_TEST_CMD}" "${UI_HOME_CMD}" "${BUILDER_ENABLED}" "${BUILDER_API_CMD}" "${FAILURE_LOG_CMD}" "${status_code}" "${verify_code}" "${service_health_code}" "${app_version_code}" "${smoke_test_code}" "${ui_home_code}" "${builder_api_code}" "${failure_log_code}" "${overall_failed}" "${RUN_DIR}" "${ALLOW_INGRESS_WARNING}" "${ALLOW_VERIFY_SCHEMA_BUG}" <<'PY'
+final_failed="$(PYTHONPATH="$(dirname "${BASH_SOURCE[0]}")" python3 - "${RUN_DIR}/metadata/verify.json" "${INSTALL_CONFIG}" "${DEVHOST_CONFIG}" "${TARGET_HOST}" "${STATUS_CMD}" "${VERIFY_CMD}" "${SERVICE_HEALTH_CMD}" "${APP_VERSION_CMD}" "${SMOKE_TEST_CMD}" "${UI_HOME_CMD}" "${FAILURE_LOG_CMD}" "${status_code}" "${verify_code}" "${service_health_code}" "${app_version_code}" "${smoke_test_code}" "${ui_home_code}" "${failure_log_code}" "${overall_failed}" "${RUN_DIR}" "${ALLOW_INGRESS_WARNING}" "${ALLOW_VERIFY_SCHEMA_BUG}" <<'PY'
 import json
 from pathlib import Path
 import sys
@@ -635,8 +629,6 @@ from verification_results import classify
     app_version_cmd,
     smoke_test_cmd,
     ui_home_cmd,
-    builder_enabled,
-    builder_api_cmd,
     failure_log_cmd,
     status_code,
     verify_code,
@@ -644,13 +636,12 @@ from verification_results import classify
     app_version_code,
     smoke_test_code,
     ui_home_code,
-    builder_api_code,
     failure_log_code,
     overall_failed,
     run_dir,
     allow_ingress_warning,
     allow_verify_schema_bug,
-) = sys.argv[1:33]
+) = sys.argv[1:]
 
 run_dir_path = Path(run_dir)
 warnings = []
@@ -721,15 +712,6 @@ if ui_home_cmd:
         "command": ui_home_cmd,
         "exitCode": int(ui_home_code or 0),
         "log": str(run_dir_path / "logs" / "ui-home.log"),
-    }
-
-if builder_enabled == "true":
-    payload["checks"]["builder"] = {
-        "api": {
-            "command": builder_api_cmd,
-            "exitCode": int(builder_api_code or 0),
-            "log": str(run_dir_path / "logs" / "builder-api.log"),
-        },
     }
 
 if failure_log_cmd:

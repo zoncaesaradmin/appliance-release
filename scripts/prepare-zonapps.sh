@@ -20,7 +20,7 @@ Prepare the configured apps and update configs/zonapps.lock.json. A path selects
 the newest published release for the architecture, or publishes committed HEAD
 when it has a newer app version. Set path and ref to select a specific commit.
 The release uses the version in openapi.json for single-file apps or app.json
-for legacy apps. It stages verified assets under artifacts/zonapps/.
+for legacy apps.
 Set ZON_WS to the absolute workspace directory used for relative checkout and kit paths.
 Offline mode also mirrors the selected pins to the configured LAN Artifact
 Server. GITHUB_TOKEN (or GH_TOKEN) must have permission to publish app releases.
@@ -49,7 +49,6 @@ import os
 from pathlib import Path
 import re
 import runpy
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -329,24 +328,6 @@ def app_checkout(app_id, source):
     return (WORKSPACE / Path(path).expanduser()).resolve(strict=True), ref
 
 
-def save_local_assets(selection, arch, verified):
-    for app in selection:
-        destination = ROOT / "artifacts/zonapps" / app["id"] / f"v{app['version']}" / arch
-        destination.mkdir(parents=True, exist_ok=True)
-        # Replace each generated file atomically so interrupted copies can be rerun.
-        with tempfile.TemporaryDirectory(prefix=".stage-", dir=destination) as directory:
-            temporary = Path(directory)
-            for ext in EXTENSIONS:
-                name = f"{app['id']}.{ext}"
-                target = destination / name
-                if target.is_file() and staging["file_sha256"](target) == app["sha256"][ext]:
-                    continue
-                source = temporary / name
-                shutil.copyfile(verified / name, source)
-                os.replace(source, target)
-        print(f"Saved verified assets in {destination}", flush=True)
-
-
 def prepare():
     config = load_config(mini_config)
     if set(config) != {"kit_dir", "apps"}:
@@ -382,11 +363,10 @@ def prepare():
         for plan in plans:
             publish(plan, arch)
         selection = list(updates.values())
-        verified = work / "verified"
         if mode == "offline":
-            staging["mirror"](selection, arch, verified)
+            staging["mirror"](selection, arch)
         else:
-            staging["stage"](selection, arch, verified, lan=False)
+            staging["stage"](selection, arch, None, lan=False)
 
         # Serialize writers without leaving a lock file in the release checkout.
         fd = os.open(LOCK.parent, os.O_RDONLY)
@@ -394,7 +374,6 @@ def prepare():
             fcntl.flock(fd, fcntl.LOCK_EX)
             if LOCK.read_bytes() != original:
                 raise ValueError("the release lock changed during preparation; rerun with the current lock")
-            save_local_assets(selection, arch, verified)
             if lock["architectures"][arch] != previous:
                 with tempfile.NamedTemporaryFile(dir=LOCK.parent, prefix=".zonapps-", delete=False) as output:
                     output.write((json.dumps(lock, indent=2) + "\n").encode())

@@ -209,8 +209,6 @@ SESSION_REQUEST_FILE="${RUN_DIR}/logs/client-session-request.json"
 OPERATORS_BODY_FILE="${RUN_DIR}/logs/client-operators-body.json"
 OPERATORS_META_FILE="${RUN_DIR}/logs/client-operators-meta.txt"
 OPERATORS_REQUEST_FILE="${RUN_DIR}/logs/client-operators-request.json"
-BUILDER_ENABLED="false"
-BUILDER_EXPECT_DISABLED="false"
 ARTIFACT_ENABLED="$(config_get_optional "${INSTALL_CONFIG}" "client_verification.artifact.enabled" || true)"
 ARTIFACT_EXPECT_DENIED_SCOPE="$(config_get_optional "${INSTALL_CONFIG}" "client_verification.artifact.expect_denied_scope" || true)"
 ARTIFACT_OCI_SMOKE_CMD="$(config_get_optional "${INSTALL_CONFIG}" "client_verification.artifact.oci_smoke_command" || true)"
@@ -234,27 +232,6 @@ if [[ -z "${ARTIFACT_EXPECT_DENIED_SCOPE}" ]]; then
     ARTIFACT_EXPECT_DENIED_SCOPE="true"
   fi
 fi
-BUILDER_PROFILES_BODY_FILE="${RUN_DIR}/logs/client-builder-work-profiles-body.json"
-BUILDER_PROFILES_META_FILE="${RUN_DIR}/logs/client-builder-work-profiles-meta.txt"
-BUILDER_PROFILES_REQUEST_FILE="${RUN_DIR}/logs/client-builder-work-profiles-request.json"
-DISABLED_BUILD_PROFILES_BODY_FILE="${RUN_DIR}/logs/client-disabled-build-work-profiles-body.json"
-DISABLED_BUILD_PROFILES_META_FILE="${RUN_DIR}/logs/client-disabled-build-work-profiles-meta.txt"
-DISABLED_BUILD_PROFILES_REQUEST_FILE="${RUN_DIR}/logs/client-disabled-build-work-profiles-request.json"
-DISABLED_MCP_INITIALIZE_BODY_FILE="${RUN_DIR}/logs/client-disabled-mcp-initialize-body.json"
-DISABLED_MCP_INITIALIZE_META_FILE="${RUN_DIR}/logs/client-disabled-mcp-initialize-meta.txt"
-DISABLED_MCP_INITIALIZE_REQUEST_FILE="${RUN_DIR}/logs/client-disabled-mcp-initialize-request.json"
-DISABLED_MCP_TOOLS_BODY_FILE="${RUN_DIR}/logs/client-disabled-mcp-tools-body.json"
-DISABLED_MCP_TOOLS_META_FILE="${RUN_DIR}/logs/client-disabled-mcp-tools-meta.txt"
-DISABLED_MCP_TOOLS_REQUEST_FILE="${RUN_DIR}/logs/client-disabled-mcp-tools-request.json"
-DISABLED_MCP_CALL_BODY_FILE="${RUN_DIR}/logs/client-disabled-mcp-call-body.json"
-DISABLED_MCP_CALL_META_FILE="${RUN_DIR}/logs/client-disabled-mcp-call-meta.txt"
-DISABLED_MCP_CALL_REQUEST_FILE="${RUN_DIR}/logs/client-disabled-mcp-call-request.json"
-MCP_INITIALIZE_BODY_FILE="${RUN_DIR}/logs/client-mcp-initialize-body.json"
-MCP_INITIALIZE_META_FILE="${RUN_DIR}/logs/client-mcp-initialize-meta.txt"
-MCP_INITIALIZE_REQUEST_FILE="${RUN_DIR}/logs/client-mcp-initialize-request.json"
-MCP_TOOLS_BODY_FILE="${RUN_DIR}/logs/client-mcp-tools-body.json"
-MCP_TOOLS_META_FILE="${RUN_DIR}/logs/client-mcp-tools-meta.txt"
-MCP_TOOLS_REQUEST_FILE="${RUN_DIR}/logs/client-mcp-tools-request.json"
 CLIENT_LOGIN_PASSWORD="${PASSWORD}" python3 - "${LOGIN_REQUEST_FILE}" "${LOGIN_PAYLOAD_FILE}" "${BASE_URL}/api/v1/auth/login" "${USERNAME}" <<'PY'
 import json
 import os
@@ -388,266 +365,19 @@ client_curl \
   "${BASE_URL}/api/v1/operators"
 require_http_success "client operators" "${OPERATORS_META_FILE}" "${OPERATORS_BODY_FILE}"
 
-if ! bool_true "${BUILDER_ENABLED}" && bool_true "${BUILDER_EXPECT_DISABLED}"; then
-  python3 - "${DISABLED_BUILD_PROFILES_REQUEST_FILE}" "${BASE_URL}/api/v1/work-profiles" <<'PY'
-import json
-from pathlib import Path
-import sys
-
-out_path, url = sys.argv[1:3]
-payload = {
-    "method": "GET",
-    "url": url,
-    "headers": {"Authorization": "Bearer <redacted>"},
-    "expectation": "404 when build capability is disabled",
-}
-Path(out_path).write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-PY
-
-  log "running disabled build route check"
-  client_curl \
-    --config "${CLIENT_AUTH_CONFIG}" \
-    -o "${DISABLED_BUILD_PROFILES_BODY_FILE}" \
-    -D "${DISABLED_BUILD_PROFILES_META_FILE}" \
-    "${BASE_URL}/api/v1/work-profiles"
-
-  python3 - "${DISABLED_MCP_INITIALIZE_REQUEST_FILE}" "${BASE_URL}/mcp" <<'PY'
-import json
-from pathlib import Path
-import sys
-
-out_path, url = sys.argv[1:3]
-payload = {
-    "method": "POST",
-    "url": url,
-    "headers": {
-        "Authorization": "Bearer <redacted>",
-        "Content-Type": "application/json",
-    },
-    "body": {
-        "jsonrpc": "2.0",
-        "id": "disabled-1",
-        "method": "initialize",
-        "params": {
-            "protocolVersion": "2025-11-25",
-            "capabilities": {},
-            "clientInfo": {"name": "appliance-release-verify", "version": "1.0"},
-        },
-    },
-    "expectation": "MCP remains available but build tools are absent when build capability is disabled",
-}
-Path(out_path).write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-PY
-
-  log "running disabled build MCP initialize check"
-  client_curl \
-    --config "${CLIENT_AUTH_CONFIG}" \
-    -H 'Content-Type: application/json' \
-    -d '{"jsonrpc":"2.0","id":"disabled-1","method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"appliance-release-verify","version":"1.0"}}}' \
-    -o "${DISABLED_MCP_INITIALIZE_BODY_FILE}" \
-    -D "${DISABLED_MCP_INITIALIZE_META_FILE}" \
-    "${BASE_URL}/mcp"
-  require_http_success "disabled build MCP initialize" "${DISABLED_MCP_INITIALIZE_META_FILE}" "${DISABLED_MCP_INITIALIZE_BODY_FILE}"
-
-  DISABLED_MCP_SESSION_ID="$(python3 - "${DISABLED_MCP_INITIALIZE_META_FILE}" <<'PY'
-from pathlib import Path
-import sys
-
-for line in Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").splitlines():
-    if line.lower().startswith("mcp-session-id:"):
-        value = line.split(":", 1)[1].strip()
-        if value:
-            print(value)
-            raise SystemExit(0)
-raise SystemExit("missing Mcp-Session-Id in disabled MCP initialize response")
-PY
-)"
-
-  python3 - "${DISABLED_MCP_TOOLS_REQUEST_FILE}" "${BASE_URL}/mcp" <<'PY'
-import json
-from pathlib import Path
-import sys
-
-out_path, url = sys.argv[1:3]
-payload = {
-    "method": "POST",
-    "url": url,
-    "headers": {
-        "Authorization": "Bearer <redacted>",
-        "Mcp-Session-Id": "<redacted>",
-        "Content-Type": "application/json",
-    },
-    "body": {"jsonrpc": "2.0", "id": "disabled-2", "method": "tools/list"},
-    "expectation": "build workflow tools are absent when build capability is disabled",
-}
-Path(out_path).write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-PY
-
-  log "running disabled build MCP tools/list check"
-  client_curl \
-    --config "${CLIENT_AUTH_CONFIG}" \
-    -H "Mcp-Session-Id: ${DISABLED_MCP_SESSION_ID}" \
-    -H 'Content-Type: application/json' \
-    -d '{"jsonrpc":"2.0","id":"disabled-2","method":"tools/list"}' \
-    -o "${DISABLED_MCP_TOOLS_BODY_FILE}" \
-    -D "${DISABLED_MCP_TOOLS_META_FILE}" \
-    "${BASE_URL}/mcp"
-  require_http_success "disabled build MCP tools/list" "${DISABLED_MCP_TOOLS_META_FILE}" "${DISABLED_MCP_TOOLS_BODY_FILE}"
-
-  python3 - "${DISABLED_MCP_CALL_REQUEST_FILE}" "${BASE_URL}/mcp" <<'PY'
-import json
-from pathlib import Path
-import sys
-
-out_path, url = sys.argv[1:3]
-payload = {
-    "method": "POST",
-    "url": url,
-    "headers": {
-        "Authorization": "Bearer <redacted>",
-        "Mcp-Session-Id": "<redacted>",
-        "Content-Type": "application/json",
-    },
-    "body": {
-        "jsonrpc": "2.0",
-        "id": "disabled-3",
-        "method": "tools/call",
-        "params": {"name": "submit_build", "arguments": {"targetName": "app"}},
-    },
-    "expectation": "direct disabled build tool calls return JSON-RPC tool-not-found",
-}
-Path(out_path).write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-PY
-
-  log "running disabled build MCP direct tools/call check"
-  client_curl \
-    --config "${CLIENT_AUTH_CONFIG}" \
-    -H "Mcp-Session-Id: ${DISABLED_MCP_SESSION_ID}" \
-    -H 'Content-Type: application/json' \
-    -d '{"jsonrpc":"2.0","id":"disabled-3","method":"tools/call","params":{"name":"submit_build","arguments":{"targetName":"app"}}}' \
-    -o "${DISABLED_MCP_CALL_BODY_FILE}" \
-    -D "${DISABLED_MCP_CALL_META_FILE}" \
-    "${BASE_URL}/mcp"
-  require_http_success "disabled build MCP direct tools/call" "${DISABLED_MCP_CALL_META_FILE}" "${DISABLED_MCP_CALL_BODY_FILE}"
-fi
-
-if bool_true "${BUILDER_ENABLED}"; then
-  python3 - "${BUILDER_PROFILES_REQUEST_FILE}" "${BASE_URL}/api/v1/work-profiles" <<'PY'
-import json
-from pathlib import Path
-import sys
-
-out_path, url = sys.argv[1:3]
-payload = {
-    "method": "GET",
-    "url": url,
-    "headers": {"Authorization": "Bearer <redacted>"},
-}
-Path(out_path).write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-PY
-
-  log "running client builder work-profiles check"
-  client_curl \
-    --config "${CLIENT_AUTH_CONFIG}" \
-    -o "${BUILDER_PROFILES_BODY_FILE}" \
-    -D "${BUILDER_PROFILES_META_FILE}" \
-    "${BASE_URL}/api/v1/work-profiles"
-
-  python3 - "${MCP_INITIALIZE_REQUEST_FILE}" "${BASE_URL}/mcp" <<'PY'
-import json
-from pathlib import Path
-import sys
-
-out_path, url = sys.argv[1:3]
-payload = {
-    "method": "POST",
-    "url": url,
-    "headers": {
-        "Authorization": "Bearer <redacted>",
-        "Content-Type": "application/json",
-    },
-    "body": {
-        "jsonrpc": "2.0",
-        "id": "1",
-        "method": "initialize",
-        "params": {
-            "protocolVersion": "2025-11-25",
-            "capabilities": {},
-            "clientInfo": {"name": "appliance-release-verify", "version": "1.0"},
-        },
-    },
-}
-Path(out_path).write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-PY
-
-  log "running client MCP initialize check"
-  client_curl \
-    --config "${CLIENT_AUTH_CONFIG}" \
-    -H 'Content-Type: application/json' \
-    -d '{"jsonrpc":"2.0","id":"1","method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"appliance-release-verify","version":"1.0"}}}' \
-    -o "${MCP_INITIALIZE_BODY_FILE}" \
-    -D "${MCP_INITIALIZE_META_FILE}" \
-    "${BASE_URL}/mcp"
-  require_http_success "client MCP initialize" "${MCP_INITIALIZE_META_FILE}" "${MCP_INITIALIZE_BODY_FILE}"
-
-  MCP_SESSION_ID="$(python3 - "${MCP_INITIALIZE_META_FILE}" <<'PY'
-from pathlib import Path
-import sys
-
-for line in Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").splitlines():
-    if line.lower().startswith("mcp-session-id:"):
-        value = line.split(":", 1)[1].strip()
-        if value:
-            print(value)
-            raise SystemExit(0)
-raise SystemExit("missing Mcp-Session-Id in MCP initialize response")
-PY
-)"
-
-  python3 - "${MCP_TOOLS_REQUEST_FILE}" "${BASE_URL}/mcp" <<'PY'
-import json
-from pathlib import Path
-import sys
-
-out_path, url = sys.argv[1:3]
-payload = {
-    "method": "POST",
-    "url": url,
-    "headers": {
-        "Authorization": "Bearer <redacted>",
-        "Mcp-Session-Id": "<redacted>",
-        "Content-Type": "application/json",
-    },
-    "body": {"jsonrpc": "2.0", "id": "2", "method": "tools/list"},
-}
-Path(out_path).write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-PY
-
-  log "running client MCP tools/list check"
-  client_curl \
-    --config "${CLIENT_AUTH_CONFIG}" \
-    -H "Mcp-Session-Id: ${MCP_SESSION_ID}" \
-    -H 'Content-Type: application/json' \
-    -d '{"jsonrpc":"2.0","id":"2","method":"tools/list"}' \
-    -o "${MCP_TOOLS_BODY_FILE}" \
-    -D "${MCP_TOOLS_META_FILE}" \
-    "${BASE_URL}/mcp"
-
-fi
-
-python3 - "${RUN_DIR}/metadata/client-verify.json" "${SCRIPT_DIR}" "${INSTALL_CONFIG}" "${BASE_URL}" "${USERNAME}" "${BUILDER_ENABLED}" "${BUILDER_EXPECT_DISABLED}" "${LOGIN_BODY_FILE}" "${LOGIN_META_FILE}" "${LOGIN_REQUEST_FILE}" "${SESSION_BODY_FILE}" "${SESSION_META_FILE}" "${SESSION_REQUEST_FILE}" "${OPERATORS_BODY_FILE}" "${OPERATORS_META_FILE}" "${OPERATORS_REQUEST_FILE}" "${DISABLED_BUILD_PROFILES_BODY_FILE}" "${DISABLED_BUILD_PROFILES_META_FILE}" "${DISABLED_BUILD_PROFILES_REQUEST_FILE}" "${DISABLED_MCP_INITIALIZE_BODY_FILE}" "${DISABLED_MCP_INITIALIZE_META_FILE}" "${DISABLED_MCP_INITIALIZE_REQUEST_FILE}" "${DISABLED_MCP_TOOLS_BODY_FILE}" "${DISABLED_MCP_TOOLS_META_FILE}" "${DISABLED_MCP_TOOLS_REQUEST_FILE}" "${DISABLED_MCP_CALL_BODY_FILE}" "${DISABLED_MCP_CALL_META_FILE}" "${DISABLED_MCP_CALL_REQUEST_FILE}" "${BUILDER_PROFILES_BODY_FILE}" "${BUILDER_PROFILES_META_FILE}" "${BUILDER_PROFILES_REQUEST_FILE}" "${MCP_INITIALIZE_BODY_FILE}" "${MCP_INITIALIZE_META_FILE}" "${MCP_INITIALIZE_REQUEST_FILE}" "${MCP_TOOLS_BODY_FILE}" "${MCP_TOOLS_META_FILE}" "${MCP_TOOLS_REQUEST_FILE}" <<'PY'
+python3 - "${RUN_DIR}/metadata/client-verify.json" "${INSTALL_CONFIG}" "${BASE_URL}" "${USERNAME}" \
+  "${LOGIN_BODY_FILE}" "${LOGIN_META_FILE}" "${LOGIN_REQUEST_FILE}" \
+  "${SESSION_BODY_FILE}" "${SESSION_META_FILE}" "${SESSION_REQUEST_FILE}" \
+  "${OPERATORS_BODY_FILE}" "${OPERATORS_META_FILE}" "${OPERATORS_REQUEST_FILE}" <<'PY'
 import json
 from pathlib import Path
 import sys
 
 (
     out_path,
-    scripts_dir,
     config_path,
     base_url,
     username,
-    builder_enabled,
-    builder_expect_disabled,
     login_body,
     login_meta,
     login_request,
@@ -657,29 +387,7 @@ import sys
     operators_body,
     operators_meta,
     operators_request,
-    disabled_build_profiles_body,
-    disabled_build_profiles_meta,
-    disabled_build_profiles_request,
-    disabled_mcp_initialize_body,
-    disabled_mcp_initialize_meta,
-    disabled_mcp_initialize_request,
-    disabled_mcp_tools_body,
-    disabled_mcp_tools_meta,
-    disabled_mcp_tools_request,
-    disabled_mcp_call_body,
-    disabled_mcp_call_meta,
-    disabled_mcp_call_request,
-    builder_profiles_body,
-    builder_profiles_meta,
-    builder_profiles_request,
-    mcp_initialize_body,
-    mcp_initialize_meta,
-    mcp_initialize_request,
-    mcp_tools_body,
-    mcp_tools_meta,
-    mcp_tools_request,
-) = sys.argv[1:38]
-sys.path.insert(0, scripts_dir)
+) = sys.argv[1:]
 
 def status_code(path: str):
     code = None
@@ -698,11 +406,6 @@ def summarize_json(path: str):
         summary["hasAccessToken"] = True
       if "items" in data and isinstance(data["items"], list):
         summary["operatorCount"] = len(data["items"])
-      if "tools" in data and isinstance(data["tools"], list):
-        summary["toolNames"] = sorted(item.get("name", "") for item in data["tools"] if isinstance(item, dict))
-      result = data.get("result")
-      if isinstance(result, dict) and "tools" in result and isinstance(result["tools"], list):
-        summary["toolNames"] = sorted(item.get("name", "") for item in result["tools"] if isinstance(item, dict))
       return summary
     if isinstance(data, list):
       return {"type": "list", "count": len(data)}
@@ -716,17 +419,6 @@ def load_json_object(path: str):
 
 def load_request(path: str):
     return json.loads(Path(path).read_text(encoding="utf-8"))
-
-def summarize_text(path: str):
-    p = Path(path)
-    if not p.is_file():
-        return {"present": False}
-    text = p.read_text(encoding="utf-8", errors="replace")
-    return {
-        "present": True,
-        "bytes": len(text.encode("utf-8")),
-        "lines": 0 if text == "" else len(text.splitlines()),
-    }
 
 payload = {
     "installConfigPath": config_path,
@@ -773,117 +465,6 @@ operators = load_json_object(operators_body)
 if not isinstance(operators.get("items"), list):
     raise SystemExit("operators response must contain an items array")
 
-expected_build_tools = [
-    "cancel_job",
-    "get_job_logs",
-    "get_job_status",
-    "get_job_steps",
-    "get_workspace",
-    "list_build_targets",
-    "list_jobs",
-    "list_work_profiles",
-    "set_workspace",
-    "submit_build",
-]
-
-if builder_enabled != "true" and builder_expect_disabled == "true":
-    payload["checks"]["disabledBuildRoutes"] = {
-        "workProfiles": {
-            "request": load_request(disabled_build_profiles_request),
-            "requestLog": disabled_build_profiles_request,
-            "statusCode": status_code(disabled_build_profiles_meta),
-            "expectedStatusCode": 404,
-            "summary": summarize_text(disabled_build_profiles_body),
-            "bodyLog": disabled_build_profiles_body,
-            "metaLog": disabled_build_profiles_meta,
-        },
-        "mcpInitialize": {
-            "request": load_request(disabled_mcp_initialize_request),
-            "requestLog": disabled_mcp_initialize_request,
-            "statusCode": status_code(disabled_mcp_initialize_meta),
-            "summary": summarize_json(disabled_mcp_initialize_body),
-            "bodyLog": disabled_mcp_initialize_body,
-            "metaLog": disabled_mcp_initialize_meta,
-        },
-        "mcpToolsList": {
-            "request": load_request(disabled_mcp_tools_request),
-            "requestLog": disabled_mcp_tools_request,
-            "statusCode": status_code(disabled_mcp_tools_meta),
-            "summary": summarize_json(disabled_mcp_tools_body),
-            "unexpectedToolNames": [],
-            "expectedAbsentToolNames": expected_build_tools,
-            "bodyLog": disabled_mcp_tools_body,
-            "metaLog": disabled_mcp_tools_meta,
-        },
-        "mcpDirectToolCall": {
-            "request": load_request(disabled_mcp_call_request),
-            "requestLog": disabled_mcp_call_request,
-            "statusCode": status_code(disabled_mcp_call_meta),
-            "expectedJSONRPCError": {"code": -32601, "message": "Tool not found"},
-            "summary": summarize_json(disabled_mcp_call_body),
-            "bodyLog": disabled_mcp_call_body,
-            "metaLog": disabled_mcp_call_meta,
-        },
-    }
-    code = payload["checks"]["disabledBuildRoutes"]["workProfiles"]["statusCode"]
-    if code != 404:
-        raise SystemExit(f"disabled build route /api/v1/work-profiles returned HTTP {code}; want 404")
-    for key in ("mcpInitialize", "mcpToolsList", "mcpDirectToolCall"):
-        code = payload["checks"]["disabledBuildRoutes"][key]["statusCode"]
-        if code != 200:
-            raise SystemExit(f"disabled build {key} returned HTTP {code}; want 200")
-    tools = payload["checks"]["disabledBuildRoutes"]["mcpToolsList"]["summary"].get("toolNames", [])
-    unexpected = sorted(set(expected_build_tools) & set(tools))
-    payload["checks"]["disabledBuildRoutes"]["mcpToolsList"]["unexpectedToolNames"] = unexpected
-    if unexpected:
-        raise SystemExit(f"disabled build MCP tools/list exposed build tools {unexpected}; got {tools}")
-    direct_call = load_json_object(disabled_mcp_call_body)
-    direct_error = direct_call.get("error")
-    if not isinstance(direct_error, dict):
-        raise SystemExit(f"disabled build direct MCP tools/call did not return a JSON-RPC error: {direct_call}")
-    if direct_error.get("code") != -32601 or direct_error.get("message") != "Tool not found":
-        raise SystemExit(f"disabled build direct MCP tools/call error = {direct_error}; want code -32601 message 'Tool not found'")
-
-if builder_enabled == "true":
-    # Builder appliance-profile smoke only: routes and MCP tools are registered.
-    # Does not upload or require a runtime build catalog.
-    payload["checks"]["builder"] = {
-        "workProfiles": {
-            "request": load_request(builder_profiles_request),
-            "requestLog": builder_profiles_request,
-            "statusCode": status_code(builder_profiles_meta),
-            "summary": summarize_json(builder_profiles_body),
-            "bodyLog": builder_profiles_body,
-            "metaLog": builder_profiles_meta,
-        },
-        "mcpInitialize": {
-            "request": load_request(mcp_initialize_request),
-            "requestLog": mcp_initialize_request,
-            "statusCode": status_code(mcp_initialize_meta),
-            "summary": summarize_json(mcp_initialize_body),
-            "bodyLog": mcp_initialize_body,
-            "metaLog": mcp_initialize_meta,
-        },
-        "mcpToolsList": {
-            "request": load_request(mcp_tools_request),
-            "requestLog": mcp_tools_request,
-            "statusCode": status_code(mcp_tools_meta),
-            "summary": summarize_json(mcp_tools_body),
-            "bodyLog": mcp_tools_body,
-            "metaLog": mcp_tools_meta,
-        },
-    }
-    for key in ("workProfiles", "mcpInitialize", "mcpToolsList"):
-        code = payload["checks"]["builder"][key]["statusCode"]
-        if code != 200:
-            raise SystemExit(f"builder {key} returned HTTP {code}; want 200")
-    expected_tools = expected_build_tools
-    payload["checks"]["builder"]["mcpToolsList"]["expectedToolNames"] = expected_tools
-    tools = payload["checks"]["builder"]["mcpToolsList"]["summary"].get("toolNames", [])
-    missing = sorted(set(expected_tools) - set(tools))
-    if missing:
-        raise SystemExit(f"builder MCP tools/list missing expected tools {missing}; got {tools}")
-
 Path(out_path).write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 PY
 
@@ -908,7 +489,7 @@ fi
 APPLIANCE_ACCESS_TOKEN="${TOKEN}" python3 "${SCRIPT_DIR}/verify-artifact-access.py" \
   "${artifact_args[@]}" >"${RUN_DIR}/logs/client-artifact-verification.json"
 else
-  log "console credentials not supplied; authenticated console, builder and artifact checks will be reported as unrun"
+  log "console credentials not supplied; authenticated console and artifact checks will be reported as unrun"
 fi
 
 # Keep console and operator audiences distinct. Login creates a session only;
@@ -991,7 +572,7 @@ if sys.argv[5]:
     client.setdefault("checks", {})["artifact"] = json.loads(artifact_path.read_text(encoding="utf-8"))
 else:
     client = {"baseUrl": sys.argv[4], "checks": {},
-              "unrunAuthenticatedChecks": ["login", "session", "operators", "builder", "artifact"]}
+              "unrunAuthenticatedChecks": ["login", "session", "operators", "artifact"]}
 client["checks"]["productAPI"] = json.loads(product_path.read_text())
 client["status"] = "warning" if client.get("unrunAuthenticatedChecks") else client["checks"]["productAPI"]["status"]
 client_path.write_text(json.dumps(client, indent=2, sort_keys=True) + "\n", encoding="utf-8")
