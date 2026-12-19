@@ -61,6 +61,8 @@ def stage_kit(args, workspace, website):
     updated_page = update_page(original_page, version)
     destination = website / "downloads/zonapp-kit" / version
     if not destination.exists():
+        subprocess.run(["npm", "ci", "--no-audit", "--no-fund"],
+                       cwd=code / "scripts/package/zonapp-kit", check=True)
         subprocess.run(["make", "-C", str(website), "stage-app-kit", f"KIT_VERSION={version}",
                         f"KIT_SOURCE_COMMIT={commit}"], check=True)
 
@@ -111,7 +113,8 @@ def stage_kit(args, workspace, website):
 
 
 parser = argparse.ArgumentParser(prog="release-zonapp-kit.sh",
-                                description="Stage the kit download and refresh $ZON_WS/zonapp-kit locally.",
+                                description="Stage the kit download and refresh $ZON_WS/zonapp-kit locally. "
+                                            "Install locked npm dependencies when building a new archive.",
                                 epilog="Set ZON_WS to the absolute path containing appliance-code and zonity-website.")
 parser.add_argument("--version", metavar="MAJOR.MINOR.PATCH",
                     help="override the version in appliance-code/mini-apps/kit/VERSION")
