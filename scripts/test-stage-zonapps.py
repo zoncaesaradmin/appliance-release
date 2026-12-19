@@ -127,12 +127,14 @@ class PrepareZonappsTests(unittest.TestCase):
         kit_dir = self.root / "kit"
         kit_dir.mkdir()
         (kit_dir / "kit.mjs").touch()
-        app_config = self.root / "mini-apps.yaml"
+        config_dir = self.root / "configs"
+        config_dir.mkdir()
+        app_config = config_dir / "mini-apps.yaml"
         app_config.write_text("kit_dir: kit\napps:\n  notes: notes\n")
         build_config = self.root / "build.yaml"
         build_config.write_text("build_flow:\n  target_arch: amd64\n  mode: online\n")
         self.prepare = {"__name__": "prepare_zonapps"}
-        with patch.object(sys, "argv", ["prepare", str(repo_root), str(app_config), str(build_config)]):
+        with patch.object(sys, "argv", ["prepare", str(repo_root), str(self.root), str(app_config), str(build_config)]):
             exec(compile(source, "prepare-zonapps.sh", "exec"), self.prepare)
         self.lock = self.root / "zonapps.lock.json"
         self.prepare.update(ROOT=self.root, LOCK=self.lock, token="test-token")

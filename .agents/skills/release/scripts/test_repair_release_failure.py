@@ -71,6 +71,9 @@ def test_loop_repairs_before_retry() -> None:
             (repos / name).mkdir()
         shutil.copy2(LOOP, repos / "appliance-release/.agents/skills/release/scripts/run-release-loop.sh")
         shutil.copy2(SCRIPT_DIR / "common.sh", repos / "appliance-release/.agents/skills/release/scripts/common.sh")
+        library = repos / "appliance-release/scripts/lib"
+        library.mkdir()
+        shutil.copy2(SCRIPT_DIR.parents[3] / "scripts/lib/zon-workspace.sh", library)
         shutil.copy2(SCRIPT_DIR / "config_query.py", repos / "appliance-release/.agents/skills/release/scripts/config_query.py")
         shutil.copy2(REPAIR, repos / "appliance-release/.agents/skills/release/scripts/repair-release-failure.sh")
         create_generator(root / "ws")
@@ -117,6 +120,7 @@ def test_loop_repairs_before_retry() -> None:
 
         env = os.environ | {
             "HOME": str(home),
+            "ZON_WS": str(repos),
             "RELEASE_COUNT": str(release_count),
             "COMMIT_LOG": str(commit_log),
         }

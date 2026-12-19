@@ -19,9 +19,11 @@ bounded retry behavior.
 ## Run it
 
 Pass the same three role configs used by the existing release command. Run
-from either the Mac or Hermes host:
+from either the Mac or Hermes host with `ZON_WS` set to that machine's absolute
+workspace root:
 
 ```bash
+export ZON_WS="$HOME/ws"
 bash .agents/skills/release/scripts/run-release-loop.sh \
   --config ~/geo-ec2-devhost.yaml \
   --build-publish-config ~/geo-ec2-build-publish.yaml \

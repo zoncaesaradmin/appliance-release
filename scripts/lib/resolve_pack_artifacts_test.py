@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import unittest
@@ -10,15 +11,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 RESOLVER = ROOT / "scripts" / "lib" / "resolve-pack-artifacts.py"
-# Prefer sibling appliance-code catalogs in the operator workspace layout.
-CODE_METADATA = ROOT.parent / "appliance-code" / "metadata-bundle" / "base"
 
 
 class ResolvePackArtifactsTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        if not (CODE_METADATA / "packages" / "catalog.yaml").is_file():
-            raise unittest.SkipTest(f"appliance-code catalogs not found at {CODE_METADATA}")
+        workspace = Path(os.environ.get("ZON_WS", ""))
+        if not workspace.is_absolute():
+            raise unittest.SkipTest("set ZON_WS to check the appliance-code catalogs")
+        cls.metadata = workspace / "appliance-code/metadata-bundle/base"
+        if not (cls.metadata / "packages" / "catalog.yaml").is_file():
+            raise unittest.SkipTest(f"appliance-code catalogs not found at {cls.metadata}")
 
     def _shell(self, packs: str) -> str:
         return subprocess.check_output(
@@ -26,9 +29,9 @@ class ResolvePackArtifactsTest(unittest.TestCase):
                 sys.executable,
                 str(RESOLVER),
                 "--packages",
-                str(CODE_METADATA / "packages" / "catalog.yaml"),
+                str(self.metadata / "packages" / "catalog.yaml"),
                 "--capabilities",
-                str(CODE_METADATA / "capabilities" / "catalog.yaml"),
+                str(self.metadata / "capabilities" / "catalog.yaml"),
                 "--packs",
                 packs,
                 "--format",

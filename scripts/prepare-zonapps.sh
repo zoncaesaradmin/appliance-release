@@ -21,6 +21,7 @@ the newest published release for the architecture, or publishes committed HEAD
 when it has a newer app version. Set path and ref to select a specific commit.
 The release uses the version in openapi.json for single-file apps or app.json
 for legacy apps. It stages verified assets under artifacts/zonapps/.
+Set ZON_WS to the absolute workspace directory used for relative checkout and kit paths.
 Offline mode also mirrors the selected pins to the configured LAN Artifact
 Server. GITHUB_TOKEN (or GH_TOKEN) must have permission to publish app releases.
 
@@ -39,7 +40,9 @@ done
   exit 2
 }
 
-python3 - "$RELEASE_ROOT" "$mini_app_config" "$build_publish_config" <<'PYTHON'
+source "${RELEASE_ROOT}/scripts/lib/zon-workspace.sh"
+workspace="$(zon_workspace_root)"
+python3 - "$RELEASE_ROOT" "$workspace" "$mini_app_config" "$build_publish_config" <<'PYTHON'
 import fcntl
 import json
 import os
@@ -53,7 +56,7 @@ import tempfile
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-ROOT, mini_config, build_config = map(lambda arg: Path(arg).expanduser().resolve(), sys.argv[1:])
+ROOT, WORKSPACE, mini_config, build_config = map(lambda arg: Path(arg).expanduser().resolve(), sys.argv[1:])
 load_config = runpy.run_path(str(ROOT / ".agents/skills/release/scripts/config_query.py"))["load_config"]
 staging = runpy.run_path(str(ROOT / "scripts/stage-zonapps.py"))
 LOCK = staging["LOCK"]
@@ -323,7 +326,7 @@ def app_checkout(app_id, source):
         path, ref = source["path"], source["ref"]
     else:
         raise ValueError(f"apps.{app_id} must specify a checkout path or a mapping with path and ref")
-    return (mini_config.parent / Path(path).expanduser()).resolve(strict=True), ref
+    return (WORKSPACE / Path(path).expanduser()).resolve(strict=True), ref
 
 
 def save_local_assets(selection, arch, verified):
@@ -352,7 +355,7 @@ def prepare():
     if not isinstance(apps, dict) or not apps or any(not 2 <= len(name) <= 40 or not APP_ID.fullmatch(name) for name in apps):
         raise ValueError("apps must map Zonapp IDs to local Git checkouts")
     checkouts = {name: app_checkout(name, source) for name, source in apps.items()}
-    kit = (mini_config.parent / Path(config["kit_dir"]).expanduser() / "kit.mjs").resolve(strict=True)
+    kit = (WORKSPACE / Path(config["kit_dir"]).expanduser() / "kit.mjs").resolve(strict=True)
     flow = load_config(build_config)["build_flow"]
     arch = flow["target_arch"]
     mode = flow["mode"].strip().lower()

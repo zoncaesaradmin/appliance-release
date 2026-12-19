@@ -11,7 +11,7 @@ deps_require_var DEV_REGISTRY
 GOLANG_CACHE_TAG="${GOLANG_CACHE_TAG_BASE}-${TARGET_ARCH}"
 NODE_CACHE_TAG="${NODE_CACHE_TAG_BASE}-${TARGET_ARCH}"
 ALPINE_CACHE_TAG="${ALPINE_CACHE_TAG_BASE}-${TARGET_ARCH}"
-UI_NPM_SOURCE_DIR="$(ui_npm_deps_source_dir "$(cd "${ROOT}/../.." && pwd)")"
+UI_NPM_SOURCE_DIR="$(ui_npm_deps_source_dir)"
 UI_DEPS_CACHE_TAG="$(ui_npm_deps_cache_tag "${UI_NPM_SOURCE_DIR}" "${TARGET_ARCH}")"
 GOLANG_LOCAL="localhost/build-cache/${GOLANG_CACHE_NAME}:${GOLANG_CACHE_TAG}"
 NODE_LOCAL="localhost/build-cache/${NODE_CACHE_NAME}:${NODE_CACHE_TAG}"

@@ -3,17 +3,19 @@
 ## R01: separate local verification
 
 Deployment does not run local unit/integration tests, React tests or coverage by
-default. Run `make verify-api` from appliance-release to explicitly forward the
-complete product suite to appliance-code, or invoke its target directly:
+default. Set `ZON_WS` and run `make verify-api` from appliance-release to
+explicitly forward the complete suite to appliance-code. The direct command
+uses the same checkout.
 
 ```sh
-make -C ../appliance-code verify-api
+export ZON_WS="$HOME/ws"
+make -C "$ZON_WS/appliance-code" verify-api
 ```
 
 Append `--verify-local` to `run-release-from-devhost.sh` or `run-release-loop.sh`
 to opt in to the same suite before deployment. Failure stops before remote work;
-output is retained in `logs/local-verification.log`. `APPLIANCE_CODE_DIR` selects
-the local checkout, defaulting to the sibling appliance-code repository.
+output is retained in `logs/local-verification.log`. The release runners use
+`$ZON_WS/appliance-code` for local verification.
 The loop runs the requested suite before its commit/push step on each attempt.
 It forwards `--verify-local` and that attempt's successful result to the child
 runner, so the suite runs once per attempt. Its log survives repository cleanup

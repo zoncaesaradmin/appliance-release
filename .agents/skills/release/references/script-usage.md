@@ -451,7 +451,8 @@ repo-local skill path: `.agents/skills/release/scripts`.
 ## 7. Live Release Local Repo Preflight
 
 `run-build-and-publish-on-build-host.sh` (and thus `run-release-from-devhost.sh`)
-refuses to start a **live** remote build when a sibling checkout has uncommitted
+uses `ZON_WS` to locate the workstation checkouts and refuses to start a
+**live** remote build when one of them has uncommitted
 changes that could affect what the remote git clone builds (repo `scripts/`,
 product code, Makefiles, schemas, charts, etc.). The remote build clones
 `origin/<ref>` and hard-resets, so those local edits are never used — the guard

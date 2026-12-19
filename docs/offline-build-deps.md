@@ -52,6 +52,10 @@ not branch on `ONLINE_*`.
 Product source (`appliance-code`, `appliance-ctl`) is **not** seeded here. Use
 the release skill workspace sync onto the build host for offline source trees
 (`OFFLINE_BUILD=1` / `USE_LOCAL_CHECKOUTS=1`).
+On a workstation, set `ZON_WS` to the absolute workspace containing
+`appliance-code` before seeding. On a release build host, set
+`RELEASE_WORK_ROOT` to the configured build root containing `repos/appliance-code`.
+The automatic seed retry passes that configured build root to the build host.
 
 In offline mode, `prepare-zonapps.sh` mirrors the selected app releases as it
 updates the [mini-app lock](../configs/zonapps.lock.json). To seed a new or
@@ -298,15 +302,13 @@ archive `index.json` digest so a stale sidecar cannot disagree with the tar
 ## Updating UI npm deps
 
 `controlplane-ui-web-deps` is content-addressed by the synchronized
-`appliance-code/services/controlplane-ui/package-lock.json`. The seed discovers
-the standard appliance-code checkout as for host-packages. Run:
+`appliance-code/services/controlplane-ui/package-lock.json`. The seed uses the
+appliance-code checkout selected by `ZON_WS` or the configured build root. Run
+from `appliance-release`:
 
 ```bash
 TARGET_ARCH=amd64 make -C deps/service-build-bases release
 ```
-
-For a nonstandard layout, set `APPLIANCE_CODE_DIR` to the appliance-code
-checkout used for the release.
 
 ## `fetch-k3s-inputs.sh`
 

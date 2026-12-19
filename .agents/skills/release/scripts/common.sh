@@ -3,6 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONFIG_QUERY="${SCRIPT_DIR}/config_query.py"
+source "${SCRIPT_DIR}/../../../../scripts/lib/zon-workspace.sh"
 
 timestamp_utc() {
   date -u +"%Y-%m-%dT%H:%M:%SZ"
@@ -1542,10 +1543,11 @@ normalize_readonly_git_source() {
   esac
 }
 
-default_local_sibling_repo_dir() {
-  local release_repo_root="$1"
-  local repo_name="$2"
-  printf '%s/%s\n' "$(cd "${release_repo_root}/.." && pwd)" "${repo_name}"
+require_devhost_release_checkout() {
+  local expected actual
+  expected="$(zon_workspace_repo appliance-release)" || return
+  actual="$(cd "$(skill_release_repo_root "$1")" && pwd -P)"
+  [[ "${actual}" == "${expected}" ]] || fail "run the release command from the checkout at ${expected}"
 }
 
 # Returns 0 when a dirty path could change what the remote live build/install
@@ -1649,8 +1651,9 @@ preflight_live_release_inputs() {
   local release_ref="${2:-main}"
   local code_ref="${3:-main}"
   local ctl_ref="${4:-main}"
-  local code_repo_dir="${APPLIANCE_CODE_DIR:-$(default_local_sibling_repo_dir "${release_repo_root}" appliance-code)}"
-  local ctl_repo_dir="${APPLIANCE_CTL_DIR:-$(default_local_sibling_repo_dir "${release_repo_root}" appliance-ctl)}"
+  local code_repo_dir ctl_repo_dir
+  code_repo_dir="$(zon_workspace_repo appliance-code)" || return
+  ctl_repo_dir="$(zon_workspace_repo appliance-ctl)" || return
 
   assert_local_repo_clean_for_remote_ref "${release_repo_root}" "appliance-release" "${release_ref}"
   assert_local_repo_clean_for_remote_ref "${code_repo_dir}" "appliance-code" "${code_ref}"

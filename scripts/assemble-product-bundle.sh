@@ -19,6 +19,7 @@ source "${SCRIPT_DIR}/lib/appliance-packs.sh"
 source "${SCRIPT_DIR}/lib/target-arch.sh"
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/lib/fs-link.sh"
+source "${SCRIPT_DIR}/lib/zon-workspace.sh"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -60,9 +61,14 @@ require_var() {
 }
 
 require_var WORKDIR
-require_var CTL_REPO_SOURCE
 require_var PRODUCT_VERSION
 require_var K3S_VERSION
+if [[ -z "${CTL_REPO_SOURCE:-}" ]]; then
+  CTL_REPO_SOURCE="$(zon_workspace_repo appliance-ctl)"
+elif [[ "${CTL_REPO_SOURCE}" != /* && -d "${CTL_REPO_SOURCE}" ]]; then
+  echo 'assemble-product-bundle: use an absolute local CTL_REPO_SOURCE or set ZON_WS' >&2
+  exit 2
+fi
 
 WORKDIR="$(cd "$(dirname "${WORKDIR}")" && pwd)/$(basename "${WORKDIR}")"
 SAMPLE_MODE="${SAMPLE_MODE:-0}"

@@ -6,9 +6,10 @@ target. Use [make verify](#local-verification) for local checks.
 
 ## Run an appliance release
 
-Keep `appliance-release`, `appliance-code`, and `appliance-ctl` in adjacent
-checkouts on the machine running the release loop. Start with these three
-configuration examples:
+On the workstation, set `ZON_WS` to the absolute directory containing
+`appliance-release`, `appliance-code`, and `appliance-ctl`. Use the build/publish
+configuration to select the separate build host workspace. Start with these
+three configuration examples:
 
 | Config | Owns |
 | --- | --- |
@@ -37,10 +38,11 @@ the apps when their lock entries change. The build fails if a pinned input is
 missing or fails validation. The build mode only selects input sources. The
 same scripts package both modes. See [offline build dependencies](offline-build-deps.md).
 
-Run from `appliance-release`:
+Run from the workstation:
 
 ```sh
-bash .agents/skills/release/scripts/run-release-loop.sh \
+export ZON_WS="$HOME/ws"
+bash "$ZON_WS/appliance-release/.agents/skills/release/scripts/run-release-loop.sh" \
   --config "$HOME/lab-devhost.yaml" \
   --build-publish-config "$HOME/lab-build-publish.yaml" \
   --install-config "$HOME/lab-install.yaml"
@@ -64,24 +66,25 @@ from the release index based on the profile's capabilities.
 
 ## Stage a developer kit release
 
-Keep `appliance-code`, `appliance-release`, and `zonity-website` in adjacent
-checkouts. Use a clean `appliance-code` checkout at the commit to release.
-Commit the kit changes and the release version in
-`appliance-code/mini-apps/kit/VERSION`. Install the kit build dependencies
-with Node.js 22 or later, then run from `appliance-release`.
+Set `ZON_WS` to the absolute path containing `appliance-code`,
+`appliance-release`, and `zonity-website`. The kit release script and the
+website staging target both require it. Commit the kit changes and
+`mini-apps/kit/VERSION` in `appliance-code`, and use a clean checkout at the
+commit to release. Install the kit build dependencies with Node.js 22 or later.
 
 ```sh
-npm ci --prefix ../appliance-code/services/controlplane-ui
-bash scripts/release-zonapp-kit.sh
+export ZON_WS="$HOME/ws"
+npm ci --prefix "$ZON_WS/appliance-code/services/controlplane-ui"
+bash "$ZON_WS/appliance-release/scripts/release-zonapp-kit.sh"
 ```
 
 Omit `--version` to use the committed version in `appliance-code`. To select
 a different release version for that commit, pass `--version MAJOR.MINOR.PATCH`.
 The command calls the website's `stage-app-kit` target, verifies the archive
-and checksum, updates the Developers page, and refreshes `../zonapp-kit` from
-those exact bytes. `../zonapp-kit/RELEASE.json` records the release version,
-source commit, and archive checksum. Set `KIT=../zonapp-kit` for local app
-builds or use the same directory as `kit_dir` for app release preparation.
+and checksum, updates the Developers page, and refreshes `$ZON_WS/zonapp-kit`
+from those exact bytes. Its `RELEASE.json` records the release version, source
+commit, and archive checksum. Standalone app builds use `KIT` to point to any
+extracted kit. Use the same path as `kit_dir` for app release preparation.
 
 Review and commit the website page, archive, and checksum for the normal
 website deployment. The command stages those changes locally.
@@ -91,14 +94,15 @@ website deployment. The command stages those changes locally.
 Run the app preparation command once when the apps going into your appliance
 release have changed. Copy the [mini-app config example](../configs/mini-apps.example.yaml),
 set `kit_dir` to the extracted [Zonapp Kit](https://zonity.in/developers/), and
-list the local Git checkouts under `apps`, keyed by manifest ID. Repo paths
-are sufficient for routine runs.
+list the local Git checkouts under `apps`, keyed by manifest ID. Set `ZON_WS`
+for the command. Kit and checkout paths are relative to that root, or can be
+absolute paths or start with `~/`.
 
 ```yaml
-kit_dir: ~/ws/zonapp-kit
+kit_dir: zonapp-kit
 apps:
-  water-can: ~/ws/zonapp-water-can
-  monthly-fee: ~/ws/zonapp-monthly-bills
+  water-can: zonapp-water-can
+  monthly-fee: zonapp-monthly-bills
 ```
 
 The command selects the newest stable GitHub release with all three assets for

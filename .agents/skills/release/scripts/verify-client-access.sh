@@ -11,6 +11,7 @@ usage: verify-client-access.sh [options]
 
 Run macOS-side client/API checks against the installed appliance without
 storing tokens in logs or metadata.
+Set ZON_WS to the absolute workspace containing the appliance-code checkout.
 
 Options:
   --install-config PATH    Install role file (client_verification.*, install.appliance_profile)
@@ -95,6 +96,7 @@ if [[ -z "${APPLIANCE_PROFILE}" ]]; then
   APPLIANCE_PROFILE="$(config_get_optional "${INSTALL_CONFIG}" "install.appliance_profile" || true)"
 fi
 APPLIANCE_PROFILE="$(require_appliance_profile "${INSTALL_CONFIG}" "${APPLIANCE_PROFILE}")"
+code_repo_dir="$(zon_workspace_repo appliance-code)"
 
 if [[ -z "${CONNECT_IP}" ]]; then
   CONNECT_IP="$(config_get_optional "${INSTALL_CONFIG}" "client_verification.connect_ip" || true)"
@@ -947,7 +949,6 @@ print(token)
 PY
 )"
 fi
-code_repo_dir="${APPLIANCE_CODE_DIR:-$(default_local_sibling_repo_dir "$(skill_release_repo_root "${SCRIPT_DIR}")" appliance-code)}"
 # Product APIs may be host-scoped even when console checks use a LAN IP.
 # Keep the installed public hostname (HTTP Host and TLS SNI) and dial the
 # already-resolved target IP; do not change ingress or authorization policy.

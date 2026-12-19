@@ -23,8 +23,12 @@ On the build workstation:
 ## 1. Build `zonctl`
 
 ```bash
-make -C ../appliance-ctl build
+export ZON_WS="$HOME/ws"
+make -C "$ZON_WS/appliance-ctl" build
 ```
+
+The bundle Make targets use the `zonctl` built in this checkout by default.
+Set `ZONCTL_BINARY` to use an already-built executable from another location.
 
 ## 2. Prepare The Inputs
 
@@ -94,7 +98,7 @@ BUNDLE_CONFIG=/tmp/bundle-assembly.json make assemble-bundle
 Or directly:
 
 ```bash
-../appliance-ctl/bin/zonctl assemble-bundle --config /tmp/bundle-assembly.json
+"$ZON_WS/appliance-ctl/bin/zonctl" assemble-bundle --config /tmp/bundle-assembly.json
 ```
 
 ## 6. Verify The Bundle Before Transfer
@@ -108,7 +112,7 @@ make verify-bundle
 Or directly:
 
 ```bash
-../appliance-ctl/bin/zonctl verify-bundle \
+"$ZON_WS/appliance-ctl/bin/zonctl" verify-bundle \
   --bundle-dir /absolute/path/to/out/appliance-2.4.0-foundation \
   --public-key ./keys/release-signing.pub
 ```

@@ -23,7 +23,7 @@ appliance-release, SSH-run build-and-publish.sh --local with secrets from
 *this* shell (build_flow.mode + online/offline image pull + bundle_store *_env +
 sudo). Pack selection comes from build_flow.appliance_packs in the YAML.
 
-Required: build-publish config path + build_host (via --config or --build-host).
+Required: ZON_WS, build-publish config path and build_host (via --config or --build-host).
 Optional: --run-dir, --remote-run-dir, --remote-config-path, --skip-repo-sync.
 For a subsequent install with install.bundle_transport=devhost_scp, the
 release driver adds --collect-bundle-export to collect the published export.
@@ -92,6 +92,9 @@ if [[ -z "${BUILD_HOST}" ]]; then
   BUILD_HOST="$(config_get "${DEVHOST_CONFIG}" "build_host.alias")"
 fi
 [[ -n "${BUILD_HOST}" ]] || fail "build_host.alias is empty"
+require_devhost_release_checkout "${SCRIPT_DIR}"
+zon_workspace_repo appliance-code >/dev/null
+zon_workspace_repo appliance-ctl >/dev/null
 
 require_cmd ssh
 require_cmd scp

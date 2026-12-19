@@ -1,15 +1,12 @@
 SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
 
-DEFAULT_ZONCTL_BINARY := $(CURDIR)/../appliance-ctl/bin/zonctl
-ZONCTL_BINARY ?= $(DEFAULT_ZONCTL_BINARY)
 VERIFY_LOG_DIR := $(CURDIR)/.run/logs
 VERIFY_SHELL_LOG := $(VERIFY_LOG_DIR)/verify-shell.log
 VERIFY_HELP_LOG := $(VERIFY_LOG_DIR)/verify-help.log
 VERIFY_JSON_LOG := $(VERIFY_LOG_DIR)/verify-json.log
 VERIFY_RELEASE_ARTIFACTS_LOG := $(VERIFY_LOG_DIR)/verify-release-artifacts.log
 RELEASE_SKILL_SCRIPT_DIR := .agents/skills/release/scripts
-APPLIANCE_CODE_DIR ?= $(abspath $(CURDIR)/../appliance-code)
 
 # Full product sequence for CI: bootstrap → build → publish.
 # Inject DEV_*, RELEASE_WORK_ROOT, PRODUCT_VERSION (optional), etc. in the
@@ -23,7 +20,9 @@ build-and-publish:
 # Explicit developer/CI suite; release scripts run it only with --verify-local.
 .PHONY: verify-api
 verify-api:
-	$(MAKE) -C "$(APPLIANCE_CODE_DIR)" verify-api
+	@source ./scripts/lib/zon-workspace.sh; \
+	code_dir="$$(zon_workspace_repo appliance-code)"; \
+	$(MAKE) -C "$$code_dir" verify-api
 
 # Offline build-host dependency seeds (deps/*). Online machine → LAN Artifact Server.
 # TARGET_ARCH is required (amd64|arm64) — no default. Each package seeds only that arch.
@@ -51,6 +50,7 @@ seed-build-deps-login:
 # Build order: tooling image first on the host, then remaining deps.
 seed-build-deps-build:
 	@if [ -z "$(TARGET_ARCH)" ]; then echo "seed-build-deps: TARGET_ARCH is required (amd64|arm64)" >&2; exit 2; fi
+	@source ./scripts/lib/zon-workspace.sh; zon_seed_code_repo >/dev/null
 	@set -e; \
 	host_arch="$$(bash -c 'source ./scripts/deps-common.sh && deps_host_arch')"; \
 	if echo " $(DEPS) " | grep -q ' development-container '; then \
@@ -64,7 +64,7 @@ seed-build-deps-build:
 			*" $$d "*) \
 				if [ "$$host_arch" = "$(TARGET_ARCH)" ]; then \
 					echo "==> build deps/$$d (TARGET_ARCH=$(TARGET_ARCH)) [in dev-build]"; \
-					if [ "$$d" = "service-build-bases" ]; then UI_NPM_SOURCE_DIR="$$(bash -c 'source ./scripts/lib/ui-npm-deps.sh; ui_npm_deps_source_dir "$$1"' _ "$(CURDIR)")"; export UI_NPM_SOURCE_DIR; fi; \
+					if [ "$$d" = "service-build-bases" ]; then UI_NPM_SOURCE_DIR="$$(bash -c 'source ./scripts/lib/ui-npm-deps.sh; ui_npm_deps_source_dir')"; export UI_NPM_SOURCE_DIR; fi; \
 					bash ./scripts/run-in-dev-build.sh make -C deps/$$d build TARGET_ARCH=$(TARGET_ARCH); \
 				else \
 					echo "==> build deps/$$d (TARGET_ARCH=$(TARGET_ARCH)) [host+qemu; nested build under foreign-arch tooling unsupported]"; \
@@ -93,7 +93,7 @@ seed-build-deps-push:
 			*" $$d "*) \
 				if [ "$$host_arch" = "$(TARGET_ARCH)" ]; then \
 					echo "==> push deps/$$d (TARGET_ARCH=$(TARGET_ARCH)) [in dev-build]"; \
-					if [ "$$d" = "service-build-bases" ]; then UI_NPM_SOURCE_DIR="$$(bash -c 'source ./scripts/lib/ui-npm-deps.sh; ui_npm_deps_source_dir "$$1"' _ "$(CURDIR)")"; export UI_NPM_SOURCE_DIR; fi; \
+					if [ "$$d" = "service-build-bases" ]; then UI_NPM_SOURCE_DIR="$$(bash -c 'source ./scripts/lib/ui-npm-deps.sh; ui_npm_deps_source_dir')"; export UI_NPM_SOURCE_DIR; fi; \
 					bash ./scripts/run-in-dev-build.sh make -C deps/$$d push TARGET_ARCH=$(TARGET_ARCH); \
 				else \
 					echo "==> push deps/$$d (TARGET_ARCH=$(TARGET_ARCH)) [host]"; \
@@ -223,18 +223,27 @@ verify:
 	echo "verify stage: clean passed"; \
 	echo "verify: all local checks passed"
 
+define resolve-zonctl
+zonctl="$${ZONCTL_BINARY:-}"; \
+if [[ -z "$$zonctl" ]]; then \
+	source ./scripts/lib/zon-workspace.sh; \
+	ctl_dir="$$(zon_workspace_repo appliance-ctl)"; \
+	zonctl="$$ctl_dir/bin/zonctl"; \
+fi; \
+if [[ ! -x "$$zonctl" ]]; then \
+	echo "Missing zonctl binary at $$zonctl; build appliance-ctl or supply ZONCTL_BINARY" >&2; \
+	exit 1; \
+fi
+endef
+
 .PHONY: assemble-bundle
 assemble-bundle:
 	@if [ -z "$${BUNDLE_CONFIG:-}" ]; then \
 		echo "assemble-bundle: set BUNDLE_CONFIG=/abs/path/to/bundle-assembly.json" >&2; \
 		exit 2; \
 	fi
-	@if [ ! -x "$(ZONCTL_BINARY)" ]; then \
-		echo "assemble-bundle: missing zonctl binary at $(ZONCTL_BINARY)" >&2; \
-		echo "build appliance-ctl first or set ZONCTL_BINARY=/abs/path/to/zonctl" >&2; \
-		exit 1; \
-	fi
-	"$(ZONCTL_BINARY)" assemble-bundle --config "$${BUNDLE_CONFIG}"
+	@$(resolve-zonctl); \
+	"$$zonctl" assemble-bundle --config "$${BUNDLE_CONFIG}"
 
 .PHONY: init-bundle-workspace
 init-bundle-workspace:
@@ -242,9 +251,10 @@ init-bundle-workspace:
 		echo "init-bundle-workspace: set WORKDIR=/abs/path/to/workspace" >&2; \
 		exit 2; \
 	fi
+	@$(resolve-zonctl); \
 	bash ./scripts/init-bundle-workspace.sh \
 		--workdir "$${WORKDIR}" \
-		--zonctl-binary "$${ZONCTL_BINARY:-$(ZONCTL_BINARY)}" \
+		--zonctl-binary "$$zonctl" \
 		--helm-binary "$${HELM_BINARY:-}" \
 		$${PRODUCT_VERSION:+--product-version "$${PRODUCT_VERSION}"} \
 		$${CONTROL_PLANE_IMAGE_REF:+--control-plane-image-ref "$${CONTROL_PLANE_IMAGE_REF}"} \
@@ -268,12 +278,8 @@ verify-bundle:
 		echo "verify-bundle: set BUNDLE_DIR=/abs/path/to/bundle and PUBLIC_KEY=/abs/path/to/release-signing.pub" >&2; \
 		exit 2; \
 	fi
-	@if [ ! -x "$(ZONCTL_BINARY)" ]; then \
-		echo "verify-bundle: missing zonctl binary at $(ZONCTL_BINARY)" >&2; \
-		echo "build appliance-ctl first or set ZONCTL_BINARY=/abs/path/to/zonctl" >&2; \
-		exit 1; \
-	fi
-	"$(ZONCTL_BINARY)" verify-bundle --bundle-dir "$${BUNDLE_DIR}" --public-key "$${PUBLIC_KEY}"
+	@$(resolve-zonctl); \
+	"$$zonctl" verify-bundle --bundle-dir "$${BUNDLE_DIR}" --public-key "$${PUBLIC_KEY}"
 
 .PHONY: clean seed-build-deps-clean
 seed-build-deps-clean:

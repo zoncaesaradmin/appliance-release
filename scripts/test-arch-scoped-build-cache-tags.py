@@ -66,20 +66,31 @@ def fail(msg: str) -> None:
 
 
 def main() -> None:
-    # Exercise the standard build-host layout and an explicit missing root.
+    # Exercise explicit workstation and build-host checkout resolution.
     with tempfile.TemporaryDirectory() as temp:
         base = Path(temp)
-        release = base / "ws" / "appliance-release"
-        release.mkdir(parents=True)
-        ui = base / "appliance-build" / "repos" / "appliance-code" / "services" / "controlplane-ui"
-        ui.mkdir(parents=True)
-        for name in ("package.json", "package-lock.json"):
-            (ui / name).write_text("{}", encoding="utf-8")
-        env = {k: v for k, v in os.environ.items() if k not in ("UI_NPM_SOURCE_DIR", "APPLIANCE_CODE_DIR", "RELEASE_WORK_ROOT")}
-        command = ['bash', '-c', 'source "$1"; ui_npm_deps_source_dir "$2"', '_', str(ROOT / 'scripts/lib/ui-npm-deps.sh'), str(release)]
+        workspace = base / "workspace with spaces"
+        remote_root = base / "remote-build"
+        suffix = Path("appliance-code/services/controlplane-ui")
+        local_ui = workspace / suffix
+        remote_ui = remote_root / "repos" / suffix
+        for ui in (local_ui, remote_ui):
+            ui.mkdir(parents=True)
+            for name in ("package.json", "package-lock.json"):
+                (ui / name).write_text("{}", encoding="utf-8")
+        env = {k: v for k, v in os.environ.items() if k not in ("UI_NPM_SOURCE_DIR", "ZON_WS", "RELEASE_WORK_ROOT")}
+        command = ['bash', '-c', 'source "$1"; ui_npm_deps_source_dir', '_', str(ROOT / 'scripts/lib/ui-npm-deps.sh')]
         result = subprocess.run(command, env=env, capture_output=True, text=True)
-        if result.returncode or Path(result.stdout.strip()) != ui:
-            fail(f"UI source discovery failed for the standard build-host layout: {result.stderr}")
+        if result.returncode == 0 or "Set ZON_WS" not in result.stderr:
+            fail("UI source discovery must require ZON_WS for workstation builds")
+        env['ZON_WS'] = str(workspace)
+        result = subprocess.run(command, env=env, capture_output=True, text=True)
+        if result.returncode or Path(result.stdout.strip()) != local_ui.resolve():
+            fail(f"UI source discovery failed for the configured workstation: {result.stderr}")
+        env['RELEASE_WORK_ROOT'] = str(remote_root)
+        result = subprocess.run(command, env=env, capture_output=True, text=True)
+        if result.returncode or Path(result.stdout.strip()) != remote_ui.resolve():
+            fail(f"UI source discovery failed for the configured build host: {result.stderr}")
         env['RELEASE_WORK_ROOT'] = str(base / 'missing')
         if subprocess.run(command, env=env, capture_output=True).returncode == 0:
             fail("UI source discovery must reject a missing explicitly configured build root")

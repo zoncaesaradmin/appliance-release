@@ -35,8 +35,14 @@ class ReleaseHelpersTest(unittest.TestCase):
         for failure in ("build", "publish"):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as raw:
                 root = Path(raw)
-                scripts = root / "scripts"
-                scripts.mkdir()
+                release = root / "appliance-release"
+                scripts = release / ".agents/skills/release/scripts"
+                scripts.mkdir(parents=True)
+                library = release / "scripts/lib"
+                library.mkdir(parents=True)
+                shutil.copy2(ROOT / "scripts/lib/zon-workspace.sh", library)
+                (root / "appliance-code").mkdir()
+                (root / "appliance-ctl").mkdir()
                 for name in ("run-build-and-publish-on-build-host.sh", "common.sh", "config_query.py",
                              "release-reporting.sh", "release_stage.py", "summarize-release-run.py"):
                     shutil.copy2(SCRIPTS / name, scripts / name)
@@ -81,7 +87,7 @@ exit 0
                 (run / "metadata/build-publish.json").write_text('{"releaseId":"old-success"}')
                 env = {**os.environ, "PATH": f"{fake_bin}:{os.environ['PATH']}",
                        "HOME": str(root / "home"), "HELPERS": str(scripts), "FIXTURE": str(root),
-                       "FIXTURE_TOKEN": "fixture-token", "FAIL_STAGE": failure}
+                       "FIXTURE_TOKEN": "fixture-token", "FAIL_STAGE": failure, "ZON_WS": str(root)}
                 result = subprocess.run(["bash", str(scripts / "run-build-and-publish-on-build-host.sh"),
                     "--build-publish-config", str(config), "--build-host", "fake-build", "--skip-repo-sync",
                     "--run-dir", str(run)], env=env, capture_output=True, text=True, timeout=30)
@@ -120,8 +126,14 @@ exit "$FAIL_STATUS"
     def test_real_runner_install_retry_reuses_receipt_and_reports_current_attempt(self):
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
-            scripts = root / "release/.agents/skills/release/scripts"
+            release = root / "appliance-release"
+            scripts = release / ".agents/skills/release/scripts"
             scripts.mkdir(parents=True)
+            library = release / "scripts/lib"
+            library.mkdir(parents=True)
+            shutil.copy2(ROOT / "scripts/lib/zon-workspace.sh", library)
+            (root / "appliance-code").mkdir()
+            (root / "appliance-ctl").mkdir()
             for name in ("run-release-from-devhost.sh", "common.sh", "config_query.py",
                          "release-reporting.sh", "release_stage.py", "summarize-release-run.py"):
                 shutil.copy2(SCRIPTS / name, scripts / name)
@@ -158,7 +170,7 @@ echo '{"status":"passed"}' > "$FIXTURE_RUN/metadata/installed-api.json"
             install.write_text('{}')
             run = root / "run"
             env = {**os.environ, "RELEASE_RUN_DIR": str(run), "FIXTURE_RUN": str(run),
-                   "EVENTS": str(root / "events"), "HOME": str(root / "home")}
+                   "EVENTS": str(root / "events"), "HOME": str(root / "home"), "ZON_WS": str(root)}
             env.pop("RELEASE_REUSE_BUILD_RUN_DIR", None)
             env.pop("RELEASE_VERIFIED_LOCAL_RUN_DIR", None)
             args = ["bash", str(scripts / "run-release-from-devhost.sh"), "--config", str(devhost),

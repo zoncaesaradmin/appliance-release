@@ -541,9 +541,10 @@ This workspace is the handoff point between the two repos:
 Suggested flow:
 
 \`\`\`bash
-make -C ../appliance-ctl build
+export ZON_WS="/abs/path/to/workspace"
+make -C "\$ZON_WS/appliance-ctl" build
 # Prefer the config-driven path (init + import release-input + assemble + verify):
-bash scripts/assemble-product-bundle.sh --config /abs/path/to/product-bundle.env
+bash "\$ZON_WS/appliance-release/scripts/assemble-product-bundle.sh" --config /abs/path/to/product-bundle.env
 \`\`\`
 
 Public key for install-time verification:

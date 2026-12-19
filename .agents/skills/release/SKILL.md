@@ -102,9 +102,14 @@ Configs are **three YAML/JSON files** (one role each). Start from:
 
 Index: [config.example.yaml](references/config.example.yaml).
 
+Set `ZON_WS` to the absolute workstation root containing `appliance-release`,
+`appliance-code`, and `appliance-ctl`. Use the configured remote build root
+for the build host.
+
 Day-to-day e2e:
 
 ```bash
+export ZON_WS="$HOME/ws"
 bash .agents/skills/release/scripts/run-release-from-devhost.sh \
   --config ~/lab-devhost.yaml \
   --build-publish-config ~/lab-build-publish.yaml \

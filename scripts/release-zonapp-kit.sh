@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Stage the public download and refresh the local kit from that same archive.
 set -euo pipefail
-release_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 
-exec python3 - "$release_root" "$@" <<'PYTHON'
+exec python3 - "$@" <<'PYTHON'
 import argparse
 import fcntl
 import hashlib
@@ -20,13 +19,9 @@ VERSION = r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}"
 ARCHIVE = "zonapp-kit-v1.tar.gz"
 CHECKSUM = ARCHIVE + ".sha256"
 RECEIPT = "RELEASE.json"
-workspace = Path(sys.argv[1]).parent
-code = workspace / "appliance-code"
-website = workspace / "zonity-website"
-local_kit = workspace / "zonapp-kit"
 
 
-def git(*args):
+def git(code, *args):
     return subprocess.check_output(["git", "-C", str(code), *args], text=True).strip()
 
 
@@ -49,11 +44,13 @@ def update_page(html, version):
     return html.replace(old_label, f"Download Zonapp Kit {version}")
 
 
-def stage_kit(args):
-    commit = git("rev-parse", "HEAD")
-    if git("status", "--porcelain"):
+def stage_kit(args, workspace, website):
+    code = workspace / "appliance-code"
+    local_kit = workspace / "zonapp-kit"
+    commit = git(code, "rev-parse", "HEAD")
+    if git(code, "status", "--porcelain"):
         raise ValueError("commit the appliance-code changes before staging the kit")
-    version = args.version if args.version is not None else git("show", "HEAD:mini-apps/kit/VERSION")
+    version = args.version if args.version is not None else git(code, "show", "HEAD:mini-apps/kit/VERSION")
     if not re.fullmatch(VERSION, version):
         raise ValueError("kit version must be MAJOR.MINOR.PATCH")
 
@@ -81,7 +78,7 @@ def stage_kit(args):
             raise ValueError(f"{destination} belongs to another kit build; select a new version")
         subprocess.run(["node", str(extracted / "kit.mjs"), "validate",
                         str(extracted / "starter/openapi.json")], check=True, stdout=subprocess.DEVNULL)
-        if git("rev-parse", "HEAD") != commit or git("status", "--porcelain"):
+        if git(code, "rev-parse", "HEAD") != commit or git(code, "status", "--porcelain"):
             raise ValueError("appliance-code changed during the kit build")
         (extracted / RECEIPT).write_text(json.dumps({"version": version, "sourceCommit": commit,
                                                    "archiveSha256": digest}, indent=2) + "\n")
@@ -114,15 +111,26 @@ def stage_kit(args):
 
 
 parser = argparse.ArgumentParser(prog="release-zonapp-kit.sh",
-                                description="Stage the kit download and refresh ../zonapp-kit locally.")
+                                description="Stage the kit download and refresh $ZON_WS/zonapp-kit locally.",
+                                epilog="Set ZON_WS to the absolute path containing appliance-code and zonity-website.")
 parser.add_argument("--version", metavar="MAJOR.MINOR.PATCH",
                     help="override the version in appliance-code/mini-apps/kit/VERSION")
-args = parser.parse_args(sys.argv[2:])
+args = parser.parse_args()
 try:
+    workspace = Path(os.environ.get("ZON_WS", ""))
+    if not workspace.is_absolute():
+        raise ValueError('set ZON_WS to an absolute workspace directory, such as export ZON_WS="$HOME/ws"')
+    workspace = workspace.resolve()
+    if not workspace.is_dir():
+        raise ValueError(f"ZON_WS directory does not exist: {workspace}")
+    for name in ("appliance-code", "zonity-website"):
+        if not (workspace / name).is_dir():
+            raise ValueError(f"missing {name} checkout under ZON_WS: {workspace / name}")
+    website = workspace / "zonity-website"
     fd = os.open(website, os.O_RDONLY)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
-        stage_kit(args)
+        stage_kit(args, workspace, website)
     finally:
         os.close(fd)
 except (OSError, ValueError, subprocess.CalledProcessError) as error:

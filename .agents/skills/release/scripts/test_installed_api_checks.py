@@ -16,7 +16,7 @@ spec.loader.exec_module(installed)
 
 
 def product_fixture(root, run_dir):
-    repo = root / "product-code"
+    repo = root / "appliance-code"
     (repo / "e2etests").mkdir(parents=True)
     contract = repo / "services/controlplane-ui/public/api-contract-v1.json"
     contract.parent.mkdir(parents=True)
@@ -75,7 +75,7 @@ print(json.dumps({"status": "warning" if unrun else "passed", "profile": profile
     "checks": [] if mode == "empty" else [{"name": "public-contract", "status": 0 if mode == "zero-status" else 200, "ok": mode != "failed-check"}]}))
 ''')
     go.chmod(0o755)
-    return {"APPLIANCE_CODE_DIR": str(repo), "PATH": f"{binary_dir}:{os.environ['PATH']}"}
+    return {"ZON_WS": str(root), "PATH": f"{binary_dir}:{os.environ['PATH']}"}
 
 
 class InstalledClientTest(unittest.TestCase):
@@ -95,7 +95,7 @@ class InstalledClientTest(unittest.TestCase):
             env = {**os.environ, **settings, "APPLIANCE_ACCESS_TOKEN": "fixture-token",
                    "PRODUCT_EXPECT_PROVIDER_ORIGIN": provider, "PRODUCT_EXPECT_OPERATOR_ORIGIN": operator}
             result = subprocess.run(["python3", str(SCRIPTS / "installed-api-checks.py"),
-                "--code-dir", settings["APPLIANCE_CODE_DIR"], "--run-dir", str(run_dir),
+                "--code-dir", str(Path(settings["ZON_WS"]) / "appliance-code"), "--run-dir", str(run_dir),
                 "--base-url", "https://customer.fixture.test:7443", "--expected-profile", "core",
                 "--provider-origin", provider, "--operator-origin", operator],
                 env=env, capture_output=True, text=True, timeout=10)
@@ -122,14 +122,14 @@ class InstalledClientTest(unittest.TestCase):
                 run_dir = root / "run"
                 settings = product_fixture(root, run_dir)
                 if mode == "revision":
-                    subprocess.run(["git", "-C", settings["APPLIANCE_CODE_DIR"], "update-ref", "-d", "refs/remotes/origin/main"], check=True)
+                    subprocess.run(["git", "-C", str(Path(settings["ZON_WS"]) / "appliance-code"), "update-ref", "-d", "refs/remotes/origin/main"], check=True)
                 if mode == "dirty":
-                    (Path(settings["APPLIANCE_CODE_DIR"]) / "untracked.go").write_text("package fixture\n")
+                    ((Path(settings["ZON_WS"]) / "appliance-code") / "untracked.go").write_text("package fixture\n")
                 env = {**os.environ, **settings, "APPLIANCE_ACCESS_TOKEN": "fixture-secret", "PRODUCT_FIXTURE_FAILURE": mode}
                 if mode == "no-credentials":
                     env.pop("APPLIANCE_ACCESS_TOKEN", None)
                 result = subprocess.run(["python3", str(SCRIPTS / "installed-api-checks.py"),
-                    "--code-dir", settings["APPLIANCE_CODE_DIR"], "--run-dir", str(run_dir),
+                    "--code-dir", str(Path(settings["ZON_WS"]) / "appliance-code"), "--run-dir", str(run_dir),
                     "--base-url", "http://127.0.0.1:1", "--expected-profile", "core", "--connect-ip", "127.0.0.1"],
                     env=env, text=True, capture_output=True, timeout=10)
                 success = mode in ("", "short", "no-credentials")

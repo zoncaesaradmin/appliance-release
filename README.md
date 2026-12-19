@@ -13,6 +13,8 @@ guidelines across all three repositories.
 
 ## Build and install
 
+Set `ZON_WS` to the absolute path containing the platform checkouts before
+running cross-repository commands, for example `export ZON_WS="$HOME/ws"`.
 Start with the [release loop](docs/developer-guide.md#run-an-appliance-release).
 It builds, publishes, installs and verifies the signed appliance packs. An
 application release stages its standalone Zonapps from the

@@ -21,8 +21,12 @@ class VerificationBoundaryTest(unittest.TestCase):
                     release = root / "ws/appliance-release"
                     copied = release / ".agents/skills/release/scripts"
                     shutil.copytree(scripts, copied, ignore=shutil.ignore_patterns("__pycache__"))
+                    library = release / "scripts/lib"
+                    library.mkdir(parents=True)
+                    shutil.copy2(ROOT / "scripts/lib/zon-workspace.sh", library)
                     code = root / "ws/appliance-code"
                     code.mkdir()
+                    (root / "ws/appliance-ctl").mkdir()
                     events = root / "events"
                     # The suite deliberately fails even on the default-path case.
                     (code / "Makefile").write_text(
@@ -65,11 +69,17 @@ exec bash "$(dirname "$0")/real-runner.sh" "$@"
                         args += ["--verify-local"]
                     run = root / "run"
                     env = {**os.environ, "HOME": str(home), "EVENTS": str(events),
-                           "APPLIANCE_CODE_DIR": str(code), "RELEASE_RUN_DIR": str(run),
+                           "ZON_WS": str(root / "ws"), "RELEASE_RUN_DIR": str(run),
                            "RUNNER_ARGS": str(root / "runner-args"),
                            "PATH": f"{fake_bin}:{os.environ['PATH']}"}
                     env.pop("RELEASE_VERIFIED_LOCAL_RUN_DIR", None)
                     env.pop("RELEASE_REUSE_BUILD_RUN_DIR", None)
+                    if not enabled:
+                        unset_workspace = {name: value for name, value in env.items() if name != "ZON_WS"}
+                        missing = subprocess.run(args, env=unset_workspace, capture_output=True, text=True, timeout=30)
+                        self.assertNotEqual(missing.returncode, 0)
+                        self.assertIn("Set ZON_WS", missing.stderr)
+                        self.assertFalse(events.exists())
                     result = subprocess.run(args, env=env, capture_output=True, text=True, timeout=30)
                     seen = events.read_text().splitlines() if events.exists() else []
                     self.assertEqual(seen.count("suite"), int(enabled), result.stderr)
@@ -102,12 +112,20 @@ exec bash "$(dirname "$0")/real-runner.sh" "$@"
     def test_explicit_target_forwards_product_suite_and_failure(self):
         for fails in (False, True):
             with self.subTest(fails=fails), tempfile.TemporaryDirectory() as tmp:
-                code = Path(tmp)
+                code = Path(tmp) / "workspace with spaces/appliance-code"
+                code.mkdir(parents=True)
                 (code / "Makefile").write_text("verify-api:\n\t@echo product-suite\n" + ("\t@false\n" if fails else ""))
                 result = subprocess.run(["make", "--no-print-directory", "verify-api"], cwd=ROOT,
-                                        env={**os.environ, "APPLIANCE_CODE_DIR": str(code)}, capture_output=True, text=True)
+                                        env={**os.environ, "ZON_WS": str(code.parent)}, capture_output=True, text=True)
                 self.assertEqual(result.returncode == 0, not fails, result.stderr)
                 self.assertEqual(result.stdout.count("product-suite"), 1)
+
+    def test_cross_repo_target_requires_workspace_even_when_a_sibling_exists(self):
+        env = {name: value for name, value in os.environ.items() if name != "ZON_WS"}
+        result = subprocess.run(["make", "--no-print-directory", "verify-api"], cwd=ROOT,
+                                env=env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Set ZON_WS", result.stderr)
 
     def test_deployment_does_not_require_local_suite(self):
         for name in ("run-release-loop.sh", "run-release-from-devhost.sh", "run-build-and-publish-on-build-host.sh"):

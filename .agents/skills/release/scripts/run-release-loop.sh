@@ -8,7 +8,6 @@ set -Eeuo pipefail
 set +H
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DEFAULT_RELEASE_ROOT="$(cd "${SCRIPT_DIR}/../../../.." && pwd)"
 # shellcheck source=/dev/null
 source "${SCRIPT_DIR}/common.sh"
 
@@ -27,8 +26,9 @@ Run the configured workflow on the current devhost:
   3. run run-release-from-devhost.sh (build/publish/install/verify)
   4. retry the release after verified recovery
 
-The three paths are the existing role configs. The wrapper derives the local
-repository, commit helper, commit message, build host, remote checkout path,
+Set ZON_WS to the absolute workstation directory containing the three repositories.
+The three paths are the existing role configs. The wrapper derives the commit
+helper, commit message, build host, remote checkout path,
 architecture, and dependency seed command itself. In offline mode, a failed
 build that looks like a missing build input automatically seeds dependencies on
 the build host before retrying. A known archive-release-input
@@ -169,7 +169,7 @@ run_seed_deps() {
   local remote_command="set -euo pipefail
 ${remote_exports}
 cd $(shell_quote "$REMOTE_REPO_PATH")
-TARGET_ARCH=$(shell_quote "$TARGET_ARCH") make seed-build-deps"
+RELEASE_WORK_ROOT=$(shell_quote "$REMOTE_BUILD_ROOT") TARGET_ARCH=$(shell_quote "$TARGET_ARCH") make seed-build-deps"
   run_logged "$log_path" ssh "$BUILD_HOST" "$remote_command"
 }
 
@@ -239,10 +239,11 @@ for path in "$DEVHOST_CONFIG" "$BUILD_PUBLISH_CONFIG" "$INSTALL_CONFIG"; do
   [[ -f "$path" ]] || die "release config not found: $path"
 done
 
-REPO_ROOT=$(dirname "$DEFAULT_RELEASE_ROOT")
-[[ -d "$REPO_ROOT" ]] || die "repo_root does not exist: $REPO_ROOT"
-RELEASE_ROOT="$DEFAULT_RELEASE_ROOT"
-[[ -d "$RELEASE_ROOT" ]] || die "release_root does not exist: $RELEASE_ROOT"
+require_devhost_release_checkout "$SCRIPT_DIR"
+REPO_ROOT="$(zon_workspace_root)"
+RELEASE_ROOT="$(zon_workspace_repo appliance-release)"
+code_repo_dir="$(zon_workspace_repo appliance-code)"
+zon_workspace_repo appliance-ctl >/dev/null
 
 COMMIT_SCRIPT="$HOME/.codex/skills/appliance-three-repo-commit/scripts/three-repo-commit.sh"
 [[ -f "$COMMIT_SCRIPT" ]] || die "three-repo commit script not found: $COMMIT_SCRIPT"
@@ -305,7 +306,6 @@ for ((ATTEMPT=1; ATTEMPT<=MAX_ATTEMPTS; ATTEMPT++)); do
   mkdir -p "$ATTEMPT_DIR"
   # Fail before commit/push, SSH, dependency seeding or installation. Keep
   # this attempt's log outside checkouts cleaned by the commit helper.
-  code_repo_dir="${APPLIANCE_CODE_DIR:-$REPO_ROOT/appliance-code}"
   if bool_true "$VERIFY_LOCAL"; then
     if ! (verify_local_if_requested true "$code_repo_dir" "$ATTEMPT_DIR"); then
       echo "attempt=$ATTEMPT stage=localVerification status=failed" >"$ATTEMPT_DIR/status"

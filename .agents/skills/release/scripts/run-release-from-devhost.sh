@@ -27,6 +27,7 @@ usage: run-release-from-devhost.sh \
   [--force-application-refresh] \
   [--clean-reinstall-preserve-data | --clean-reinstall-discard-data]
 
+Export ZON_WS as the absolute directory containing the workstation checkouts.
 Export on this Mac as needed:
   DEV_*                          build/publish + bundle download URLs
   DOCKERHUB_USER/TOKEN           online Docker Hub base-image pulls
@@ -168,6 +169,10 @@ if [[ -n "${INSTALL_CONFIG}" ]]; then
   require_embedded_etcd_product_targets
 fi
 
+require_devhost_release_checkout "${SCRIPT_DIR}"
+code_repo_dir="$(zon_workspace_repo appliance-code)"
+zon_workspace_repo appliance-ctl >/dev/null
+
 if [[ -n "${REUSE_BUILD_RUN_DIR}" ]]; then
   [[ "${REUSE_BUILD_RUN_DIR}" == /* ]] || fail "RELEASE_REUSE_BUILD_RUN_DIR must be an absolute path"
   [[ -d "${REUSE_BUILD_RUN_DIR}" ]] || fail "reusable build run directory not found: ${REUSE_BUILD_RUN_DIR}"
@@ -217,7 +222,6 @@ if [[ -n "$(config_get_optional "${DEVHOST_CONFIG}" "report.final_ok" || true)" 
   FINAL_OK="$(config_require_bool "${DEVHOST_CONFIG}" "report.final_ok")"
 fi
 
-code_repo_dir="${APPLIANCE_CODE_DIR:-$(default_local_sibling_repo_dir "$(skill_release_repo_root "${SCRIPT_DIR}")" appliance-code)}"
 if bool_true "${VERIFY_LOCAL}"; then
   release_stage_begin localVerification 'explicit --verify-local; existing make verify-api'
 else

@@ -31,6 +31,9 @@ def run_case(failure_stage="dependency", verify_local=False, target_arch="amd64"
         copied_script_dir.mkdir(parents=True)
         shutil.copy2(SCRIPT, copied_script_dir / SCRIPT.name)
         shutil.copy2(SCRIPT.with_name("common.sh"), copied_script_dir / "common.sh")
+        library = repos / "appliance-release/scripts/lib"
+        library.mkdir(parents=True)
+        shutil.copy2(SCRIPT.parents[4] / "scripts/lib/zon-workspace.sh", library)
         shutil.copy2(SCRIPT.with_name("config_query.py"), copied_script_dir / "config_query.py")
         shutil.copy2(SCRIPT.with_name("repair-release-failure.sh"), copied_script_dir / "repair-release-failure.sh")
 
@@ -82,7 +85,10 @@ echo release-success
             "#!/usr/bin/env bash\n"
             "set -eu\n"
             "cmd=\"${!#}\"\n"
-            "if [[ \"$cmd\" == *seed-build-deps* ]]; then touch \"$SEEDED\"; exit 0; fi\n"
+            "if [[ \"$cmd\" == *seed-build-deps* ]]; then\n"
+            "  [[ \"$cmd\" == *\"RELEASE_WORK_ROOT='$FIXTURE_BUILD_ROOT'\"* && \"$cmd\" != *ZON_WS=* ]] || exit 2\n"
+            "  touch \"$SEEDED\"; exit 0\n"
+            "fi\n"
             "echo \"unexpected fake ssh command: $cmd\" >&2; exit 1\n",
         )
 
@@ -121,6 +127,8 @@ echo release-success
             "SEEDED": str(seeded),
             "APPLIANCE_BUILD_SUDO_PASSWORD": "test-password",
             "HOME": str(home),
+            "ZON_WS": str(repos),
+            "FIXTURE_BUILD_ROOT": str(root / "remote-build"),
             "PATH": f"{fake_bin}:{os.environ['PATH']}",
             "FAILURE_STAGE": failure_stage,
             "SUITE_CALLS": str(state / "suite.calls"),
