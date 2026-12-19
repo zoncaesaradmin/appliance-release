@@ -13,11 +13,11 @@ from urllib.parse import urlsplit
 
 from verification_results import command_result
 
-SMOKE_APPS = ("water-can", "monthly-fee")
+SMOKE_APPS = ("water-can", "bills")
 MINI_APP_DENIAL_CHECKS = {f"mini-app-{app}-{audience}-anonymous-denied" for app in SMOKE_APPS
                           for audience in ("customer", "provider")}
 MINI_APP_AUTH_CHECKS = {f"mini-app-{app}-{audience}-authorized" for app in SMOKE_APPS
-                       for audience in ("customer", "provider")} | {"mini-app-monthly-fee-provider-scope-denied"}
+                       for audience in ("customer", "provider")} | {"mini-app-bills-provider-scope-denied"}
 MINI_APP_CHECKS = MINI_APP_DENIAL_CHECKS | MINI_APP_AUTH_CHECKS
 
 CHECK_NAMES = {

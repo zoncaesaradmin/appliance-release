@@ -79,8 +79,8 @@ if expected_apps:
             if mode != "skip-app-denial":
                 checks.append({"name": name + "-anonymous-denied", "status": 401, "ok": True})
             unrun.append(name + "-authorized")
-        if app == "monthly-fee":
-            unrun.append("mini-app-monthly-fee-provider-scope-denied")
+        if app == "bills":
+            unrun.append("mini-app-bills-provider-scope-denied")
 print(json.dumps({"status": "warning" if unrun else "passed", "profile": profile, "unrunChecks": unrun,
     "failureCode": "unexpected_status" if mode == "passed-failure" else "",
     "runtimeCommit": "1111111" if mode == "runtime" else args[args.index("--expected-revision") + 1][:7] if mode == "short" else args[args.index("--expected-revision") + 1],
@@ -105,13 +105,13 @@ class InstalledClientTest(unittest.TestCase):
                 components = [{"name": "k3s", "healthy": True}]
                 if mode != "empty-selection":
                     components.extend({"name": f"mini-app-{app}-workload", "healthy": True}
-                                      for app in ("monthly-fee", "unrelated", "water-can"))
+                                      for app in ("bills", "unrelated", "water-can"))
                 status = {"schemaVersion": 1, "command": "status", "status": "succeeded",
                           "exitCode": 0, "data": {"componentHealth": components}}
                 (run_dir / "logs/status.log").write_text("broken" if mode == "invalid-status" else
                                                         "SSH preamble\n" + json.dumps(status, indent=2))
                 env = {**os.environ, **settings, "APPLIANCE_ACCESS_TOKEN": "fixture-token", "PRODUCT_FIXTURE_FAILURE": mode,
-                       "PRODUCT_EXPECT_MINI_APPS": "" if mode == "empty-selection" else "water-can,monthly-fee"}
+                       "PRODUCT_EXPECT_MINI_APPS": "" if mode == "empty-selection" else "water-can,bills"}
                 result = subprocess.run(["python3", str(SCRIPTS / "installed-api-checks.py"),
                     "--code-dir", str(root / "appliance-code"), "--run-dir", str(run_dir),
                     "--base-url", "https://fixture.test", "--expected-profile", "application-core"],
@@ -121,7 +121,7 @@ class InstalledClientTest(unittest.TestCase):
                 if mode == "selected":
                     self.assertEqual(evidence["status"], "warning")
                     self.assertCountEqual(evidence["unrunChecks"], installed.MINI_APP_AUTH_CHECKS)
-                    self.assertEqual(evidence["miniApps"], ["water-can", "monthly-fee"])
+                    self.assertEqual(evidence["miniApps"], ["water-can", "bills"])
                 if mode == "empty-selection":
                     self.assertEqual(evidence["status"], "passed")
                     self.assertEqual(evidence["miniApps"], [])

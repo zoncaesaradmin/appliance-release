@@ -195,7 +195,7 @@ session uses `__Host-app_session`. Provider and Admin Team sessions use
 {
   "customer": {"origin": "https://app.example.test", "session": "<customer session value>"},
   "provider": {"origin": "https://provider.example.test", "session": "<Water Can provider session value>"},
-  "monthlyBills": {
+  "bills": {
     "origin": "https://provider.example.test",
     "session": "<Bills staff session value>",
     "zonityId": "<Zonity assigned to this Admin Team member>",

@@ -10,7 +10,7 @@ All lifecycle commands below should be run with `sudo`, because the appliance
 state directory is `/var/lib/zon/state` and the installer owns K3s on the host.
 
 Standalone Zonapps such as Water Can and Bills run in `ace-apps-mini`.
-Their deployments are named `water-can` and `monthly-fee`.
+Their deployments are named `water-can` and `bills`.
 When upgrading from `ace-mini-apps`, zonctl stops the source pods before
 the replacement pods mount the existing data in `/data/zon/mini-apps/`.
 

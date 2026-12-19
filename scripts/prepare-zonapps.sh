@@ -357,6 +357,10 @@ def prepare():
         plans = [plan_app(name, repo, arch, kit, work, current.get(name), locked, ref)
                  for name, (repo, ref) in checkouts.items()]
         updates = {entry["id"]: entry for entry, _, _, _ in plans}
+        renamed_repositories = {entry["repository"].lower() for app_id, entry in updates.items() if app_id not in current}
+        for app_id, entry in list(current.items()):
+            if app_id not in updates and entry["repository"].lower() in renamed_repositories:
+                del current[app_id]
         current.update(updates)
         lock["architectures"][arch] = list(current.values())
         staging["validate_selection"](lock, arch)

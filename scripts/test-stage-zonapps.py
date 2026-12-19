@@ -174,6 +174,16 @@ class PrepareZonappsTests(unittest.TestCase):
                 self.prepare["prepare"]()
         self.assertEqual(self.lock.read_bytes(), original)
 
+    def test_preparing_a_renamed_app_replaces_its_old_pin_for_the_selected_architecture(self):
+        self.prepare["mini_config"].write_text("kit_dir: kit\napps:\n  renamed-notes: notes\n")
+        renamed = self.updated | {"id": "renamed-notes", "repository": "Example/Notes"}
+        plan = (renamed, self.plan[1], None, {})
+        with patch.dict(self.prepare, {"plan_app": lambda *args: plan, "publish": lambda *args: None}), \
+             patch.dict(self.prepare["staging"], {"stage": lambda *args, **kwargs: None}):
+            self.prepare["prepare"]()
+        self.assertEqual(json.loads(self.lock.read_text())["architectures"],
+                         {"amd64": [self.other, renamed], "arm64": [self.old]})
+
     def published_release(self, pin, *, arch="amd64", draft=False, prerelease=False):
         return {"tag_name": f"v{pin['version']}", "draft": draft, "prerelease": prerelease, "assets": [
             {"name": f"notes-{arch}.{ext}", "digest": f"sha256:{digest}"}

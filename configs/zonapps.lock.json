@@ -14,14 +14,14 @@
         }
       },
       {
-        "id": "monthly-fee",
+        "id": "bills",
         "repository": "zoncaesaradmin/zonapp-bills",
-        "version": "0.1.6",
-        "commit": "b2a0ac44b527f0b4853d17b15b1eef91b31d583f",
+        "version": "0.1.8",
+        "commit": "b296a7ab42ebda9d468c5afac8acdf3c50864fd2",
         "sha256": {
-          "oci.tar": "a5d4a04a403b013a3331ca1ad59023c278a29730be887c00f0f569f7e440c127",
-          "openapi.json": "26bc403204c6f686952b87a52b256228de88dea0fd5eb03a7bff1a9c43e7b2b8",
-          "release.json": "733c7251e8bd1fcfff00d1c37f3e9b79dfca957ad49e2ceed02b2c6d8806b9f0"
+          "oci.tar": "28a27f708be40a4886ad0036ae0567ed0a11cbae949590fcb79580c97fc32c95",
+          "openapi.json": "cc1576e24baf741f761a2cb697d3dbaf5936f0712c977fbb1a5ba058e721f333",
+          "release.json": "7e8f5ac5dd5e3e2ae9e871e7cfa56ac087a19e65fc4534c8ccf0fef0331282da"
         }
       }
     ],

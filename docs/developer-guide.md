@@ -79,7 +79,9 @@ bash "$ZON_WS/appliance-release/scripts/prepare-zonapps.sh" \
 The script builds and publishes a newer committed app version, or reuses the
 latest complete release for the configured architecture. Offline mode mirrors
 the assets. The script updates [the release lock](../configs/zonapps.lock.json)
-for review. Set `GITHUB_TOKEN` or `GH_TOKEN` with release permission, Git
+for review. When you prepare a new app ID from the same repository, the new
+pin replaces the earlier ID for the selected architecture unless you configured
+both IDs. Set `GITHUB_TOKEN` or `GH_TOKEN` with release permission, Git
 credentials that can push tags, and the registry variables for your offline build.
 
 ## Run an appliance release
