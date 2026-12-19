@@ -188,6 +188,8 @@ verification:
 # ============================================================================
 
 client_verification:
+  # Optional mini-app browser sessions go in a protected JSON file selected
+  # by APPLIANCE_MINI_APP_SESSIONS_FILE. See docs/api-release-verification.md.
   # Preferred: landns product FQDN. Mac-side DNS is not required when the
   # orchestrator has target_host.alias as user@IPv4 (curl --resolve is applied).
   # Console checks may use this IP URL; product API checks retain public_origin

@@ -11,13 +11,22 @@ import subprocess
 import sys
 from urllib.parse import urlsplit
 
+from verification_results import command_result
+
+SMOKE_APPS = ("water-can", "monthly-fee")
+MINI_APP_DENIAL_CHECKS = {f"mini-app-{app}-{audience}-anonymous-denied" for app in SMOKE_APPS
+                          for audience in ("customer", "provider")}
+MINI_APP_AUTH_CHECKS = {f"mini-app-{app}-{audience}-authorized" for app in SMOKE_APPS
+                       for audience in ("customer", "provider")} | {"mini-app-monthly-fee-provider-scope-denied"}
+MINI_APP_CHECKS = MINI_APP_DENIAL_CHECKS | MINI_APP_AUTH_CHECKS
+
 CHECK_NAMES = {
     "product-inputs", "public-contract", "runtime-revision", "installed-capabilities",
     "installed-base-capability", "console-session",
     "provider-route-isolated", "commerce-auth-required", "operator-providers",
     "console-cannot-act-as-operator", "operator-offerings", "operator-overview",
     "installed-workspace-hosts", "provider-login", "operator-login", "provider-auth-required",
-}
+} | MINI_APP_CHECKS | {"mini-app-inputs"}
 AUTH_CHECKS = {"console-session", "operator-providers", "operator-offerings", "operator-overview", "console-cannot-act-as-operator"}
 FAILURE_MESSAGES = {
     "invalid_inputs": "missing or invalid product verification inputs",
@@ -68,6 +77,36 @@ def source_revision(repo):
     return head
 
 
+def installed_mini_apps(run_dir):
+    # zonctl emits these workload checks from the install receipt, whose
+    # selection comes from the verified signed catalog after profile filtering.
+    # Their presence is independent of whether the public app routes work.
+    verify_path = run_dir / "metadata/verify.json"
+    if not verify_path.is_file():
+        if os.environ.get("APPLIANCE_MINI_APP_SESSIONS_FILE"):
+            raise ValueError("mini-app sessions require the successful target verification run directory")
+        return []
+    try:
+        verify = json.loads(verify_path.read_text())
+        status_code = verify["checks"]["status"]["exitCode"]
+        if verify["failed"] is not False or type(status_code) is not int:
+            raise ValueError
+        status = command_result((run_dir / "logs/status.log").read_text(), "status", status_code)
+        health = status["componentHealth"]
+        if not isinstance(health, list) or not health:
+            raise ValueError
+        selected = []
+        for app in SMOKE_APPS:
+            matches = [c for c in health if c["name"] == f"mini-app-{app}-workload"]
+            if matches:
+                if len(matches) != 1 or matches[0]["healthy"] is not True:
+                    raise ValueError
+                selected.append(app)
+        return selected
+    except (KeyError, OSError, TypeError, ValueError):
+        raise ValueError("invalid signed-catalog selection in target verification evidence") from None
+
+
 def run(code_dir, run_dir, base_url, profile, connect_ip="", insecure=False,
         provider_origin="", operator_origin=""):
     path = run_dir / "metadata/installed-api.json"
@@ -79,6 +118,8 @@ def run(code_dir, run_dir, base_url, profile, connect_ip="", insecure=False,
     try:
         revision = source_revision(code_dir)
         evidence["sourceRevision"] = revision
+        apps = installed_mini_apps(run_dir)
+        evidence["miniApps"] = apps
         contract = code_dir / "services/controlplane-ui/public/api-contract-v1.json"
         expected_digest = hashlib.sha256(contract.read_bytes()).hexdigest()
         # Resolve the module-selected toolchain from local Go cache only. The
@@ -96,6 +137,8 @@ def run(code_dir, run_dir, base_url, profile, connect_ip="", insecure=False,
             command.extend(["--connect-ip", connect_ip])
         if insecure:
             command.append("--insecure")
+        if apps:
+            command.extend(["--mini-apps", ",".join(apps)])
         # Forward only configured audience origins. The product client owns
         # runtime discovery/defaults; this adapter never derives host labels.
         for flag, origin in (("--provider-origin", provider_origin), ("--operator-origin", operator_origin)):
@@ -125,12 +168,17 @@ def run(code_dir, run_dir, base_url, profile, connect_ip="", insecure=False,
             raise ValueError("product client returned an invalid verification report")
         checks = report.get("checks")
         unrun = report.get("unrunChecks", [])
-        if (not isinstance(unrun, list) or any(not isinstance(name, str) or name not in AUTH_CHECKS for name in unrun)
+        if (not isinstance(unrun, list) or any(not isinstance(name, str) or name not in AUTH_CHECKS | MINI_APP_AUTH_CHECKS for name in unrun)
                 or len(set(unrun)) != len(unrun)
                 or any(c["name"] in unrun for c in evidence["checks"])
                 or (os.environ.get("APPLIANCE_ACCESS_TOKEN") and any(name in unrun for name in ("console-session", "console-cannot-act-as-operator")))
                 or (os.environ.get("APPLIANCE_OPERATOR_TOKEN") and any(name in unrun for name in ("operator-providers", "operator-offerings", "operator-overview")))):
             raise ValueError("product client returned invalid unrun-check evidence")
+        selected_checks = {name for name in MINI_APP_CHECKS if any(name.startswith(f"mini-app-{app}-") for app in apps)}
+        reported_checks = [c["name"] for c in evidence["checks"] if c["name"] in MINI_APP_CHECKS]
+        if (len(reported_checks) != len(set(reported_checks))
+                or set(reported_checks) | (set(unrun) & MINI_APP_CHECKS) != selected_checks):
+            raise ValueError("product client returned incomplete signed-catalog mini-app evidence")
         if (report.get("status") != ("warning" if unrun else "passed") or report.get("contractSHA256") != expected_digest
                 or report.get("profile") != profile or not isinstance(checks, list) or not checks
                 or report.get("failureCode") not in (None, "")

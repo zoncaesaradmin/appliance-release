@@ -68,17 +68,68 @@ unrun = ["console-session"] if not os.environ.get("APPLIANCE_ACCESS_TOKEN") else
 if mode == "skip-supplied": unrun = ["console-session"]
 if mode == "skip-public": unrun = ["public-contract"]
 if mode == "duplicate-skip": unrun = ["console-session", "console-session"]
+checks = [] if mode == "empty" else [{"name": "public-contract", "status": 0 if mode == "zero-status" else 200, "ok": mode != "failed-check"}]
+expected_apps = os.environ.get("PRODUCT_EXPECT_MINI_APPS", "")
+assert (expected_apps != "") == ("--mini-apps" in args)
+if expected_apps:
+    assert args[args.index("--mini-apps") + 1] == expected_apps
+    for app in expected_apps.split(","):
+        for audience in ("customer", "provider"):
+            name = f"mini-app-{app}-{audience}"
+            if mode != "skip-app-denial":
+                checks.append({"name": name + "-anonymous-denied", "status": 401, "ok": True})
+            unrun.append(name + "-authorized")
+        if app == "monthly-fee":
+            unrun.append("mini-app-monthly-fee-provider-scope-denied")
 print(json.dumps({"status": "warning" if unrun else "passed", "profile": profile, "unrunChecks": unrun,
     "failureCode": "unexpected_status" if mode == "passed-failure" else "",
     "runtimeCommit": "1111111" if mode == "runtime" else args[args.index("--expected-revision") + 1][:7] if mode == "short" else args[args.index("--expected-revision") + 1],
     "contractSHA256": "mismatch" if mode == "digest" else digest,
-    "checks": [] if mode == "empty" else [{"name": "public-contract", "status": 0 if mode == "zero-status" else 200, "ok": mode != "failed-check"}]}))
+    "checks": checks}))
 ''')
     go.chmod(0o755)
-    return {"ZON_WS": str(root), "PATH": f"{binary_dir}:{os.environ['PATH']}"}
+    return {"ZON_WS": str(root), "PATH": f"{binary_dir}:{os.environ['PATH']}", "APPLIANCE_MINI_APP_SESSIONS_FILE": ""}
 
 
 class InstalledClientTest(unittest.TestCase):
+    def test_signed_catalog_selection_drives_mini_app_evidence(self):
+        for mode in ("selected", "skip-app-denial", "invalid-status", "empty-selection"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                run_dir = root / "run"
+                settings = product_fixture(root, run_dir)
+                (run_dir / "metadata/verify.json").write_text(json.dumps({
+                    "failed": False, "checks": {"status": {"exitCode": 0}},
+                }))
+                (run_dir / "logs").mkdir()
+                components = [{"name": "k3s", "healthy": True}]
+                if mode != "empty-selection":
+                    components.extend({"name": f"mini-app-{app}-workload", "healthy": True}
+                                      for app in ("monthly-fee", "unrelated", "water-can"))
+                status = {"schemaVersion": 1, "command": "status", "status": "succeeded",
+                          "exitCode": 0, "data": {"componentHealth": components}}
+                (run_dir / "logs/status.log").write_text("broken" if mode == "invalid-status" else
+                                                        "SSH preamble\n" + json.dumps(status, indent=2))
+                env = {**os.environ, **settings, "APPLIANCE_ACCESS_TOKEN": "fixture-token", "PRODUCT_FIXTURE_FAILURE": mode,
+                       "PRODUCT_EXPECT_MINI_APPS": "" if mode == "empty-selection" else "water-can,monthly-fee"}
+                result = subprocess.run(["python3", str(SCRIPTS / "installed-api-checks.py"),
+                    "--code-dir", str(root / "appliance-code"), "--run-dir", str(run_dir),
+                    "--base-url", "https://fixture.test", "--expected-profile", "application-core"],
+                    env=env, capture_output=True, text=True, timeout=10)
+                evidence = json.loads((run_dir / "metadata/installed-api.json").read_text())
+                self.assertEqual(result.returncode == 0, mode in ("selected", "empty-selection"), result.stderr)
+                if mode == "selected":
+                    self.assertEqual(evidence["status"], "warning")
+                    self.assertCountEqual(evidence["unrunChecks"], installed.MINI_APP_AUTH_CHECKS)
+                    self.assertEqual(evidence["miniApps"], ["water-can", "monthly-fee"])
+                if mode == "empty-selection":
+                    self.assertEqual(evidence["status"], "passed")
+                    self.assertEqual(evidence["miniApps"], [])
+                if mode == "skip-app-denial":
+                    self.assertIn("incomplete signed-catalog mini-app evidence", result.stderr)
+                if mode == "invalid-status":
+                    self.assertIn("invalid signed-catalog selection", result.stderr)
+
     def test_workspace_evidence_is_bounded_and_origins_exclude_credentials(self):
         for name in ("installed-workspace-hosts", "provider-login", "operator-login", "provider-auth-required"):
             self.assertEqual(len(installed.safe_checks({"checks": [{"name": name, "status": 200, "ok": True}]})), 1)

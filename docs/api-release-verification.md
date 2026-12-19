@@ -169,6 +169,50 @@ Other protocol routes and their authorization policy remain unchanged. No image
 pin, runtime-config, storage, bootstrap creation, install or reset changes are
 needed for this correction.
 
+## Installed Water Can and Monthly Bills smoke
+
+The client selects Water Can and Monthly Bills from the successful target
+verification run. `zonctl status` emits mini-app workload checks from the
+install receipt, which records the selection resolved from the verified signed
+catalog for the installed profile. A release without either app has no probes
+for that app. For a standalone client run, use the same run directory as
+`verify-target.sh`.
+
+For selected apps the client sends customer and provider GET requests through
+ingress and requires HTTP 401 or 403 without a session. Authorized Water Can
+requests check the deployed workspace response. Authorized Monthly Bills
+requests check the customer bills response and the provider or Admin Team
+billing context. The Admin Team check reads the current UTC month. A supplied
+denied scope must return HTTP 403 even with the billing session.
+
+For authorized checks, point `APPLIANCE_MINI_APP_SESSIONS_FILE` at an absolute
+path to a JSON file with mode `0600`, outside the repo. Use existing browser
+session **values**, with the intended HTTPS origin for each. The customer
+session uses `__Host-app_session`. Provider and Admin Team sessions use
+`__Host-provider_session`. The file may contain the following entries.
+
+```json
+{
+  "customer": {"origin": "https://app.example.test", "session": "<customer session value>"},
+  "provider": {"origin": "https://provider.example.test", "session": "<Water Can provider session value>"},
+  "monthlyBills": {
+    "origin": "https://provider.example.test",
+    "session": "<Monthly Bills staff session value>",
+    "zonityId": "<Zonity assigned to this Admin Team member>",
+    "deniedScopeId": "<another Zonity outside that assignment>"
+  }
+}
+```
+
+For a deployment using the existing Internal Provider billing path, supply
+`providerId` in place of `zonityId` and use a provider ID outside that
+session's access for `deniedScopeId`. Omitted sessions or denied scopes appear
+as unrun checks with warning status. Supplied sessions must pass. Browser
+credentials go only to the specified HTTPS workspace host. With direct HTTP
+probes behind a TLS-terminating edge, authorized checks use the configured
+HTTPS endpoint. Reports retain check names and outcomes without cookies,
+scope IDs, or billing response bodies.
+
 ## Local validation
 
 `make verify` in appliance-release includes source fixture repositories, target
