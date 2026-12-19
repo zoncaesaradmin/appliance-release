@@ -4,6 +4,11 @@
 > [operator-account-terminology.md](operator-account-terminology.md). The product
 > has one operator account; references to tenants below are historical planning
 > material and must not be used for new APIs, UI, or installer workflows.
+>
+> For the planned Zonity Admin Team and Service Provider work types, use
+> [the product ADR](https://github.com/zoncaesaradmin/appliance-code/blob/main/docs/adr/0015-zonity-office.md).
+> It defines the shared Provider entry and the exclusive work type for each
+> verified phone.
 
 This document is the terminology contract for the customer and provider sides
 of Zonited. It is a naming and ownership contract only. It does not add

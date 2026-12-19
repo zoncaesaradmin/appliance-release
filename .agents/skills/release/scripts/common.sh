@@ -1196,7 +1196,7 @@ skill_remote_build_root_layout_message() {
 Skill-fixed layout under release_workspace.remote_build_root:
   release/ — appliance-release git checkout (REMOTE_CWD)
   export/ — bundle export output ($RELEASE_WORK_ROOT/export)
-  inputs/ — local staging for scripts/fetch-k3s-inputs.sh
+  workspace/inputs/ — K3s inputs staged by the bundle build
 Packaging mode (build_flow.mode) selects which pull block to read:
   online  — online_image_pull (ONLINE_*) → unified to DEV_* for packaging
   offline — offline_image_pull (DEV_* LAN; no OFFLINE_* family)

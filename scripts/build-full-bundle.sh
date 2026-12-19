@@ -679,8 +679,7 @@ stage_file() {
   exit 1
 }
 
-# Same layout as scripts/fetch-k3s-inputs.sh: files API under k3s/$K3S_VERSION/.
-# Offline only (DEV_* LAN Artifact Server).
+# Offline only: read K3s inputs seeded to the LAN files API by deps/platform-inputs.
 fetch_k3s_inputs_from_files_api() {
   local dest_dir="$1"
   local registry=""

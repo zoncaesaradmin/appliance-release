@@ -6,6 +6,10 @@
 > tenant administration, or `tenant_id` are historical application-domain
 > planning material and must not be used for new appliance APIs, UI, or
 > installer bootstrap steps.
+>
+> [The Zonity Admin Team ADR](https://github.com/zoncaesaradmin/appliance-code/blob/main/docs/adr/0015-zonity-office.md)
+> governs the planned Admin Team and Service Provider work entry, phone
+> enrollment and WhatsApp routing.
 
 This document records the application-level identity and authorization model
 for customer, provider, channel, microzone, zonity, and tenant workflows. It extends the

@@ -309,7 +309,3 @@ from `appliance-release`:
 ```bash
 TARGET_ARCH=amd64 make -C deps/service-build-bases release
 ```
-
-## `fetch-k3s-inputs.sh`
-
-Legacy entrypoint; forwards to `deps/platform-inputs`. Prefer `make -C deps/platform-inputs release`.

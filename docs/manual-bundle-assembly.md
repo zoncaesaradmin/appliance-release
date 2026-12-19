@@ -47,6 +47,12 @@ At minimum, stage these install-ready artifacts somewhere local:
 - installable Helm values file, usually `values.yaml`
 - optional scanner database archive
 
+To prepare K3s inputs for manual assembly, run
+`TARGET_ARCH=amd64 make -C deps/platform-inputs build` from this repository.
+Use the binary and air-gap archive under `deps/platform-inputs/.staging/k3s/`
+as the local paths for the `k3s-binary` and `k3s-images` entries. Use
+`TARGET_ARCH=arm64` for an arm64 bundle.
+
 Important notes:
 
 - the `release-input` chart archive is already bundle-ready

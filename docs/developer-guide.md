@@ -113,13 +113,12 @@ install profile. Production releases use all delivery packs. See
 
 ### Qualify a candidate on a disposable appliance
 
-Use the same loop with a unique candidate bundle version and
-`release.publish_latest_alias: false`. Set `build_flow.mini_app_input_dir`
-to an absolute directory outside the build-host release workspace. It supplies
-the complete app selection, with all three artifacts for each app. After
-installing, run `zonctl verify` and use the installed smoke steps in the
-[Water Can](https://github.com/zoncaesaradmin/zonapp-water-can) and
-[Monthly Bills](https://github.com/zoncaesaradmin/zonapp-monthly-bills) repos.
+1. Set a unique candidate bundle version and `release.publish_latest_alias: false`.
+2. Set `build_flow.mini_app_input_dir` to an absolute path outside the build-host
+   release workspace. Include the OCI archive, OpenAPI contract and release
+   descriptor for every app in the candidate.
+3. Run the release loop against the disposable appliance. After installation,
+   run `zonctl verify` and smoke-test each app.
 
 ## Local verification
 

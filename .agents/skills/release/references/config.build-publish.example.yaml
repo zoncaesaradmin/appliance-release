@@ -76,7 +76,7 @@ release_workspace:
   # Single build-host root. Skill-managed layout under this path:
   #   release/ — appliance-release git checkout (clone/reset each run)
   #   export/ — bundle export output ($RELEASE_WORK_ROOT/export)
-  #   inputs/ — local staging for scripts/fetch-k3s-inputs.sh
+  #   workspace/inputs/ — K3s inputs staged by the bundle build
   remote_build_root: /home/zonsys/appliance-build
   remote_repo_source: https://github.com/zoncaesaradmin/appliance-release.git
   remote_repo_ref: main

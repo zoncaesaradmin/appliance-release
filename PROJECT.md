@@ -34,6 +34,12 @@ reviewed Zonapp builds → locked release staging → appliance-code release-inp
   explicit APIs or isolated modules and own their own rules, data and UI.
 - Console, operator, provider and customer sessions are separate audiences.
   Hostnames select entrypoints but never grant authorization.
+- The planned Zonity Admin Team shares the Provider login and work WhatsApp
+  destination while keeping Admin Team authority scoped to the Zonity. Follow
+  [the product ADR](https://github.com/zoncaesaradmin/appliance-code/blob/main/docs/adr/0015-zonity-office.md)
+  for phone exclusivity, approval policy and shared entry rules. Use
+  [the cutover plan](https://github.com/zoncaesaradmin/appliance-code/blob/main/docs/zonity-office-plan.md)
+  for release dependencies and fresh-install verification.
 
 ## API and UI rules
 

@@ -295,12 +295,12 @@ require_valid_k3s_airgap_images() {
   fi
   if ! zstd -t "${path}" >/dev/null 2>&1; then
     echo "assemble-product-bundle: k3s airgap images file is not a valid zstd archive: ${path}" >&2
-    echo "assemble-product-bundle: re-check K3S_AIRGAP_IMAGES (files API seed: scripts/fetch-k3s-inputs.sh) before rebuilding the bundle" >&2
+    echo "assemble-product-bundle: replace K3S_AIRGAP_IMAGES with the correct archive for ${K3S_VERSION} (${TARGET_ARCH}) before rebuilding the bundle" >&2
     exit 1
   fi
   if ! zstd -dc "${path}" 2>/dev/null | tar -tf - >/dev/null 2>&1; then
     echo "assemble-product-bundle: k3s airgap images file decompresses but is not a valid tar archive: ${path}" >&2
-    echo "assemble-product-bundle: re-check K3S_AIRGAP_IMAGES (files API seed: scripts/fetch-k3s-inputs.sh) before rebuilding the bundle" >&2
+    echo "assemble-product-bundle: replace K3S_AIRGAP_IMAGES with the correct archive for ${K3S_VERSION} (${TARGET_ARCH}) before rebuilding the bundle" >&2
     exit 1
   fi
 }

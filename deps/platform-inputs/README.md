@@ -1,8 +1,7 @@
 # platform-inputs
 
-Seeds K3s binary + airgap images and the Helm linux-${TARGET_ARCH} tarball onto
-the appliance files API (replaces standalone `fetch-k3s-inputs.sh` for new
-seeds). Set `TARGET_ARCH=amd64|arm64` (required; no default).
+Seeds the K3s binary, K3s air-gap image archive, and Helm tarball for
+`TARGET_ARCH` to the appliance files API. Set `TARGET_ARCH` to `amd64` or `arm64`.
 
 Arch-scoped layout (preferred):
 
