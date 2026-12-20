@@ -26,7 +26,7 @@ target commands are streamed over SSH using the protected Hermes-host sudo
 password file; no helper is installed on the target.
 
 Allowlisted services currently include:
-  ui, controlplane, geo-data-api, host-agent, channel-integration, identity, offering-svc,
+  ui, controlplane, geo-data-api, host-agent, channel-integration, identity, offering-svc, provider-svc,
   artifact-server, dns-server, inference-manager,
   open-webui-gateway
 
@@ -150,6 +150,15 @@ service_config() {
       DEPLOY_NAMESPACE=ace-apps
       DEPLOYMENT_NAME=offering-svc
       CONTAINER_NAME=offering-svc
+      ;;
+    provider-svc)
+      SERVICE_KEY=provider-svc
+      SERVICE_DIR=services/provider-svc
+      SERVICE_IMAGE_NAME=appliance-provider-svc
+      RUNTIME_IMAGE_NAME=provider-svc
+      DEPLOY_NAMESPACE=ace-apps
+      DEPLOYMENT_NAME=provider-svc
+      CONTAINER_NAME=provider-svc
       ;;
     artifact-server)
       SERVICE_KEY=artifact-server

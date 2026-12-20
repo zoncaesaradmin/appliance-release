@@ -199,6 +199,20 @@ class ZonappRefreshTest(unittest.TestCase):
         self.assertFalse((self.root / "events").exists())
         self.assertFalse((self.root / "state").exists())
 
+    def test_provider_service_is_accepted_in_an_archive_refresh_batch(self):
+        password = self.root / "target.sudo"
+        password.write_text("fixture\n")
+        password.chmod(0o600)
+        services = "ui,channel-integration,offering-svc,provider-svc"
+        result = subprocess.run(["bash", RUNNER, "image-refresh", "--service", services,
+                                 "--source-ref", "main", "--transport", "archive", "--target", TARGET, "--dry-run"],
+                                env={**self.env, "APPLIANCE_SUDO_PASSWORD_FILE": str(password)},
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"services={services} source=main transport=archive", result.stdout)
+        self.assertIn("service=provider-svc dry-run only", result.stdout)
+        self.assertFalse((self.root / "events").exists())
+
 
 if __name__ == "__main__":
     unittest.main()
