@@ -5,12 +5,12 @@
       {
         "id": "water-can",
         "repository": "zoncaesaradmin/zonapp-water-can",
-        "version": "0.1.13",
-        "commit": "549dc5a920c0a7d4724a8a1f957a76c4d7bb10ed",
+        "version": "0.1.14",
+        "commit": "40a82da0d57e060e11f17a8df10a3eb72fb91e2c",
         "sha256": {
-          "oci.tar": "5e1228c34c8e080158dd3571bc006844b1b3419b37b923a6084a4e4e06a99355",
-          "openapi.json": "3e1d3e8bf13b0e8d75f761ad0d26d1b4d207da5a583b200715d1c7d46a8345fa",
-          "release.json": "69855ec3acfe864372e6dd7d11630c4157200fdef555effbca6d223f2bbac22c"
+          "oci.tar": "1fa46ce1db1f01ad64397baf01c41a5bdf50afe1ec8b0bc77a8aebc20e918129",
+          "openapi.json": "5372ac58b347a502761bbb731a7938c3954be2e8aed9112cb75b7d69333d141a",
+          "release.json": "f68bffb10d4dbcb21fca8ba652ab6a2ac0841c0154fc17bfa7ffc5deb147a5dc"
         }
       },
       {
