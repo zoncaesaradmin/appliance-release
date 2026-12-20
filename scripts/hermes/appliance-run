@@ -18,7 +18,7 @@ usage() {
   cat <<'EOF'
 Usage:
   appliance-run image-refresh --service SERVICE [options]
-  appliance-run zonapp-refresh --app water-can --version VERSION [--target HOST] [--dry-run]
+  appliance-run zonapp-refresh --app ID --version VERSION [--target HOST] [--dry-run]
 
 Build and publish one allowlisted code-backed service on the build host, then
 roll it out by immutable digest to its Kubernetes deployment. All privileged
@@ -44,7 +44,7 @@ Image refresh options:
   --registry HOST    Artifact registry host (registry transport; default: 192.168.1.156)
 
 Zonapp refresh options:
-  --app ID           Published app to refresh (currently water-can)
+  --app ID           Published app to refresh (water-can or bills)
   --version VERSION  Published app version, for example 0.1.7
 
 Shared options:
@@ -337,9 +337,12 @@ parse_args() {
   validate_host "$TARGET_HOST"
   [[ "$TARGET_ARCH" == amd64 || "$TARGET_ARCH" == arm64 ]] || die "APPLIANCE_TARGET_ARCH must be amd64 or arm64"
   if [[ "$COMMAND" == zonapp-refresh ]]; then
-    [[ "$APP_ID" == water-can ]] || die "zonapp-refresh requires --app water-can"
+    case "$APP_ID" in
+      water-can|bills) ;;
+      *) die "zonapp-refresh requires --app water-can or --app bills" ;;
+    esac
     [[ "$APP_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || die "--version must be a published MAJOR.MINOR.PATCH version"
-    APP_RELEASE_URL="https://github.com/zoncaesaradmin/zonapp-water-can/releases/download/v${APP_VERSION}"
+    APP_RELEASE_URL="https://github.com/zoncaesaradmin/zonapp-${APP_ID}/releases/download/v${APP_VERSION}"
     SERVICE_KEY="$APP_ID"
     DEPLOY_NAMESPACE=ace-apps-mini
     DEPLOYMENT_NAME="$APP_ID"

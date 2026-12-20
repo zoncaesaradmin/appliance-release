@@ -23,6 +23,7 @@ import sys
 cmd = Path(sys.argv[0]).name
 args = sys.argv[1:]
 root = Path(os.environ["TEST_ROOT"])
+app = os.environ["TEST_APP"]
 
 def log(event):
     with (root / "events").open("a") as events:
@@ -32,7 +33,7 @@ if cmd == "flock":
     sys.exit(0)
 if cmd == "curl":
     url = args[-1]
-    assert url.startswith("https://github.com/zoncaesaradmin/zonapp-water-can/releases/download/v0.1.7/")
+    assert url.startswith(f"https://github.com/zoncaesaradmin/zonapp-{app}/releases/download/v0.1.7/{app}-amd64.")
     shutil.copyfile(root / url.rsplit("/", 1)[-1], args[args.index("--output") + 1])
     sys.exit(0)
 if cmd == "ssh":
@@ -47,10 +48,10 @@ image = os.environ["TEST_IMAGE"]
 old_image = os.environ["TEST_OLD_IMAGE"]
 if args[:4] == ["ctr", "-n", "k8s.io", "images"]:
     if args[4:] == ["import", "--digests", "-"]:
-        assert sys.stdin.buffer.read() == (root / "water-can-amd64.oci.tar").read_bytes()
+        assert sys.stdin.buffer.read() == (root / f"{app}-amd64.oci.tar").read_bytes()
         log("import")
     elif args[4:] == ["ls"]:
-        print(f"registry.local/mini-app-water-can:bundled manifest {old_image.split('@')[1]}")
+        print(f"registry.local/mini-app-{app}:bundled manifest {old_image.split('@')[1]}")
         print(f"docker.io/library/import-test manifest {image.split('@')[1]}")
     elif args[4:] == ["tag", "--force", "docker.io/library/import-test", image]:
         log("tag " + image)
@@ -59,7 +60,7 @@ if args[:4] == ["ctr", "-n", "k8s.io", "images"]:
     sys.exit(0)
 
 namespace = os.environ.get("TEST_MINI_APPS_NAMESPACE", "ace-apps-mini")
-deployment = os.environ.get("TEST_DEPLOYMENT", "water-can")
+deployment = os.environ.get("TEST_DEPLOYMENT", app)
 assert args[:2] == ["kubectl", "-n"], args
 action, *rest = args[3:]
 if action == "get" and "--ignore-not-found" in rest:
@@ -94,8 +95,9 @@ else:
 """
 
 
-def make_package(root):
-    archive_path = root / "water-can-amd64.oci.tar"
+def make_package(root, app):
+    repository = f"registry.local/mini-app-{app}"
+    archive_path = root / f"{app}-amd64.oci.tar"
     with tarfile.open(archive_path, "w") as archive:
         def put(path, document):
             data = json.dumps(document).encode()
@@ -110,11 +112,11 @@ def make_package(root):
         put("index.json", {"manifests": [{
             "mediaType": "application/vnd.oci.image.manifest.v1+json",
             "digest": digest,
-            "annotations": {"org.opencontainers.image.ref.name": f"{REPOSITORY}:bundled"},
+            "annotations": {"org.opencontainers.image.ref.name": f"{repository}:bundled"},
         }]})
-    image = f"{REPOSITORY}@{digest}"
-    (root / "water-can-amd64.release.json").write_text(json.dumps({
-        "id": "water-can", "version": "0.1.7", "architecture": "amd64",
+    image = f"{repository}@{digest}"
+    (root / f"{app}-amd64.release.json").write_text(json.dumps({
+        "id": app, "version": "0.1.7", "architecture": "amd64",
         "imageReference": image, "archiveSha256": hashlib.sha256(archive_path.read_bytes()).hexdigest(),
     }))
     return image
@@ -125,7 +127,7 @@ class ZonappRefreshTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.image = make_package(self.root)
+        self.image = make_package(self.root, "water-can")
         (self.root / "current-image").write_text(OLD_IMAGE)
         commands = self.root / "bin"
         commands.mkdir()
@@ -135,19 +137,26 @@ class ZonappRefreshTest(unittest.TestCase):
         for name in ("curl", "flock", "ssh", "sudo", "k3s"):
             (commands / name).symlink_to(fake)
         self.env = dict(os.environ, PATH=f"{commands}:{os.environ['PATH']}", TEST_ROOT=str(self.root),
-                        TEST_IMAGE=self.image, TEST_OLD_IMAGE=OLD_IMAGE, APPLIANCE_TARGET_ARCH="amd64",
+                        TEST_APP="water-can", TEST_IMAGE=self.image, TEST_OLD_IMAGE=OLD_IMAGE, APPLIANCE_TARGET_ARCH="amd64",
                         APPLIANCE_AUTOMATION_STATE_DIR=str(self.root / "state"))
 
     def run_refresh(self, *options):
-        return subprocess.run(["bash", RUNNER, "zonapp-refresh", "--app", "water-can", "--version", "0.1.7",
+        return subprocess.run(["bash", RUNNER, "zonapp-refresh", "--app", self.env["TEST_APP"], "--version", "0.1.7",
                                "--target", TARGET, *options], env=self.env, capture_output=True, text=True, timeout=15)
 
     def test_imports_and_refreshes_the_existing_deployment_by_digest(self):
-        result = self.run_refresh()
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        events = (self.root / "events").read_text().splitlines()
-        self.assertEqual([event for event in events if event != "ssh"],
-                         ["import", f"tag {self.image}", f"set app={self.image}", f"rollout {self.image}"])
+        for app in ("water-can", "bills"):
+            with self.subTest(app=app):
+                image = make_package(self.root, app)
+                old_image = f"registry.local/mini-app-{app}@sha256:{'0' * 64}"
+                self.env.update(TEST_APP=app, TEST_IMAGE=image, TEST_OLD_IMAGE=old_image)
+                (self.root / "current-image").write_text(old_image)
+                events = self.root / "events"
+                events.unlink(missing_ok=True)
+                result = self.run_refresh()
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual([event for event in events.read_text().splitlines() if event != "ssh"],
+                                 ["import", f"tag {image}", f"set app={image}", f"rollout {image}"])
 
     def test_restores_previous_image_when_rollout_fails(self):
         self.env["TEST_FAIL_ROLLOUT"] = self.image

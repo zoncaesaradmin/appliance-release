@@ -125,10 +125,11 @@ Before streaming the deployment script, the runner probes non-interactive
 one; passwordless or cached sudo therefore cannot accidentally interpret the
 password as a shell command.
 
-## Refresh a published Water Can package
+## Refresh a published mini-app package
 
-Run on Hermes with the updated runner. Choose an existing Water Can deployment
-and use the SSH destination for the node running it.
+Run on Hermes with the updated runner. The app must already be installed on
+the target. Use `--app water-can` or `--app bills` and the published version of
+that app.
 
 ```bash
 /home/zonsys/.local/bin/appliance-run zonapp-refresh \
@@ -140,10 +141,10 @@ and use the SSH destination for the node running it.
 Hermes downloads the versioned GitHub release descriptor and OCI archive,
 verifies the checksum, architecture and image digest, and streams the archive
 to K3s. The appliance uses the imported digest without pulling from GitHub.
-The runner refreshes the `water-can` deployment in `ace-apps-mini`. It can
-also locate the earlier deployment in `ace-mini-apps` or the prefixed
-`mini-app-water-can` deployment in either legacy namespace. It restores the
-previous image if the rollout fails.
+The runner refreshes the named deployment in `ace-apps-mini`. It can also
+locate that app in `ace-mini-apps` or find a deployment with the `mini-app-`
+prefix in either legacy namespace. It restores the previous image if the
+rollout fails.
 
 The default package architecture is `amd64`. For a published ARM64 package,
 set `APPLIANCE_TARGET_ARCH=arm64`. Add `--dry-run` to print the plan without
