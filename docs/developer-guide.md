@@ -84,6 +84,39 @@ pin replaces the earlier ID for the selected architecture unless you configured
 both IDs. Set `GITHUB_TOKEN` or `GH_TOKEN` with release permission, Git
 credentials that can push tags, and the registry variables for your offline build.
 
+## Publish and refresh one Zonapp
+
+From the workstation, select `water-can` or `bills` and give the SSH destination
+for Hermes and the appliance. The app must already be installed on the target.
+
+```sh
+python3 "$HOME/ws/appliance-release/scripts/update-zonapp.py" \
+  --app water-can --hermes hermes --target ubuntu@example-appliance
+```
+
+The script defaults to `$HOME/ws` and `$HOME/ec2-build-publish.yaml`. It uses
+the architecture and mirror settings from the build/publish config. It creates
+the mini-app selection for the selected checkout and deletes it after use.
+Use the same GitHub token, Git credentials, and registry environment used by
+`prepare-zonapps.sh`.
+
+The script commits any app changes, keeps an unused app version, and increments
+the patch version when new source or a new SDK requires a new release. The
+publisher tests and packages the exact commit, pushes its release tag, and
+updates the selected lock entry. An updated lock is committed locally when it
+started clean. A retry with the same source and kit reuses the published package.
+
+SDK changes under `appliance-code/mini-apps/kit` trigger the kit release workflow.
+It commits SDK changes and a patch bump when needed, refreshes the local kit,
+and commits the Developers page and selected download in `zonity-website`.
+`--refresh-kit` explicitly runs this path, including an app rebuild when needed.
+Website deployment follows its normal branch push workflow.
+
+After publication, the script installs the runner on Hermes and runs
+`zonapp-refresh`. Use `--publish-only` to stop after publication. The live update
+changes the existing deployment image. The signed bundle receipt keeps its
+recorded pin until a signed bundle update.
+
 ## Run an appliance release
 
 **Platform developer.** Keep `appliance-ctl` under `ZON_WS` and review the

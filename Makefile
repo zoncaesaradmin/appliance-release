@@ -144,6 +144,7 @@ verify-help:
 		bash "$$script" --help >/dev/null; \
 	done
 	@bash scripts/hermes/appliance-run --help >/dev/null
+	@python3 scripts/update-zonapp.py --help >/dev/null
 	@for script in $$(find "$(RELEASE_SKILL_SCRIPT_DIR)" -type f -name '*.sh' | LC_ALL=C sort); do \
 		bash "$$script" --help >/dev/null; \
 	done
@@ -166,6 +167,7 @@ verify-json:
 verify-release-artifacts:
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/test-stage-zonapps.py
 	@python3 scripts/test-hermes-appliance-run.py
+	@python3 scripts/test-update-zonapp.py
 	@python3 scripts/test-runtime-packages.py
 	@python3 scripts/test-arch-scoped-build-cache-tags.py
 	@python3 scripts/test-online-build-retry-scope.py
