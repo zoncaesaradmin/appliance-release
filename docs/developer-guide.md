@@ -119,6 +119,12 @@ After publication, the script installs the runner on Hermes and runs
 changes the existing deployment image. The signed bundle receipt keeps its
 recorded pin until a signed bundle update.
 
+Water Can customer pricing and order totals use the appliance's offering service
+and provider and customer workspaces. Ship those platform changes together in
+the appliance bundle. For a component refresh on a test appliance, update
+`offering-svc` before `ui`. Publishing Water Can with `zonapp-refresh` updates
+only the mini-app deployment.
+
 ## Run an appliance release
 
 **Platform developer.** Keep `appliance-ctl` under `ZON_WS` and review the
