@@ -71,7 +71,7 @@ class UpdateZonappTest(unittest.TestCase):
         self.tag(version)
         self.assertEqual(self.revision(rebuild=True), (version, revision))
 
-    def test_sdk_refresh_commits_new_kit_and_only_its_website_assets(self):
+    def test_sdk_refresh_commits_kit_and_leaves_website_changes_in_worktree(self):
         code = self.init_repo("appliance-code")
         source = code / "mini-apps/kit"
         source.mkdir(parents=True)
@@ -91,6 +91,11 @@ class UpdateZonappTest(unittest.TestCase):
         page.write_text("Download Zonapp Kit 1.0.12\n")
         git(website, "add", "-A")
         git(website, "commit", "-m", "Old download")
+        website_head = git(website, "rev-parse", "HEAD")
+        page.write_text(page.read_text() + "Staged website edit\n")
+        git(website, "add", "developers/index.html")
+        website_index = git(website, "write-tree")
+        page.write_text(page.read_text() + "Unstaged website edit\n")
         (website / "unrelated.txt").write_text("Unrelated change")
         (source / "new-sdk.js").write_text("export const enabled = true;\n")
 
@@ -103,7 +108,7 @@ class UpdateZonappTest(unittest.TestCase):
             path = website / "downloads/zonapp-kit/1.0.13/zonapp-kit-v1.tar.gz"
             path.parent.mkdir(parents=True)
             path.write_text("Test archive")
-            page.write_text("Download Zonapp Kit 1.0.13\n")
+            page.write_text(page.read_text().replace("Download Zonapp Kit 1.0.12", "Download Zonapp Kit 1.0.13"))
 
         real_run = subprocess.run
 
@@ -114,8 +119,11 @@ class UpdateZonappTest(unittest.TestCase):
 
         with patch.object(subprocess, "run", side_effect=execute):
             self.assertEqual(workflow["refresh_kit"](self.workspace, False), ("1.0.13", True))
-        self.assertEqual(git(website, "show", "HEAD:developers/index.html"), "Download Zonapp Kit 1.0.13")
-        self.assertEqual(git(website, "status", "--short"), "?? unrelated.txt")
+        self.assertEqual(git(website, "rev-parse", "HEAD"), website_head)
+        self.assertEqual(git(website, "write-tree"), website_index)
+        self.assertEqual(page.read_text(), "Download Zonapp Kit 1.0.13\nStaged website edit\nUnstaged website edit\n")
+        self.assertEqual(git(website, "ls-files", "--others", "--exclude-standard"),
+                         "downloads/zonapp-kit/1.0.13/zonapp-kit-v1.tar.gz\nunrelated.txt")
         self.assertEqual(workflow["refresh_kit"](self.workspace, False), ("1.0.13", False))
 
     def test_publisher_receives_only_the_selected_app_and_exact_commit(self):

@@ -91,12 +91,6 @@ def refresh_kit(workspace, force):
 
     if dirty(code, ".", f":(exclude){KIT_SOURCE}"):
         raise ValueError("release-zonapp-kit.sh requires appliance-code to be clean outside mini-apps/kit")
-    page = "developers/index.html"
-    kit_links = re.compile(r"(?<=/downloads/zonapp-kit/)\d+\.\d+\.\d+|(?<=Download Zonapp Kit )\d+\.\d+\.\d+")
-    committed_page = git(website, "show", f"HEAD:{page}")
-    working_page = (website / page).read_text().strip()
-    if kit_links.sub("VERSION", committed_page) != kit_links.sub("VERSION", working_page):
-        raise ValueError(f"review and commit the unrelated changes in zonity-website/{page} before staging the kit")
 
     version_file = code / KIT_SOURCE / "VERSION"
     version = version_file.read_text().strip()
@@ -120,7 +114,6 @@ def refresh_kit(workspace, force):
     commit(code, f"Release Zonapp Kit {version}", KIT_SOURCE)
     subprocess.run(["bash", ROOT / "scripts/release-zonapp-kit.sh"], check=True,
                    env=dict(os.environ, ZON_WS=str(workspace)))
-    commit(website, f"Stage Zonapp Kit {version}", page, f"downloads/zonapp-kit/{version}")
     return version, installed != installed_kit(workspace)
 
 
@@ -203,7 +196,8 @@ def main():
     parser.add_argument("--build-publish-config", type=Path, default=Path.home() / "ec2-build-publish.yaml")
     parser.add_argument("--hermes", default=os.environ.get("ZON_HERMES_HOST"), help="SSH destination for Hermes")
     parser.add_argument("--target", default=os.environ.get("APPLIANCE_TARGET_HOST"), help="appliance SSH destination as seen from Hermes")
-    parser.add_argument("--refresh-kit", action="store_true", help="stage the SDK and rebuild the app with it")
+    parser.add_argument("--refresh-kit", action="store_true",
+                        help="refresh the local SDK and rebuild the app with it, leaving website edits for manual publication")
     parser.add_argument("--publish-only", action="store_true", help="publish without connecting to Hermes")
     args = parser.parse_args()
     if not args.publish_only and not all(host and SSH_HOST.fullmatch(host) for host in (args.hermes, args.target)):

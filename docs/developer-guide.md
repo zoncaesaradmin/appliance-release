@@ -19,9 +19,10 @@ bash "$ZON_WS/appliance-release/scripts/release-zonapp-kit.sh"
 ```
 
 The script builds and verifies the archive, refreshes `$ZON_WS/zonapp-kit`,
-and stages the Developers page, archive and checksum in `zonity-website`.
-Review and push the website changes to `main` to publish through the normal
-website deployment. The refreshed local kit is available immediately.
+and updates the Developers page, archive and checksum in the `zonity-website`
+working tree. The refreshed kit is available immediately for local builds.
+When you’re ready to publish the download, review and commit the page, archive
+and checksum together, then push to `main` for the normal website deployment.
 
 ## Develop a Zonapp locally
 
@@ -108,9 +109,10 @@ started clean. A retry with the same source and kit reuses the published package
 
 SDK changes under `appliance-code/mini-apps/kit` trigger the kit release workflow.
 It commits SDK changes and a patch bump when needed, refreshes the local kit,
-and commits the Developers page and selected download in `zonity-website`.
-`--refresh-kit` explicitly runs this path, including an app rebuild when needed.
-Website deployment follows its normal branch push workflow.
+and leaves the Developers page, archive and checksum as local changes in
+`zonity-website`. `--refresh-kit` explicitly runs this path, including an app
+rebuild when needed. You can publish the app using the local kit and commit
+and push the website changes separately when you’re ready.
 
 After publication, the script installs the runner on Hermes and runs
 `zonapp-refresh`. Use `--publish-only` to stop after publication. The live update
