@@ -22,10 +22,201 @@ Restoring saved configuration is an explicit operator choice.
 This plan extends the PostgreSQL/deployment-profile plan. Its M5 recovery work
 is incomplete until this document's contracts and gates are met.
 
+## Modular backup and restore design
+
+Support three operator restore scopes: **Configuration only**, **Geo zones
+only**, and **Full recovery**. The default backup captures every applicable
+component in the selected deployment or explicitly configured group of
+deployments. From that checkpoint, the operator can later choose the restore
+scope and destination. A recovery request selects an existing backup and can
+run independently of the original backup job or release run. The choices
+below are implementation targets.
+
+### What the operator can recover
+
+| Case | Capture and restore scope | Current implementation and remaining work |
+| --- | --- | --- |
+| **Configuration only** | Restore portable platform desired state from a standalone backup or the configuration component of a full backup. Bootstrap a fresh appliance or explicitly replace the supported settings on an installed appliance. Preserve its target identity, credentials, application records, and Geo data. | The CLI and console already support portable configuration archives. `zonctl` has an install-time `restore-config` mode. Wiring it through the release installer, defining complete API-managed configuration coverage, and qualifying target portability remain implementation work. |
+| **Geo zones only** | Restore an operator account's owned zones by stable ID from a standalone Geo backup or the same checkpoint as a full backup. Preserve membership, provider, and offering records. Preview affected zones and check references before replacement. | The Geo workspace already creates, lists, and loads account-scoped GeoJSON snapshots. Keep its domain format and transactional load. Move its operator workflow onto the common backup API with a reference-aware preview. |
+| **Full recovery** | Restore the applicable components for the selected deployment or group using compatible signed releases, including database-backed settings where applicable. Restore dependent databases and blobs together. A full backup also includes portable configuration for participating services that own it and portable Geo snapshots for each in-scope operator account where Geo data is hosted. | The recovery-backed clean reinstall already uses PostgreSQL and blob artifacts. Qualify the complete checkpoint and independent full restore across the supported deployment layouts. Refuse to publish a full backup if an expected component is missing. |
+
+Application data is restored through **Full recovery**. Keep separate dumps for
+`controlplane`, `geodata`, `provider`, and `offering` as applicable, plus the
+declared blob data. They are separately verified and reported but restored as a
+group. Defer data-only restore that preserves the destination's settings. A raw
+`controlplane` dump includes both settings and application data. The current
+`--recovery-data-only` flag is a legacy capture option for database and blob
+artifacts, rather than an operator restore scope.
+
+### Deployment inventory and backup boundaries
+
+Resolve the expected components from the selected deployments' declared
+capabilities, service roles, data ownership, and configured backup participants.
+Keep logical component IDs and their owning deployment in the manifest, with
+source IDs for provenance and explicit destination mappings at restore. An
+appliance's ability to fetch Geo data establishes a service dependency. Backup
+and restore of that data require a separately authorized participant at the
+deployment that owns it.
+
+| Deployment layout | What Full backs up | Restore behavior |
+| --- | --- | --- |
+| Platform and Geo together | Platform configuration and data, the Geo store and portable Geo snapshots, and applicable blob components. | Recover the whole deployment, or select its configuration or Geo snapshots. |
+| Geo-only deployment | The Geo store and portable snapshots for its in-scope accounts, plus any other components the Geo deployment owns. The manifest marks platform application databases and any other absent roles as inapplicable. | Restore the Geo deployment independently. **Geo zones only** applies the selected account snapshot. **Full recovery** can recover the Geo store and the other declared components of that deployment without provisioning platform services. |
+| Platform without a Geo role or dependency | The platform's applicable components. Geo is inapplicable. | Recover the platform without requiring a Geo artifact or service. |
+| Platform consuming Geo hosted separately | A backup of the platform alone captures its owned components and records the external Geo dependency. A full backup of an explicitly configured group includes the platform and the authorized Geo host's artifacts under the same checkpoint. The Geo host can also take its own full backup independently. | Show which deployment owns each artifact, map it to a compatible destination, and validate any retained Geo endpoint before resuming dependent services. A platform-only restore preserves the external Geo deployment. A grouped restore brings up the restored Geo service before platform consumers resume. |
+
+Distinguish **inapplicable** (role absent), **captured** (verified artifact,
+including a valid empty snapshot or database), **external dependency** (owned
+outside the selected backup group), and **failed** (expected capture missing,
+inaccessible, or unverified). Determine which components are expected before
+capture. A failed participant cannot be reclassified as absent or external.
+A deployment with no applicable data can report an inspected empty inventory.
+Full backup must never imply that data owned outside its selected boundary was
+captured. For a coordinated group, hold a consistent capture window across
+the relevant writers and verify each participant's artifacts before publishing
+the checkpoint as complete. A remote service read alone cannot establish that
+the service's database or portable snapshots were captured in that checkpoint.
+
+### Portable, API-managed configuration
+
+Configuration-only backup and restore is a first-class workflow. Export the
+declarative platform settings managed through supported configuration APIs as
+a versioned desired-state document. API mutations that manage application
+records or trigger operations remain in their own domains. Inventory each
+configuration resource by owning API, export coverage, validation and apply
+order, and any dependencies. The current archive covers custom profiles and
+activation, desired DNS records, and signed metadata identity. Review remaining
+API-managed settings explicitly so the preview can show the actual coverage.
+
+Use the same domain validation and reconciliation as ordinary API changes.
+The portable configuration component can be extracted and applied on its own
+with the operator-held archive key. Its compatibility is based on configuration
+schema, supported capabilities, and signed dependencies. It has no source-node
+binding or dependency on the source appliance's database, Geo snapshots, or
+backup service. Validate portable references on the destination. Obtain values
+that describe the destination, such as node addresses, local storage paths,
+credentials, and TLS identity, from its deployment inputs. Show any required
+bindings or incompatible settings in preflight. Qualify this behavior even
+when the source appliance is unavailable.
+
+### How a checkpoint is stored and inspected
+
+- The top-level manifest records the checkpoint ID, capture window, selected
+  deployment or group, capabilities, compatibility, and storage target. It
+  lists each expected component, its owning deployment, capture disposition,
+  format/schema version, size, checksum, and dependency links. For captured
+  components, retain an immutable locator reachable for authorized recovery
+  independently of the source workload. Publish the authenticated manifest
+  after all required artifacts verify. Keep incomplete attempts visible in
+  job history with the exact failed component and stage.
+- Capture the portable configuration and Geo artifacts in the same coordinated
+  write pause as the database and blob components. Record the Geo account
+  inventory and retain the snapshots with the checkpoint. The Geo database
+  dump supplies **Full recovery**, and the portable Geo snapshots supply
+  **Geo zones only**. Full restore applies the Geo database dump once, on its
+  mapped destination. A full backup that includes a Geo host fails if the
+  required portable snapshots are missing.
+- Use the backend configured at deployment for backup creation, listing, and
+  restore lookup. Select protected disk storage when S3 is disabled. When S3
+  is enabled, report missing data or backend failure and leave the operation
+  failed. Use the same recovery format on both targets. Resolve requested
+  paths under the configured root or S3 prefix, and keep an off-node copy of
+  local backups if they must survive node loss.
+- Completion is tracked per component through capture, verification, storage,
+  and restore. Report missing prerequisites, incompatibility, or interruption
+  by component. A restore is offered only when all artifacts required by the
+  selected scope are present and verified. A required component failure blocks
+  publication of the requested recovery set as complete.
+
+### Common backup API
+
+Extend the existing `/api/v1/system-backups` model to create, list, and inspect
+backups, preview and start a restore, and report operation and component status
+for the three scopes. Console Backup & Restore, the Geo workspace, and the CLI
+use the same inventory and operation semantics. Store job state outside the
+databases being restored. Keep `zonctl` usable for local and install-time
+recovery when the API is unavailable.
+
+Reuse the existing configuration archive and Geo snapshot serializers and
+restore handlers behind this model. Geo requests keep `geo.read` and `geo.write`
+and the signed-in operator's account scope. The inventory presents only the
+Geo artifacts a Geo caller can access, even when the artifacts belong to a
+full checkpoint. Configuration and full recovery retain their appliance
+permissions. Shared lifecycle code dispatches to versioned, component-owned
+capture, verify, and restore behavior with explicit dependencies. Adding a
+future component requires defining its scope and dependencies before it can be
+offered for restore.
+
+Keep the existing Geo list, export, and load routes as compatibility adapters
+while updating the Geo workspace and contract clients. Preserve access to
+existing snapshot IDs and their configured storage locations. Qualify those
+reads and loads before retiring legacy routes. Publish new snapshots through
+the common model without creating a second copy for compatibility. Update the
+domain OpenAPI sources, generated clients, authorization tests, and operator
+documentation together when implementing the change.
+
+### Operator controls and recovery gates
+
+1. **Back up.** Default to all applicable components in the selected deployment
+   or configured group. Display the expected inventory, external dependencies,
+   and authorized Geo scopes before capture. Keep standalone configuration and
+   Geo capture available through the same API.
+2. **Inspect and restore.** Select a backup ID or a path within the configured
+   backend. List the available restore scopes, exact components selected,
+   dependencies, compatibility, and what will be replaced. Let the operator
+   select an offered scope and map it to the destination deployment. Apply
+   component authorization and bind explicit confirmation to the verified
+   artifacts, destinations, and scope. A restore that affects another
+   deployment requires separate authorization for that destination.
+3. **Apply the selected scope.** Configuration-only restore uses the existing
+   desired-state revision and reconciliation path. Geo-only restore checks zone
+   references and uses the Geo transaction. Check applicable retained
+   dependencies, including remote applications declared as Geo consumers.
+   Block a zone removal that would leave a reference unresolved or whose
+   required reference check cannot be completed.
+4. **Run full recovery.** Verify every required component and the target's
+   signed release before changing state. Prepare infrastructure with writers
+   stopped. Restore the complete database group and matching blob data while
+   services remain unavailable. Reapply target database access rules and
+   validate ownership and database-to-blob references. Validate remote
+   dependencies and start and reconcile restored services in dependency order.
+   The portable configuration and Geo components remain available for their
+   selective restores. Record results per component and keep affected services
+   out of service until a retry or rollback completes.
+
+### Implementation order and qualification
+
+1. Inventory API-managed configuration and qualify portable export and replay
+   first. On disposable signed single-node appliances, restore to a different
+   target with the source unavailable and explicitly replace settings on an
+   installed target. Compare application data and Geo state before and after.
+2. Add the shared inventory, operation status, storage selection, and scope
+   checks. Migrate the Geo workspace and exercise existing snapshot IDs.
+   Prove snapshot restore with stable IDs, a referenced zone that would be
+   removed, and a second operator account whose data remains intact.
+3. Qualify full backup and independent full recovery from a retained set with
+   the source unavailable. Use that same ID to prove configuration-only and
+   Geo-only restore. Verify member and provider sign-ins, existing onboarding
+   state, blob references, and service-role isolation. The local PostGIS round
+   trip preserved identities and access but showed that restore reopened
+   `CONNECT` on the platform database for the Geo role. Keep the role access
+   check as a release gate.
+4. Exercise disk and S3 with corrupt and incomplete artifacts, access
+   failures, and interrupted capture or restore. Verify that status identifies
+   the failed component and partially restored state stays out of service.
+5. Qualify the same API and manifest on Geo-only, co-located platform and Geo,
+   platform without Geo, and split platform/Geo deployments. Prove a full
+   Geo-only backup and independent restore, an empty Geo snapshot, and a
+   grouped checkpoint that can restore Geo alone. Verify that an unreachable
+   or unauthorized required participant fails capture, that platform-only
+   recovery leaves external Geo in place, and that grouped restore validates
+   the Geo dependency before platform traffic resumes.
+
 ## Review baseline (2026-10-21)
 
-The following is the exact starting point for this execution plan. It prevents
-us from describing an internal building block as a finished backup feature.
+The following records the starting point of the original execution plan. The
+modular design review above describes the later implementation findings and
+proposed operator controls.
 
 | Area | What exists now | What it does **not** provide yet |
 | --- | --- | --- |
@@ -39,7 +230,7 @@ us from describing an internal building block as a finished backup feature.
 The first implementation rule is therefore: **do not remove the current
 fail-closed guards until their replacement passes the associated exit gate.**
 
-## Findings that require correction before recovery is claimed
+## Historical findings at the original review baseline
 
 | Finding | Current behavior | Required correction |
 | --- | --- | --- |
@@ -87,13 +278,14 @@ The existing S3-compatible blob service is appropriate for objects, but its
 local appliance instance shares the appliance failure domain. It is not an
 off-appliance backup merely because it is object storage.
 
-## Recovery classes and inclusion policy
+## Configuration archive boundaries
 
-| Class | Purpose | Includes | Explicitly excludes by default |
-| --- | --- | --- | --- |
-| Configuration archive | Replay desired appliance behavior on a fresh target. | Custom profiles and activation, DNS desired records, builder catalog, application definitions/desired state, approved configuration revisions, metadata bundle identity, and resolved compatibility metadata. | Password hashes, API/session/reset tokens, audit history, jobs/builds/operations, observed state, K3s credentials, database DSN, target host identity, and general user/blob content. |
-| Security/identity extension | Deliberately preserve identity/security state when policy allows it. | Named, reviewed identity data and required key references. | Secrets in plaintext, unless the recovery set uses the dedicated encrypted secret-material path. |
-| Recovery set | Recover a failed appliance or cluster under a separate destructive workflow. | Consistent PostgreSQL logical backup, configuration archive, metadata bundles, resolved deployment values, required keys/certificates, selected blob data, K3s recovery material, and node-local assets explicitly labelled by node. | Anything not declared in the manifest. |
+The portable archive follows the configuration scope in the modular design
+review. Password hashes, API/session/reset tokens, audit history, operations,
+K3s credentials, database DSNs, target identity, and application/blob content
+are outside that archive. Review proposed additions such as builder catalogs
+and application definitions against the configuration schema and migration
+contract before exposing them as restorable configuration.
 
 Licensing and custom identity policy need an explicit product decision before
 implementation. The default configuration archive should carry a license
@@ -157,8 +349,10 @@ payloads. The manifest contains no secret values.
 Required manifest fields:
 
 - archive format and semantic schema version;
-- archive ID, creation time, producer version, platform/release compatibility
-  range, deployment-profile schema/version, and PostgreSQL migration level;
+- archive ID, creation time, and producer version;
+- supported configuration schemas, capabilities, and signed dependencies for
+  portable configuration, plus release, profile, and PostgreSQL compatibility
+  for full recovery;
 - configuration revision ID and canonical payload digest;
 - metadata bundle version/digest/signature requirements;
 - declared component inventory, per-object checksums, encryption/authentication
@@ -173,12 +367,9 @@ make a network URI mandatory at installation time.
 ### Backup target interface
 
 Define one target interface with operations to write, enumerate, verify, and
-read immutable archive objects. Initial adapters:
-
-1. local staging/export path for disconnected operator transfer;
-2. the appliance blob service as a convenience/cache target only;
-3. external S3-compatible object storage as the recommended resilient target;
-4. a cloud object-store adapter, if required, behind the same interface.
+read immutable archive objects. The initial adapters are protected local disk
+and S3-compatible object storage. Select one target at deployment. Additional
+providers can implement the same interface.
 
 Every target must use a dedicated backup prefix/bucket and credentials distinct
 from ordinary file/video content. The local appliance blob target alone must
@@ -187,11 +378,11 @@ policy.
 
 ### PostgreSQL recovery
 
-Create a dedicated recovery-set coordinator. For local PostgreSQL it runs a
-consistent, pinned PostgreSQL logical backup such as `pg_dump` in custom or
-directory format, verifies it in an isolated disposable PostgreSQL target,
-and records the result before declaring success. It must not copy
-`PGDATA` while PostgreSQL is live.
+Use `zonctl` as the recovery-set coordinator. For local PostgreSQL it uses
+pinned `pg_dump` tooling, verifies logical dumps in an isolated disposable
+PostgreSQL target, and records the outcome before declaring success. The
+full recovery manifest identifies each expected database and the coupled
+components. PostgreSQL recovery uses those verified logical dumps.
 
 Cloud-managed PostgreSQL needs a provider adapter that can either create a
 portable logical export with the same compatibility contract or identify a
@@ -210,25 +401,25 @@ contract names; final CLI spelling follows the public CLI review.
 | --- | --- | --- |
 | `fresh` (default) | Destination database/storage is empty or explicitly reset. | Apply signed defaults, create target-local identity and secrets, initialize an empty configuration revision. |
 | `restore-config` | Fresh destination; supplied configuration archive verifies and is compatible. | Initialize platform, import desired configuration, reconcile it, and retain target-local identity/secrets. |
-| `restore-recovery-set` | Clean target and separate destructive confirmation; recovery set fully verifies. | Restore declared database/data/key components according to the recovery manifest, then validate and reconcile. |
+| `restore-recovery-set` | Clean target, explicit restore confirmation, compatible signed release, and a verified recovery set. | Restore the declared database and blob group, verify the target access policy and references, then start and reconcile the appliance. |
 | `adopt` | Existing PostgreSQL state proves appliance ownership and compatibility. | Retain existing state after validation; no archive is implicitly imported. |
 
 If the database or its local storage is non-empty, installation stops before
-mutation unless the operator selects `adopt`, `restore-config`, or an explicit
-reset/recovery path. `fresh` must never overwrite it silently.
+mutation unless a supported adoption or explicit reset/recovery path applies.
+Configuration bootstrap requires a clean target. The running-appliance
+configuration API handles explicit replacement of supported settings.
 
 An interrupted import remains recoverable: the destination stays in a
 recorded restoring state, the control plane does not serve partially applied
 configuration, and rerun either resumes safely or rolls back to the
 pre-import clean state. No import can merge unknown pre-existing state.
 
-## Ordered execution plan
+## Original implementation roadmap
 
 ### Implementation snapshot and remaining execution order
 
-The following order is the working checklist. It separates changes already
-made from the changes still required, so a completed primitive is not mistaken
-for a complete recovery promise.
+The checklist records the original PostgreSQL and recovery work. The modular
+design above defines the current implementation order and restore scopes.
 
 1. **Preserve the archive contract (implemented; verify on every change).**
    Keep the versioned manifest/payload digest contract shared by
@@ -256,11 +447,11 @@ for a complete recovery promise.
    convenience target but must be labelled same-appliance; an external S3
    target is the resilient option. Cloud object storage is another adapter,
    not a different archive/API model.
-5. **Build the distinct recovery-set feature.** Use a pinned `pg_dump`/
-   restore workflow and isolated verification; add explicitly selected blob,
-   metadata, values, certificates, and node-local inputs to a signed manifest.
-   Do not copy live `PGDATA`, and do not change the existing fail-closed legacy
-   backup behavior until this gate passes.
+5. **Build the recovery-set feature.** The pinned database export, isolated
+   restore verification, and blob capture exist today. The modular design
+   adds an authenticated component inventory and portable configuration and
+   Geo artifacts to the full checkpoint. Keep verification gates for legacy
+   recovery sets.
 6. **Finish PostgreSQL-native schema lifecycle and qualify.** Move remaining
    translated migration definitions to PostgreSQL-native form, retain advisory
    locking and schema-version refusal, then run the full cross-repository
@@ -338,10 +529,11 @@ an install-time internet dependency.
 
 - Add PostgreSQL logical dump/restore tooling as a signed, pinned product
   capability and validate restore in an isolated target.
-- Capture metadata bundles, resolved deployment values, selected blob objects,
-  K3s recovery material, and explicitly scoped node-local assets.
-- Implement recovery-set restore sequencing, key/certificate policy, and
-  integrity/compatibility gates.
+- Capture portable configuration, portable Geo snapshots for Geo-enabled
+  profiles, separate database dumps, and declared blob objects in the full
+  checkpoint. Record signed and target-local prerequisites separately.
+- Implement the full restore sequence and component-level compatibility,
+  verification, and failure reporting.
 
 **Exit gate:** clean-node recovery is demonstrated without copying a live
 database directory or assuming all storage is on the control-plane node.
@@ -374,24 +566,33 @@ run succeeds with public egress denied.
 
 | Repository | Responsibilities |
 | --- | --- |
-| `appliance-code` | Native PostgreSQL storage/migrations; configuration aggregate and revisions; archive validation/export/import API; reconciler; recovery hooks; chart support for backup jobs/tools. |
+| `appliance-code` | Native PostgreSQL storage and migrations, configuration aggregate and revisions, common backup API with scope authorization, Geo and console clients, archive validation and reconciliation, recovery hooks, and chart support for backup tooling. |
 | `appliance-ctl` | Fail-closed current backup behavior; archive/recovery orchestration; bootstrap modes; staging; evidence; target and ownership checks; factory-reset/upgrade integration. |
 | `appliance-release` | Signed artifacts required by recovery tooling; release-input/bundle validation; offline dependency seed/remap; cross-repository contract and air-gap tests. |
 
-## Accepted v1 recovery-set policy
+## Current recovery-set format and transition
 
 A recovery set is deliberately not a synonym for a Kubernetes or host-path
-snapshot. Its declared, portable contents are:
+snapshot. The installed format has these components:
 
-- a PostgreSQL custom-format logical dump, produced inside the database pod
-  and accepted only after a disposable, pinned-image PostgreSQL instance has
-  restored it successfully;
-- an authenticated/encrypted desired-configuration archive;
+- PostgreSQL custom-format logical dumps, bundled into one database artifact,
+  produced inside the database pod and accepted only after a disposable,
+  pinned-image PostgreSQL instance has restored them successfully;
+- an authenticated/encrypted desired-configuration archive when the requested
+  backup includes it;
+- the local blob-storage archive;
 - the local installed-state receipt and a scope declaration, both checksummed.
 
-The archive encryption key is operator-held and must be preserved through an
-independent protected mechanism. It is never copied beside the ciphertext,
-written into a manifest, or placed in a command line. Recovery-set creation
+Read legacy recovery sets according to their declared inventory. A legacy set
+can supply a configuration-only restore if it contains a portable configuration
+archive. Geo-only restore requires a portable Geo snapshot. New full backups
+carry the portable components applicable to their participating deployments.
+Never synthesize a missing selective-restore component from a legacy database
+dump during restore.
+
+The portable configuration archive key is operator-held and must be preserved
+through an independent protected mechanism. It is kept separately from the
+ciphertext, manifest, and command line. Recovery-set creation
 requires an empty operator-selected destination; the appliance state directory
 is not an acceptable sole recovery location because factory reset removes it.
 
@@ -403,19 +604,17 @@ The S3 credentials remain a protected runtime secret and must be separate from
 ordinary application-object credentials in production cloud profiles.
 
 For local PostgreSQL, `install --bootstrap-mode restore-recovery-set` verifies
-every member and the archive key before target mutation, requires the recovery
-set's platform and pinned PostgreSQL image to match the signed bundle, starts
-only infrastructure first, restores the dump before the control-plane release,
-then starts the control plane. The recovery archive is re-authenticated as a
-separate integrity and key-possession gate; its desired configuration is
-already represented by the restored database and is not re-imported over it.
+every member and checks that the recovery set's platform version and pinned
+PostgreSQL image match the signed bundle before target mutation. If the set
+includes a configuration archive, the installer authenticates it with the
+supplied key at preflight. It starts infrastructure first, restores the
+database artifact, and then starts the control plane with the desired
+configuration already present in the restored database.
 
-Workspaces, build caches, inference models, and generic blob/data-pipeline
-objects are excluded from v1. They are neither universally control-plane data
-nor safely portable without an explicit object-selection contract. A future
-recovery-set version may add selected blob objects and a separately encrypted
-key/certificate envelope only when each component has a declared ownership,
-rotation, and target-identity policy. It must not silently expand this set.
+Workspaces, build caches, inference models, and objects outside the declared
+local blob store are outside the current recovery scope. Additional objects
+need an ownership and selection contract. A future encrypted key/certificate
+component needs an explicit ownership, rotation, and target-identity policy.
 
 ## Required scenario matrix
 
@@ -426,6 +625,10 @@ rotation, and target-identity policy. It must not silently expand this set.
 - the same archive imports into a cloud-managed PostgreSQL deployment through
   the same API contract;
 - full recovery set restores a failed appliance from a clean target;
+- the same full checkpoint offers independently authorized configuration-only
+  and account-scoped Geo restores, with per-component provenance and status;
+- Geo-only, platform without Geo, and split deployments each use the declared
+  inventory and distinguish an unavailable participant from an absent role;
 - corrupted, unsigned/unauthenticated, incompatible, incomplete, or replayed
   archives fail before destination mutation;
 - interrupted export, import, and restore recover deterministically;
