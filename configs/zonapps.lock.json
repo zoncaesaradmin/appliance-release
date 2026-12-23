@@ -16,12 +16,12 @@
       {
         "id": "bills",
         "repository": "zoncaesaradmin/zonapp-bills",
-        "version": "0.1.14",
-        "commit": "7555fad9cbee9006d64546dd2ee50ce94e6b82f5",
+        "version": "0.1.15",
+        "commit": "fdf61828f7348dd78d0fba4885cbba9bf750ef2e",
         "sha256": {
-          "oci.tar": "01b423ed17fe511c531aea80eef82c7fa636fc6388a500822cb1ede3a570f60c",
-          "openapi.json": "84f2e561a0f993fb7ae01cefd31106993b26162f828914a4334f777a568c4c1f",
-          "release.json": "3627eb40ca1e1add771272791191859c47d6681e7e40c1132e215dcb5a72a532"
+          "oci.tar": "3f11032ddab4df3f5ff375987a84c26fe803bdd13a45d0a2b917d30914d7756f",
+          "openapi.json": "57d888a32047282492f6fc95a13c77312261230a9b206735de2ce729f54422ad",
+          "release.json": "5a4d9cc13d86cd7ebb6ac9f137042a414a953385c16c5845c7c8571921aba66f"
         }
       }
     ],
