@@ -30,8 +30,8 @@ components:
     depends_on: []
 
   - id: ui-image
-    owner: appliance-code
-    recipe: make package-ui-image-archive
+    owner: appliance-ui
+    recipe: make image && make export-image
     outputs:
       - release_input: artifacts.uiImage
     depends_on: []

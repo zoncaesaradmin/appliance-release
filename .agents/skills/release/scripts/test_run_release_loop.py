@@ -216,7 +216,7 @@ def test_four_repo_commits_and_pinned_source_transfer() -> None:
                 (repo / "Makefile").write_text("clean:\n\t@true\n")
             (repo / "tracked").write_text("initial\n")
             if name == "appliance-code":
-                contract = repo / "services/controlplane-ui/public/api-contract-v1.json"
+                contract = repo / "docs/openapi/public/api-contract-v1.json"
                 contract.parent.mkdir(parents=True)
                 contract.write_text("{}\n")
             elif name == "appliance-ui":

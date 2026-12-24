@@ -18,7 +18,7 @@ spec.loader.exec_module(installed)
 def product_fixture(root, run_dir):
     repo = root / "appliance-code"
     (repo / "e2etests").mkdir(parents=True)
-    contract = repo / "services/controlplane-ui/public/api-contract-v1.json"
+    contract = repo / "docs/openapi/public/api-contract-v1.json"
     contract.parent.mkdir(parents=True)
     contract.write_text('{"openapi":"3.1.0"}\n')
     def git(*args):
@@ -93,31 +93,39 @@ print(json.dumps({"status": "warning" if unrun else "passed", "profile": profile
 
 class InstalledClientTest(unittest.TestCase):
     def test_pinned_build_uses_its_client_and_contract_instead_of_local_main(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            run_dir = root / "run"
-            settings = product_fixture(root, run_dir)
-            repo = root / "appliance-code"
-            marker = repo / "e2etests/.gitkeep"
-            marker.touch()
-            git = ["git", "-C", str(repo)]
-            subprocess.run(git + ["add", "e2etests/.gitkeep"], check=True, capture_output=True)
-            subprocess.run(git + ["commit", "-m", "Retain client directory"], check=True, capture_output=True)
-            pin = subprocess.check_output(git + ["rev-parse", "HEAD"], text=True).strip()
-            contract = repo / "services/controlplane-ui/public/api-contract-v1.json"
-            pinned_digest = hashlib.sha256(contract.read_bytes()).hexdigest()
-            contract.write_text('{"openapi":"different"}\n')
-            (run_dir / "metadata/build-publish.json").write_text(json.dumps({"platformRevision": pin}))
-            result = subprocess.run([
-                "python3", str(SCRIPTS / "installed-api-checks.py"),
-                "--code-dir", str(repo), "--run-dir", str(run_dir),
-                "--base-url", "https://fixture.test", "--expected-profile", "core",
-            ], env={**os.environ, **settings}, capture_output=True, text=True, timeout=20)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            evidence = json.loads((run_dir / "metadata/installed-api.json").read_text())
-            self.assertEqual(evidence["sourceRevision"], pin)
-            self.assertEqual(evidence["contractSHA256"], pinned_digest)
-            self.assertEqual(contract.read_text(), '{"openapi":"different"}\n')
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                run_dir = root / "run"
+                settings = product_fixture(root, run_dir)
+                repo = root / "appliance-code"
+                marker = repo / "e2etests/.gitkeep"
+                marker.touch()
+                git = ["git", "-C", str(repo)]
+                subprocess.run(git + ["add", "e2etests/.gitkeep"], check=True, capture_output=True)
+                subprocess.run(git + ["commit", "-m", "Retain client directory"], check=True, capture_output=True)
+                pin = subprocess.check_output(git + ["rev-parse", "HEAD"], text=True).strip()
+                contract = repo / "docs/openapi/public/api-contract-v1.json"
+                if legacy:
+                    historical = repo / "services/controlplane-ui/public/api-contract-v1.json"
+                    historical.parent.mkdir(parents=True)
+                    subprocess.run(git + ["mv", str(contract), str(historical)], check=True, capture_output=True)
+                    subprocess.run(git + ["commit", "-m", "Historical fixture"], check=True, capture_output=True)
+                    pin = subprocess.check_output(git + ["rev-parse", "HEAD"], text=True).strip()
+                    contract = historical
+                pinned_digest = hashlib.sha256(contract.read_bytes()).hexdigest()
+                contract.write_text('{"openapi":"different"}\n')
+                (run_dir / "metadata/build-publish.json").write_text(json.dumps({"platformRevision": pin}))
+                result = subprocess.run([
+                    "python3", str(SCRIPTS / "installed-api-checks.py"),
+                    "--code-dir", str(repo), "--run-dir", str(run_dir),
+                    "--base-url", "https://fixture.test", "--expected-profile", "core",
+                ], env={**os.environ, **settings}, capture_output=True, text=True, timeout=20)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                evidence = json.loads((run_dir / "metadata/installed-api.json").read_text())
+                self.assertEqual(evidence["sourceRevision"], pin)
+                self.assertEqual(evidence["contractSHA256"], pinned_digest)
+                self.assertEqual(contract.read_text(), '{"openapi":"different"}\n')
 
     def test_signed_catalog_selection_drives_mini_app_evidence(self):
         for mode in ("selected", "skip-app-denial", "invalid-status", "empty-selection"):

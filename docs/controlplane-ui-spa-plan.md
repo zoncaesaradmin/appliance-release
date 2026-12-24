@@ -1,5 +1,8 @@
 # Control Plane UI SPA Plan
 
+This is the historical migration plan from HTMX to React. The current UI source,
+HTTP server and build are in [appliance-ui](https://github.com/zoncaesaradmin/appliance-ui).
+
 ## Purpose
 
 This document captures the execution-ready migration plan for replacing the

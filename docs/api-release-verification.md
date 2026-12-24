@@ -59,7 +59,7 @@ responses, wrong session identity and invalid list shape.
 ## R02: installed client integration boundary
 
 The agreed route requires no new product pack: the public contract at
-`services/controlplane-ui/public/api-contract-v1.json` is delivered through the
+`docs/openapi/public/api-contract-v1.json` is delivered through the
 existing signed UI image. Private paths stay out of that public artifact.
 
 The external read-only client belongs to appliance-code/e2etests. A trusted,

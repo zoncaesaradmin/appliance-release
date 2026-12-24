@@ -1816,6 +1816,7 @@ clone_repo "${CTL_REPO_SOURCE}" "${ctl_git_ref}" "${CTL_REPO_DIR}"
 
 UI_NPM_SOURCE_DIR=""
 UI_WEB_DEPS_CACHE_TAG=""
+platform_public_contract="${CODE_REPO_DIR}/docs/openapi/public/api-contract-v1.json"
 if [[ -n "${ZON_UI_CANDIDATE_ARCHIVE:-}" ]]; then
   mkdir -p "${CODE_REPO_DIR}/.run"
   ui_candidate_stage="$(mktemp "${CODE_REPO_DIR}/.run/ui-candidate.XXXXXX")"
@@ -1823,7 +1824,7 @@ if [[ -n "${ZON_UI_CANDIDATE_ARCHIVE:-}" ]]; then
     ! python3 "${SCRIPT_DIR}/lib/validate-ui-candidate.py" "${ui_candidate_stage}" "${ZON_UI_CANDIDATE_SHA256}" \
       "${TARGET_ARCH}" "localhost/appliance-ui:${PRODUCT_VERSION}" \
       "$(git -C "${CODE_REPO_DIR}" rev-parse HEAD)" \
-      "${CODE_REPO_DIR}/services/controlplane-ui/public/api-contract-v1.json"; then
+      "${platform_public_contract}"; then
     rm -f -- "${ui_candidate_stage}"
     exit 2
   fi
@@ -1832,7 +1833,7 @@ elif ! bool_true "${FREEZE_THIRD_PARTY_ONLY}"; then
   UI_NPM_SOURCE_DIR="${CODE_REPO_DIR}/.run/standalone-ui"
   stage_pinned_source "${UI_REPO_SOURCE}" "${UI_GIT_REVISION}" "${UI_NPM_SOURCE_DIR}"
   if [[ "$(cat "${UI_NPM_SOURCE_DIR}/openapi/PLATFORM_REVISION")" != "${PLATFORM_GIT_REVISION}" ]] ||
-    ! cmp -s "${UI_NPM_SOURCE_DIR}/public/api-contract-v1.json" "${CODE_REPO_DIR}/services/controlplane-ui/public/api-contract-v1.json"; then
+    ! cmp -s "${UI_NPM_SOURCE_DIR}/public/api-contract-v1.json" "${platform_public_contract}"; then
     echo 'build-full-bundle: pinned appliance-ui does not match the platform revision and API contract' >&2
     exit 2
   fi

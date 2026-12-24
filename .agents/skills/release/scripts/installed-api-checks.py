@@ -143,7 +143,10 @@ def run(code_dir, run_dir, base_url, profile, connect_ip="", insecure=False,
         evidence["sourceRevision"] = revision
         apps = installed_mini_apps(run_dir)
         evidence["miniApps"] = apps
-        contract = code_dir / "services/controlplane-ui/public/api-contract-v1.json"
+        contract = code_dir / "docs/openapi/public/api-contract-v1.json"
+        if pinned_revision is not None and not contract.exists():
+            # An older installed receipt can name a platform revision before the UI cutover.
+            contract = code_dir / "services/controlplane-ui/public/api-contract-v1.json"
         expected_digest = hashlib.sha256(contract.read_bytes()).hexdigest()
         # Resolve the module-selected toolchain from local Go cache only. The
         # devhost's default Go may be older than the product's go directive.

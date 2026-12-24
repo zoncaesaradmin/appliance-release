@@ -63,7 +63,7 @@ for name in "${repos[@]}"; do
     [[ "$(git -C "${ui_dir}" show HEAD:openapi/PLATFORM_REVISION)" == "${PLATFORM_GIT_REVISION}" ]] ||
       fail 'the selected UI commit was generated for a different platform revision'
     ui_contract="$(git -C "${ui_dir}" rev-parse HEAD:public/api-contract-v1.json)"
-    platform_contract="$(git -C "${code_dir}" rev-parse "${PLATFORM_GIT_REVISION}:services/controlplane-ui/public/api-contract-v1.json")"
+    platform_contract="$(git -C "${code_dir}" rev-parse "${PLATFORM_GIT_REVISION}:docs/openapi/public/api-contract-v1.json")"
     [[ "${ui_contract}" == "${platform_contract}" ]] || fail 'the selected UI commit has a different API contract'
     if [[ "${revision}" != "${UI_GIT_REVISION}" ]]; then
       python3 - "${repo}/configs/signed-sources.env" "${revision}" <<'PY'

@@ -190,9 +190,10 @@ versions into the signed manifest. Direct builds accept the same values through
 Review the platform and standalone UI commits together, then update
 `configs/signed-sources.env`. The UI's `openapi/PLATFORM_REVISION` must name the
 pinned platform commit, and its public OpenAPI JSON must match that commit's
-contract export. The normal release build checks out both pins and builds the
+`docs/openapi/public/api-contract-v1.json` export. The normal release build checks out both pins and builds the
 UI from `appliance-ui`. The existing UI archive input is an explicit candidate
-option.
+option. Use the release revision paired with the original pins to rebuild an
+older signed release.
 
 The devhost runner stages the reviewed commits under
 `$RELEASE_WORK_ROOT/sources` before packaging. To promote the committed UI HEAD
