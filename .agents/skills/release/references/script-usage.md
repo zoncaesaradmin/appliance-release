@@ -471,8 +471,9 @@ APPLIANCE_RELEASE_ALLOW_DIRTY=1 \
 ```
 
 Release and installer commits ahead of `origin/<ref>` still fail preflight.
-The loop pushes those branches before invoking this runner. The internal UI
-source reaches the build host through the SSH transfer.
+The loop pushes all four selected branches to their Git origins before invoking
+this runner. The build host receives the UI commit selected by the signed pin
+through the SSH transfer.
 
 ## 8. Simplest Day-To-Day Usage
 

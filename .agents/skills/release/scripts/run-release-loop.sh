@@ -21,7 +21,7 @@ usage: run-release-loop.sh \
   [--force-application-refresh | --clean-reinstall-preserve-data | --clean-reinstall-discard-data]
 
 Run the configured workflow on the current devhost:
-  1. commit appliance-code, appliance-ctl, appliance-ui and appliance-release
+  1. commit and push appliance-code, appliance-ctl, appliance-ui and appliance-release
   2. repair known deterministic packaging failures or seed dependencies
   3. run run-release-from-devhost.sh (build/publish/install/verify)
   4. retry the release after verified recovery

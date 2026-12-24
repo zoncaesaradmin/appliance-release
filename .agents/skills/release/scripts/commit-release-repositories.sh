@@ -38,11 +38,13 @@ for name in "${repos[@]}"; do
     expected=main
     if [[ "${name}" == appliance-release ]]; then expected="${release_branch}"; fi
     [[ "${branch}" == "${expected}" ]] || fail "${name} must be on ${expected} (current branch ${branch})"
-    git -C "${repo}" remote get-url origin >/dev/null || fail "${name} needs an origin remote"
-    if git -C "${repo}" show-ref --verify --quiet "refs/remotes/origin/${branch}"; then
-      git -C "${repo}" merge-base --is-ancestor "refs/remotes/origin/${branch}" HEAD ||
-        fail "${name} must include origin/${branch} before a release"
-    fi
+  fi
+  git -C "${repo}" remote get-url origin >/dev/null || fail "${name} needs an origin remote"
+  if git -C "${repo}" show-ref --verify --quiet "refs/remotes/origin/${branch}"; then
+    git -C "${repo}" merge-base --is-ancestor "refs/remotes/origin/${branch}" HEAD ||
+      fail "${name} must include origin/${branch} before a release"
+  fi
+  if [[ "${name}" != appliance-ui ]]; then
     make --no-print-directory -C "${repo}" clean
   fi
   git -C "${repo}" diff --check
@@ -86,9 +88,7 @@ PY
   printf '%s %s\n' "${name}" "$(git -C "${repo}" rev-parse HEAD)"
 done
 
-# The internal UI route is a Git checkout transferred to the build host.
-# Only the repositories already published by this workflow use Git origin.
-for name in appliance-code appliance-ctl appliance-release; do
+for name in "${repos[@]}"; do
   repo="${workspace}/${name}"
   branch="$(git -C "${repo}" symbolic-ref --short HEAD)"
   published="$(git -C "${repo}" rev-parse --verify --quiet "refs/remotes/origin/${branch}" || true)"

@@ -16,11 +16,11 @@ The script does not replace the product release path. It calls
 adds the surrounding commit/push, automatic offline dependency seeding, and
 bounded retry behavior.
 
-The tracked commit helper commits pending changes in the four checkouts. It
-pushes the selected platform, installer, and release branches to their
-origins. The internal UI commit is local and the runner transfers the signed
-UI pin over SSH. Set `release.update_ui_pin` to `true` to include the
-committed UI checkout after checking its contract against the pinned platform.
+The tracked commit helper commits pending changes in the four checkouts and
+pushes each selected branch to its configured `origin`, including the
+checked-out `appliance-ui` branch. The build runner transfers the signed source
+pins over SSH. Set `release.update_ui_pin` to `true` to include the committed
+UI checkout after checking its contract against the pinned platform.
 
 ## Run it
 

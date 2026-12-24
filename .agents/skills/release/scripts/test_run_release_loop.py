@@ -248,21 +248,43 @@ def test_four_repo_commits_and_pinned_source_transfer() -> None:
         assert denied.returncode != 0 and "likely secret" in denied.stderr, denied.stdout + denied.stderr
         assert git(ui, "rev-parse", "HEAD") == original_ui
         protected.unlink()
+
+        git(ui, "remote", "rename", "origin", "fixture-origin")
+        denied = subprocess.run(cmd, capture_output=True, text=True)
+        assert denied.returncode != 0 and "appliance-ui needs an origin remote" in denied.stderr
+        assert git(ui, "rev-parse", "HEAD") == original_ui
+        git(ui, "remote", "rename", "fixture-origin", "origin")
+
+        peer = root / "peer-ui"
+        git(root, "clone", str(root / "appliance-ui.git"), str(peer))
+        (peer / "peer-change").write_text("Published by another UI contributor\n")
+        git(peer, "add", "peer-change")
+        git(peer, "-c", "user.name=Release Fixture", "-c", "user.email=release@example.invalid",
+            "commit", "-m", "Published UI change")
+        git(peer, "push", "origin", "main")
+        git(ui, "fetch", "origin")
+        denied = subprocess.run(cmd, capture_output=True, text=True)
+        assert denied.returncode != 0 and "appliance-ui must include origin/main" in denied.stderr
+        assert git(ui, "rev-parse", "HEAD") == original_ui
+        git(ui, "merge", "--ff-only", "origin/main")
+
+        original_pins = git(release, "show", "HEAD:configs/signed-sources.env")
         result = subprocess.run(cmd, capture_output=True, text=True)
         assert result.returncode == 0, result.stdout + result.stderr
         for name in names:
-            assert git(workspace / name, "log", "-1", "--format=%s") == "Automated release"
+            repo = workspace / name
+            assert git(repo, "log", "-1", "--format=%s") == "Automated release"
+            assert git(root / f"{name}.git", "rev-parse", "main") == git(repo, "rev-parse", "HEAD")
         ui_commit = git(ui, "rev-parse", "HEAD")
-        assert git(root / "appliance-ui.git", "rev-parse", "main") == original_ui
-        assert f"UI_GIT_REVISION={original_ui}" in git(release, "show", "HEAD:configs/signed-sources.env")
+        assert git(release, "show", "HEAD:configs/signed-sources.env") == original_pins
 
         result = subprocess.run(cmd + ["true"], capture_output=True, text=True)
         assert result.returncode == 0, result.stdout + result.stderr
         assert git(release, "show", "HEAD:configs/signed-sources.env") == (
             f"PLATFORM_GIT_REVISION={platform}\nUI_GIT_REVISION={ui_commit}")
         assert git(root / "appliance-release.git", "rev-parse", "main") == git(release, "rev-parse", "HEAD")
-        assert git(root / "appliance-ui.git", "rev-parse", "main") == original_ui
-        for name in ("appliance-code", "appliance-ctl", "appliance-release"):
+        assert git(root / "appliance-ui.git", "rev-parse", "main") == ui_commit
+        for name in names:
             git(workspace / name, "remote", "set-url", "origin", str(root / "unavailable"))
         result = subprocess.run(cmd, capture_output=True, text=True)
         assert result.returncode == 0, result.stdout + result.stderr

@@ -124,7 +124,7 @@ reinstalls the signed bundle. This option discards appliance data and is
 mutually exclusive with `--clean-reinstall-preserve-data` and
 `--force-application-refresh`.
 
-For a bounded agent-assisted loop that also commits and pushes the three
+For a bounded agent-assisted loop that also commits and pushes the four
 repositories and can seed offline dependencies, use the separate
 `appliance-release-loop` skill and its tracked wrapper:
 
