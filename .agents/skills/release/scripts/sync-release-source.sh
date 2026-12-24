@@ -28,6 +28,6 @@ mv -- "${stage}" "${destination}"
 printf 'Synchronized %s at %s\n' "${destination}" "${revision}"
 REMOTE
 )"
-  tar -czf - -C "${scratch}" .git |
+  COPYFILE_DISABLE=1 tar -czf - -C "${scratch}" .git |
     ssh -q -T "${host}" "bash -c $(shell_quote "${remote_command}") sync-release-source $(shell_quote "${destination}") $(shell_quote "${revision}")"
 )

@@ -254,16 +254,17 @@ attempt boundaries while summaries describe the current attempt. These
 measurements do not change cache identity, artifact verification or source policy.
 
 At the start of every fresh build/publish, the skill prunes prior directories under
-`.run/appliance-release` on the Mac (cwd) and `$HOME/.run/appliance-release` on
-the build host so multi-GB validation copies from earlier runs cannot fill the
-disk. The current run directory is created after that prune.
+`.run/appliance-release` on the Mac (cwd) and
+`$remote_build_root/.run/appliance-release` on the build host so multi-GB
+validation copies from earlier runs cannot fill the disk. The uploaded worker
+config and registry authentication are scoped to the build root as well.
 
 After a successful full e2e (`--build-publish-config` and `--install-config`,
 install + verify + report all succeeded), `run-release-from-devhost.sh` also
 deletes leftover build-host work so disk is freed immediately, not only at the
 next build:
 
-- `$HOME/.run/appliance-release` (skill validation copies)
+- `$remote_build_root/.run/appliance-release` (skill validation copies)
 - `$remote_build_root/release/.run/appliance-release` (if the worker used that cwd)
 - `$remote_build_root/repos/appliance-code/.run` (packaging OCI intermediates)
 - `$remote_build_root/workspace` and `$remote_build_root/artifacts`

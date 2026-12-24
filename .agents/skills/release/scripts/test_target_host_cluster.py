@@ -293,10 +293,27 @@ def test_snapshot_newline_list_survives_stdin_drain() -> None:
 
 
 def test_run_ssh_captured_does_not_consume_stdin() -> None:
-    text = COMMON_SH.read_text(encoding="utf-8")
-    assert 'stdin=subprocess.DEVNULL' in text
-    assert "ssh -q -T -n \\" in text or 'ssh -q -T -n' in text
-    assert '</dev/null >"${log_file}"' in text
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="target-protected-ssh-") as raw:
+        root = Path(raw)
+        ssh = root / "ssh"
+        ssh.write_text('#!/bin/bash\n[[ "$*" != *fixture-secret* ]] || exit 2\ncat\n')
+        ssh.chmod(0o755)
+        for timeout in ("0", "10"):
+            result = subprocess.run(
+                ["bash", "-c", '''source "$1"
+while IFS= read -r alias; do
+  run_ssh_captured "$alias" "$2/$alias.log" "echo fixture-secret" || exit
+  printf '%s\\n' "$alias"
+done''', "fixture", str(COMMON_SH), str(root)],
+                env={**os.environ, "PATH": f"{root}:{os.environ['PATH']}",
+                     "RUN_SSH_CAPTURED_TIMEOUT_SEC": timeout},
+                input="first\nsecond\n", text=True, capture_output=True, timeout=15,
+            )
+            assert result.returncode == 0 and result.stdout == "first\nsecond\n", result
+            for alias in ("first", "second"):
+                assert (root / f"{alias}.log").read_text() == "echo fixture-secret\n"
 
 
 def test_verify_target_probes_every_server_ip() -> None:

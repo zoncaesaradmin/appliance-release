@@ -19,6 +19,8 @@ class TargetShellTest(unittest.TestCase):
                 fake_ssh.write_text('''#!/usr/bin/env python3
 import json, os, sys
 command = sys.argv[-1]
+if "zon-release-ssh" in command:
+    command = sys.stdin.read()
 if "fixture-status" in command:
     print(json.dumps({"schemaVersion": 1, "command": "status", "status": "succeeded", "exitCode": 1,
         "data": {"k3sHealthy": True, "componentHealth": [{"name": "ingress", "healthy": False,
