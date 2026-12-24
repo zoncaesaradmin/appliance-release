@@ -74,7 +74,8 @@
 
 release_workspace:
   # Single build-host root. Skill-managed layout under this path:
-  #   release/ — appliance-release git checkout (clone/reset each run)
+  #   release/ — committed appliance-release checkout synchronized from the devhost
+  #   sources/ — pinned appliance-code, appliance-ctl and appliance-ui checkouts
   #   export/ — bundle export output ($RELEASE_WORK_ROOT/export)
   #   workspace/inputs/ — K3s inputs staged by the bundle build
   remote_build_root: /home/zonsys/appliance-build
@@ -91,6 +92,13 @@ release:
   # version: 0.1.0
   # Optional comma-separated exact installed versions that this signed bundle can upgrade.
   # supported_upgrade_sources: 0.1.0,0.1.1
+  # For a disposable upgrade, reuse the existing release-signing.key and
+  # release-signing.pub from an absolute build-host directory outside the work root.
+  # Requires supported_upgrade_sources above.
+  # signing_key_dir: /home/zonsys/disposable-signing
+  # Release loop only. Commit the UI checkout and advance its signed pin after
+  # checking its OpenAPI contract against the pinned platform.
+  # update_ui_pin: true
   publish_latest_alias: false
 
 # ============================================================================
@@ -136,7 +144,7 @@ build_flow:
 
   # Source commits come from configs/signed-sources.env in appliance-release.
   # Defaults to release_workspace.remote_build_root/sources/<repo>.
-  # Sync both reviewed checkouts to the build host before building.
+  # The devhost runner transfers both pinned commits to the default paths.
   # platform_source_dir: /home/zonsys/sources/appliance-code
   # ui_source_dir: /home/zonsys/sources/appliance-ui
 

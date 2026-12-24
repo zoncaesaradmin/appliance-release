@@ -28,6 +28,10 @@ zon_seed_code_repo() {
     zon_workspace_repo appliance-code
     return
   fi
+  if [[ "${RELEASE_WORK_ROOT}" == /* && -d "${RELEASE_WORK_ROOT}/sources/appliance-code" ]]; then
+    (cd "${RELEASE_WORK_ROOT}/sources/appliance-code" && pwd -P)
+    return
+  fi
   if [[ "${RELEASE_WORK_ROOT}" != /* || ! -d "${RELEASE_WORK_ROOT}/repos/appliance-code" ]]; then
     echo "Expected the synchronized appliance-code checkout at RELEASE_WORK_ROOT/repos/appliance-code: ${RELEASE_WORK_ROOT}" >&2
     return 2

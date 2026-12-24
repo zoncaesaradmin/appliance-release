@@ -762,6 +762,8 @@ PY
   elif [[ "${target_bootstrap_phase}" == "finalized" && -z "${target_installed_version}" ]]; then
     fail "target has a finalized embedded-etcd bootstrap receipt but no installed receipt; refusing to start a fresh install over an ambiguous appliance state"
   elif bool_true "${FORCE_APPLICATION_REFRESH}" && [[ -n "${target_installed_version}" ]]; then
+    [[ "${target_installed_version}" == "${RELEASE_VERSION}" ]] ||
+      fail "--force-application-refresh requires the installed version (${target_installed_version}) to match the bundle version (${RELEASE_VERSION}); use a normal signed upgrade for a version change"
     EMBEDDED_ETCD_OPERATION="upgrade"
     APPLICATION_ONLY_REFRESH="1"
     log "application refresh requested for installed release ${target_installed_version}; selecting coordinated workload upgrade (K3s and persistent data are preserved)"

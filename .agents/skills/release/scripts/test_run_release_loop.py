@@ -23,7 +23,7 @@ def run_case(failure_stage="dependency", verify_local=False, target_arch="amd64"
         root = Path(raw)
         repos = root / "ws"
         repos.mkdir()
-        for name in ("appliance-release", "appliance-ctl", "appliance-code"):
+        for name in ("appliance-release", "appliance-ctl", "appliance-code", "appliance-ui"):
             (repos / name).mkdir()
         (repos / "appliance-code/Makefile").write_text('verify-api:\n\t@echo fixture-suite >> "$$SUITE_CALLS"\n')
 
@@ -112,8 +112,7 @@ echo release-success
         (root / "install.yaml").write_text("install: {}\n", encoding="utf-8")
         (root / "remote-build" / "release").mkdir(parents=True)
         home = root / "home"
-        commit = home / ".codex/skills/appliance-three-repo-commit/scripts/three-repo-commit.sh"
-        commit.parent.mkdir(parents=True)
+        commit = copied_script_dir / "commit-release-repositories.sh"
         write_executable(
             commit,
             "#!/usr/bin/env bash\n"
@@ -184,7 +183,7 @@ def test_install_retry_reuses_build_artifacts() -> None:
     assert "buildPublish: skipped (reusing existing build/publish artifacts)" in runner_text
     assert 'RELEASE_RUN_DIR="${attempt_run_dir}"' in loop_text
     assert 'RELEASE_RUN_DIR="${RELEASE_RUN_DIR:-}"' in runner_text
-    assert "outside all three repositories" in loop_text
+    assert "outside all four repositories" in loop_text
     assert "make clean" in loop_text
 
 
@@ -197,6 +196,101 @@ def test_discard_data_flag_is_forwarded_and_exclusive() -> None:
     assert "--clean-reinstall-preserve-data and --clean-reinstall-discard-data are mutually exclusive" in loop_text
 
 
+def test_four_repo_commits_and_pinned_source_transfer() -> None:
+    def git(repo, *args):
+        return subprocess.run(["git", "-C", str(repo), *args], text=True, capture_output=True, check=True).stdout.strip()
+
+    with tempfile.TemporaryDirectory(prefix="release-source-handoff-") as tmp:
+        root = Path(tmp)
+        workspace = root / "ws"
+        workspace.mkdir()
+        names = ("appliance-code", "appliance-ctl", "appliance-ui", "appliance-release")
+        for name in names:
+            repo = workspace / name
+            origin = root / f"{name}.git"
+            git(root, "init", "--bare", "--initial-branch=main", str(origin))
+            git(workspace, "clone", str(origin), name)
+            git(repo, "config", "user.name", "Release Fixture")
+            git(repo, "config", "user.email", "release@example.invalid")
+            if name != "appliance-ui":
+                (repo / "Makefile").write_text("clean:\n\t@true\n")
+            (repo / "tracked").write_text("initial\n")
+            if name == "appliance-code":
+                contract = repo / "services/controlplane-ui/public/api-contract-v1.json"
+                contract.parent.mkdir(parents=True)
+                contract.write_text("{}\n")
+            elif name == "appliance-ui":
+                (repo / "openapi").mkdir()
+                (repo / "openapi/PLATFORM_REVISION").write_text(platform + "\n")
+                (repo / "public").mkdir()
+                (repo / "public/api-contract-v1.json").write_text("{}\n")
+            elif name == "appliance-release":
+                (repo / "configs").mkdir()
+                (repo / "configs/signed-sources.env").write_text(
+                    f"PLATFORM_GIT_REVISION={platform}\nUI_GIT_REVISION={original_ui}\n")
+            git(repo, "add", "-A")
+            git(repo, "commit", "-m", "Initial")
+            git(repo, "push", "origin", "main")
+            if name == "appliance-code":
+                platform = git(repo, "rev-parse", "HEAD")
+            elif name == "appliance-ui":
+                original_ui = git(repo, "rev-parse", "HEAD")
+
+        for name in names:
+            (workspace / name / "tracked").write_text("reviewed\n")
+        ui = workspace / "appliance-ui"
+        release = workspace / "appliance-release"
+        helper = SCRIPT.with_name("commit-release-repositories.sh")
+        cmd = ["bash", str(helper), str(workspace), "main", "Automated release"]
+        protected = ui / ".env"
+        protected.write_text("FIXTURE_ONLY=test\n")
+        denied = subprocess.run(cmd, capture_output=True, text=True)
+        assert denied.returncode != 0 and "likely secret" in denied.stderr, denied.stdout + denied.stderr
+        assert git(ui, "rev-parse", "HEAD") == original_ui
+        protected.unlink()
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+        for name in names:
+            assert git(workspace / name, "log", "-1", "--format=%s") == "Automated release"
+        ui_commit = git(ui, "rev-parse", "HEAD")
+        assert git(root / "appliance-ui.git", "rev-parse", "main") == original_ui
+        assert f"UI_GIT_REVISION={original_ui}" in git(release, "show", "HEAD:configs/signed-sources.env")
+
+        result = subprocess.run(cmd + ["true"], capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert git(release, "show", "HEAD:configs/signed-sources.env") == (
+            f"PLATFORM_GIT_REVISION={platform}\nUI_GIT_REVISION={ui_commit}")
+        assert git(root / "appliance-release.git", "rev-parse", "main") == git(release, "rev-parse", "HEAD")
+        assert git(root / "appliance-ui.git", "rev-parse", "main") == original_ui
+
+        (ui / "tracked").write_text("uncommitted work\n")
+        (ui / "untracked").write_text("untracked work\n")
+        fake_bin = root / "bin"
+        fake_bin.mkdir()
+        write_executable(fake_bin / "ssh", '#!/bin/bash\nexec bash -c "${!#}"\n')
+        dest = root / "build host/sources/appliance-ui"
+        helper = SCRIPT.with_name("sync-release-source.sh")
+        cmd = ["bash", "-c", 'source "$1"; source "$2"; sync_release_source fixture "$3" "$4" "$5"',
+               "fixture", str(SCRIPT.with_name("common.sh")), str(helper), str(ui), ui_commit, str(dest)]
+        env = os.environ | {"PATH": f"{fake_bin}:{os.environ['PATH']}"}
+        result = subprocess.run(cmd, env=env, capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert git(dest, "rev-parse", "HEAD") == ui_commit
+        assert (dest / "tracked").read_text() == "reviewed\n"
+        assert not (dest / "untracked").exists()
+        assert not git(dest, "remote")
+        assert git(dest, "rev-parse", "--is-shallow-repository") == "true"
+        staged = root / "packaging/appliance-ui"
+        stage_helper = SCRIPT.parents[4] / "scripts/lib/pinned-source.sh"
+        result = subprocess.run(
+            ["bash", "-c", 'source "$1"; stage_pinned_source "$2" "$3" "$4"',
+             "fixture", str(stage_helper), str(dest), ui_commit, str(staged)],
+            capture_output=True, text=True,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert git(staged, "rev-parse", "HEAD") == ui_commit
+
+
 if __name__ == "__main__":
     run_case()
     run_case(verify_local=True, target_arch="arm64")
@@ -204,4 +298,5 @@ if __name__ == "__main__":
         run_case(stage)
     test_install_retry_reuses_build_artifacts()
     test_discard_data_flag_is_forwarded_and_exclusive()
+    test_four_repo_commits_and_pinned_source_transfer()
     print("run-release-loop smoke test passed")

@@ -1551,15 +1551,16 @@ require_devhost_release_checkout() {
 }
 
 # Returns 0 when a dirty path could change what the remote live build/install
-# clones from git (bundle scripts, configs, product code, Makefiles, etc.).
-# Docs, Cursor rules, run artifacts, and the locally executed skill scripts
-# return 1: those either do not ship into the remote build, or (for
-# .agents/skills/*/scripts) already run from this working tree by design.
+# stages from Git (bundle scripts, configs, product code, Makefiles, etc.).
+# Docs, Cursor rules and run artifacts do not affect the product build.
 live_release_path_affects_remote_build() {
   local path="${1#./}"
   path="${path//\"/}"
   case "${path}" in
-    .agents/skills/*/scripts/*|.agents/skills/*/references/*|.agents/skills/*/SKILL.md)
+    .agents/skills/release/scripts/*)
+      return 0
+      ;;
+    .agents/skills/*/references/*|.agents/skills/*/SKILL.md)
       return 1
       ;;
     docs/*|.cursor/*|.run/*)
@@ -1605,7 +1606,7 @@ assert_local_repo_clean_for_remote_ref() {
 
   if [[ -n "${status_lines}" ]]; then
     if [[ "${allow_dirty}" == "1" || "${allow_dirty}" == "true" || "${allow_dirty}" == "yes" ]]; then
-      log "live release preflight: ${label} has uncommitted changes; continuing because APPLIANCE_RELEASE_ALLOW_DIRTY=${APPLIANCE_RELEASE_ALLOW_DIRTY} (remote build still clones ${remote_ref} and ignores local edits)"
+      log "live release preflight: ${label} has uncommitted changes; continuing because APPLIANCE_RELEASE_ALLOW_DIRTY=${APPLIANCE_RELEASE_ALLOW_DIRTY} (the build uses committed sources)"
     else
       local line path
       while IFS= read -r line; do
@@ -1624,7 +1625,7 @@ assert_local_repo_clean_for_remote_ref() {
       done <<< "${status_lines}"
 
       if ((${#build_affecting_dirty[@]} > 0)); then
-        fail "live release preflight: ${label} at ${repo_path} has uncommitted build-affecting changes (branch ${branch:-detached}, HEAD ${short_head:-unknown}); the remote build clones ${remote_ref} and will ignore local edits. Dirty paths: ${build_affecting_dirty[*]}. Commit/push or stash these, or set APPLIANCE_RELEASE_ALLOW_DIRTY=1 to override."
+        fail "live release preflight: ${label} at ${repo_path} has uncommitted build-affecting changes (branch ${branch:-detached}, HEAD ${short_head:-unknown}). Dirty paths: ${build_affecting_dirty[*]}. Commit/push or stash these, or set APPLIANCE_RELEASE_ALLOW_DIRTY=1 to use the committed sources."
       fi
       if ((${#local_only_dirty[@]} > 0)); then
         log "live release preflight: ${label} has local-only uncommitted changes that do not affect the remote ${remote_ref} build (e.g. docs/.cursor/.run); continuing. Paths: ${local_only_dirty[*]}"
@@ -1643,7 +1644,7 @@ assert_local_repo_clean_for_remote_ref() {
     return 0
   fi
 
-  fail "live release preflight: ${label} at ${repo_path} is ahead of ${remote_tracking} by ${ahead_count} commit(s) (branch ${branch:-detached}, HEAD ${short_head:-unknown}); the remote build uses ${remote_tracking}, so those local commits will not be included. Push them before rerunning the live release flow."
+  fail "live release preflight: ${label} at ${repo_path} is ahead of ${remote_tracking} by ${ahead_count} commit(s) (branch ${branch:-detached}, HEAD ${short_head:-unknown}). Push them before rerunning the live release flow."
 }
 
 preflight_live_release_inputs() {
@@ -2079,78 +2080,4 @@ resolve_appliance_files_bearer_token() {
     fi
   fi
   printf '%s' "${token}"
-}
-
-render_ensure_remote_release_repo_cmd() {
-  local remote_cwd="$1"
-  local repo_source="$2"
-  local repo_ref="$3"
-
-  local quoted_cwd quoted_source quoted_ref
-  quoted_cwd="$(shell_quote "${remote_cwd}")"
-  quoted_source="$(shell_quote "${repo_source}")"
-  quoted_ref="$(shell_quote "${repo_ref}")"
-
-  cat <<EOF
-set -euo pipefail
-repo_path=${quoted_cwd}
-repo_source=${quoted_source}
-repo_ref=${quoted_ref}
-
-sync_existing_release_repo() {
-  cd "\${repo_path}"
-  git remote set-url origin "\${repo_source}"
-  # Shallow-friendly update: fetch the configured ref and make the working
-  # tree match it exactly. Discard local modifications/untracked files so a
-  # previous manual copy or interrupted edit cannot block the release flow.
-  if [[ -n "\${repo_ref}" ]]; then
-    if ! git fetch --prune --depth 1 origin "\${repo_ref}"; then
-      # Offline build hosts may not be able to resolve the Git origin. Keep a
-      # valid checkout in place so a transient/unavailable network does not
-      # destroy the last synchronized release source.
-      if git rev-parse --verify HEAD >/dev/null 2>&1; then
-        echo "ensure remote release repo: fetch unavailable for \${repo_source} ref \${repo_ref}; reusing \$(git rev-parse --short HEAD)" >&2
-        return 0
-      fi
-      echo "ensure remote release repo: fetch failed for \${repo_source} ref \${repo_ref}; checkout has no usable HEAD" >&2
-      return 1
-    fi
-  else
-    if ! git fetch --prune --depth 1 origin; then
-      if git rev-parse --verify HEAD >/dev/null 2>&1; then
-        echo "ensure remote release repo: fetch unavailable for \${repo_source}; reusing \$(git rev-parse --short HEAD)" >&2
-        return 0
-      fi
-      echo "ensure remote release repo: fetch failed for \${repo_source}; checkout has no usable HEAD" >&2
-      return 1
-    fi
-  fi
-  git reset --hard FETCH_HEAD
-  git clean -fd
-  echo "ensure remote release repo: synced \${repo_path} to \$(git rev-parse --short HEAD)"
-}
-
-clone_release_repo() {
-  mkdir -p "\$(dirname "\${repo_path}")"
-  cd "\$(dirname "\${repo_path}")"
-  rm -rf "\${repo_path}"
-  if [[ -n "\${repo_ref}" ]]; then
-    git clone --depth 1 --branch "\${repo_ref}" "\${repo_source}" "\${repo_path}"
-  else
-    git clone --depth 1 "\${repo_source}" "\${repo_path}"
-  fi
-  echo "ensure remote release repo: cloned \${repo_source} into \${repo_path}"
-}
-
-if [[ -d "\${repo_path}/.git" ]]; then
-  if ! sync_existing_release_repo; then
-    clone_release_repo
-  fi
-elif [[ -e "\${repo_path}" ]]; then
-  echo "ensure remote release repo: path exists but is not a git checkout; replacing \${repo_path}" >&2
-  clone_release_repo
-else
-  clone_release_repo
-fi
-EOF
 }

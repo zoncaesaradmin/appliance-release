@@ -1094,6 +1094,11 @@ def main() -> int:
     )
     if artifact_compatibility.get("deploymentTopology") != topology:
         raise ValueError("compatibility artifact deploymentTopology does not match release-input")
+    upgrade_sources = release_compatibility.get("supportedUpgradeSources", [])
+    if artifact_compatibility.get("supportedUpgradeSources", []) != upgrade_sources:
+        raise ValueError("compatibility artifact supportedUpgradeSources does not match release-input")
+    if bundle_compatibility.get("supportedUpgradeSources", []) != upgrade_sources:
+        raise ValueError("bundle manifest supportedUpgradeSources does not match release-input")
     entries = bundle_manifest.get("entries")
     if not isinstance(entries, list):
         raise ValueError("release-manifest entries must be an array")

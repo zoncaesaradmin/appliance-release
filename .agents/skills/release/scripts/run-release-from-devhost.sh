@@ -79,7 +79,7 @@ DEVHOST_CONFIG=""
 BUILD_PUBLISH_CONFIG=""
 INSTALL_CONFIG=""
 # Internal orchestration override.  The release loop keeps its run artifacts
-# outside the repositories because the three-repo commit helper runs `make
+# outside the repositories because the release commit helper runs `make
 # clean` in each checkout between attempts.
 RELEASE_RUN_DIR="${RELEASE_RUN_DIR:-}"
 REUSE_BUILD_RUN_DIR="${RELEASE_REUSE_BUILD_RUN_DIR:-}"

@@ -27,13 +27,13 @@ class VerificationBoundaryTest(unittest.TestCase):
                     code = root / "ws/appliance-code"
                     code.mkdir()
                     (root / "ws/appliance-ctl").mkdir()
+                    (root / "ws/appliance-ui").mkdir()
                     events = root / "events"
                     # The suite deliberately fails even on the default-path case.
                     (code / "Makefile").write_text(
                         "verify-api:\n\t@echo suite >> \"$$EVENTS\"\n" + ("\t@false\n" if fails else ""))
                     home = root / "home"
-                    commit = home / ".codex/skills/appliance-three-repo-commit/scripts/three-repo-commit.sh"
-                    commit.parent.mkdir(parents=True)
+                    commit = copied / "commit-release-repositories.sh"
                     commit.write_text('#!/bin/bash\necho commit >> "$EVENTS"\n')
                     commit.chmod(0o755)
                     # Exercise the real child parser/helper, retaining its argv.

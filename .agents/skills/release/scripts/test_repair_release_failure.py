@@ -67,7 +67,7 @@ def test_loop_repairs_before_retry() -> None:
         repos = root / "ws"
         (repos / "appliance-release/.agents/skills/release/scripts").mkdir(parents=True)
         (repos / "appliance-release/scripts").mkdir(parents=True)
-        for name in ("appliance-ctl", "appliance-code"):
+        for name in ("appliance-ctl", "appliance-code", "appliance-ui"):
             (repos / name).mkdir()
         shutil.copy2(LOOP, repos / "appliance-release/.agents/skills/release/scripts/run-release-loop.sh")
         shutil.copy2(SCRIPT_DIR / "common.sh", repos / "appliance-release/.agents/skills/release/scripts/common.sh")
@@ -94,8 +94,7 @@ def test_loop_repairs_before_retry() -> None:
         )
 
         home = root / "home"
-        commit = home / ".codex/skills/appliance-three-repo-commit/scripts/three-repo-commit.sh"
-        commit.parent.mkdir(parents=True)
+        commit = runner.with_name("commit-release-repositories.sh")
         write_executable(
             commit,
             "#!/usr/bin/env bash\n"

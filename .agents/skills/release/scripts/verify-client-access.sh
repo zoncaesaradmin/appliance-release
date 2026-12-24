@@ -547,6 +547,22 @@ PRODUCT_BASE_URL="$(verification_target_origin "${PRODUCT_BASE_URL}" "${CLIENT_T
 PRODUCT_PROVIDER_ORIGIN="$(verification_target_origin "${PRODUCT_PROVIDER_ORIGIN}" "${CLIENT_TLS_TERMINATION}" "${DIRECT_TARGET_CONNECT_IP}")"
 PRODUCT_OPERATOR_ORIGIN="$(verification_target_origin "${PRODUCT_OPERATOR_ORIGIN}" "${CLIENT_TLS_TERMINATION}" "${DIRECT_TARGET_CONNECT_IP}")"
 log "running product API checks against ${PRODUCT_BASE_URL} (target IP: ${CLIENT_CONNECT_IP:-DNS})"
+if [[ -f "${RUN_DIR}/metadata/build-publish.json" ]]; then
+  platform_revision="$(python3 - "${RUN_DIR}/metadata/build-publish.json" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1]) as receipt:
+    print(json.load(receipt).get("platformRevision") or "")
+PY
+)"
+  if [[ -n "${platform_revision}" ]]; then
+    source "$(skill_release_repo_root "${SCRIPT_DIR}")/scripts/lib/pinned-source.sh"
+    verification_code_dir="${RUN_DIR}/sources/appliance-code"
+    stage_pinned_source "${code_repo_dir}" "${platform_revision}" "${verification_code_dir}"
+    code_repo_dir="${verification_code_dir}"
+  fi
+fi
 product_args=(--code-dir "${code_repo_dir}" --run-dir "${RUN_DIR}" --base-url "${PRODUCT_BASE_URL}"
   --expected-profile "${APPLIANCE_PROFILE}" --insecure)
 if [[ -n "${CLIENT_CONNECT_IP}" ]]; then

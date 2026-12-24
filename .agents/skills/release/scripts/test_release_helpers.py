@@ -43,6 +43,8 @@ class ReleaseHelpersTest(unittest.TestCase):
                 shutil.copy2(ROOT / "scripts/lib/zon-workspace.sh", library)
                 (root / "appliance-code").mkdir()
                 (root / "appliance-ctl").mkdir()
+                (root / "appliance-ui").mkdir()
+                (scripts / "sync-release-source.sh").write_text("sync_release_source() { :; }\n")
                 for name in ("run-build-and-publish-on-build-host.sh", "common.sh", "config_query.py",
                              "release-reporting.sh", "release_stage.py", "summarize-release-run.py"):
                     shutil.copy2(SCRIPTS / name, scripts / name)
@@ -84,7 +86,14 @@ exit 0
 if [[ "$1" == -k ]]; then printf 'Avail IAvail\n0 2000\n'; else printf 'root filesystem at 100%%\n'; fi
 ''')
                 (fake_bin / "scp").write_text("#!/bin/bash\nexit 0\n")
-                (fake_bin / "git").write_text("#!/bin/bash\nexit 99\n")
+                (fake_bin / "git").write_text('''#!/bin/bash
+case "$3" in
+  rev-parse) printf '%040d\n' 1;;
+  show) printf 'PLATFORM_GIT_REVISION=%040d\nUI_GIT_REVISION=%040d\n' 2 3;;
+  cat-file) exit 0;;
+  *) exit 99;;
+esac
+''')
                 for tool in fake_bin.iterdir():
                     tool.chmod(0o755)
                 config = root / "build.json"
@@ -104,6 +113,7 @@ if [[ "$1" == -k ]]; then printf 'Avail IAvail\n0 2000\n'; else printf 'root fil
                     "--build-publish-config", str(config), "--build-host", "fake-build", "--skip-repo-sync",
                     "--run-dir", str(run)], env=env, capture_output=True, text=True, timeout=30)
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("forwarding env from devhost", result.stderr, result.stdout + result.stderr)
                 self.assertFalse((run / "metadata/build-publish.json").exists())
                 if failure == "storage":
                     self.assertIn("0 KiB available", (run / "logs/build-host-storage.log").read_text())

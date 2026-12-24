@@ -22,6 +22,9 @@ Options:
                                 internal/control-plane-api:<product-version>.
   --os-version VERSION          Supported Ubuntu version. Default: 24.04.
   --help                        Show this help.
+
+Optional environment:
+  RELEASE_SIGNING_KEY_DIR      Absolute path to an existing key pair outside the workspace.
 EOF
 }
 
@@ -34,6 +37,7 @@ OS_VERSION="24.04"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/lib/target-arch.sh"
+source "${SCRIPT_DIR}/lib/release-signing.sh"
 target_arch_resolve
 
 while [[ $# -gt 0 ]]; do
@@ -91,6 +95,9 @@ if [[ -z "${HELM_BINARY}" ]]; then
 fi
 
 WORKDIR="$(cd "$(dirname "${WORKDIR}")" && pwd)/$(basename "${WORKDIR}")"
+if [[ -n "${RELEASE_SIGNING_KEY_DIR:-}" ]]; then
+  RELEASE_SIGNING_KEY_DIR="$(resolve_release_signing_key_dir "${RELEASE_SIGNING_KEY_DIR}" "${WORKDIR}")"
+fi
 ZONCTL_BINARY="$(cd "$(dirname "${ZONCTL_BINARY}")" && pwd)/$(basename "${ZONCTL_BINARY}")"
 HELM_BINARY="$(cd "$(dirname "${HELM_BINARY}")" && pwd)/$(basename "${HELM_BINARY}")"
 RELEASE_INPUT_DIR="${WORKDIR}/release-input"
@@ -206,7 +213,10 @@ if [[ ! -x "${HELM_BINARY}" ]]; then
   exit 1
 fi
 
-if [[ ! -f "${PRIVATE_KEY_PATH}" || ! -f "${PUBLIC_KEY_PATH}" ]]; then
+if [[ -n "${RELEASE_SIGNING_KEY_DIR:-}" ]]; then
+  PRIVATE_KEY_PATH="${RELEASE_SIGNING_KEY_DIR}/release-signing.key"
+  install -m 0644 "${RELEASE_SIGNING_KEY_DIR}/release-signing.pub" "${PUBLIC_KEY_PATH}"
+elif [[ ! -f "${PRIVATE_KEY_PATH}" || ! -f "${PUBLIC_KEY_PATH}" ]]; then
   if ! command -v openssl >/dev/null 2>&1; then
     echo "init-bundle-workspace: openssl is required to generate ${PRIVATE_KEY_PATH}" >&2
     exit 1
@@ -350,6 +360,7 @@ Build-machine helper requirement:
   bundle includes the bundle-local Helm launcher used during target-host install
 EOF
 
+signing_key_path_json="$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1]))' "${PRIVATE_KEY_PATH}")"
 cat >"${CONFIG_PATH}" <<EOF
 {
   "schemaVersion": 1,
@@ -357,7 +368,7 @@ cat >"${CONFIG_PATH}" <<EOF
   "releaseInputDir": "${RELEASE_INPUT_DIR}",
   "bundleDir": "${BUNDLE_DIR}",
   "signingKeyId": "release-signing-key",
-  "signingPrivateKeyPath": "${PRIVATE_KEY_PATH}",
+  "signingPrivateKeyPath": ${signing_key_path_json},
   "hostBaseline": {
     "os": "ubuntu",
     "osVersion": "${OS_VERSION}",

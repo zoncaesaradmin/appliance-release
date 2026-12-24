@@ -108,6 +108,20 @@ def test_rejects_relative_mini_app_input_dir() -> None:
             raise AssertionError(result.stdout)
 
 
+def test_signing_config_requires_an_absolute_directory_and_upgrade_sources() -> None:
+    with tempfile.TemporaryDirectory(prefix="build-and-publish-signing-") as tmp_dir:
+        tmp = Path(tmp_dir)
+        config = tmp / "config.yaml"
+        for key_dir, message in (
+            ("keys", "release.signing_key_dir must be an absolute build-host path"),
+            ("/tmp/keys", "release.signing_key_dir requires release.supported_upgrade_sources"),
+        ):
+            write(config, MINIMAL_VALID_CONFIG.replace("release:\n", f"release:\n  signing_key_dir: {key_dir}\n"))
+            result = run_build_publish_config(config, tmp / "run")
+            if result.returncode == 0 or message not in result.stdout:
+                raise AssertionError(result.stdout)
+
+
 def test_dockerhub_source_names_are_not_overwritten_before_lookup() -> None:
     """Configured DOCKERHUB_* source names must survive worker initialization."""
     with tempfile.TemporaryDirectory(prefix="build-and-publish-config-") as tmp_dir:
@@ -613,6 +627,7 @@ def test_build_runner_collects_published_export_for_target_transport() -> None:
 def main() -> None:
     test_requires_local()
     test_rejects_relative_mini_app_input_dir()
+    test_signing_config_requires_an_absolute_directory_and_upgrade_sources()
     test_dockerhub_source_names_are_not_overwritten_before_lookup()
     test_collects_dockerhub_names_with_existing_env_forwarding_pattern()
     test_static_http_does_not_forward_bundle_store_credentials()

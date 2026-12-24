@@ -3,10 +3,11 @@
 ## Project Context
 
 This repository is one part of the Zon Appliance / Zonited platform. Read
-`PROJECT.md` in this repository before making cross-repository changes. The
-three repositories are one product:
+`PROJECT.md` in this repository before making cross-repository changes. Four
+repositories contribute to the product.
 
-- `appliance-code` owns product services, UI, OpenAPI, catalogs and charts.
+- `appliance-code` owns product services, legacy UI source, OpenAPI, catalogs and charts.
+- `appliance-ui` owns the standalone UI source and runnable image.
 - `appliance-ctl` owns `zonctl`, signed-bundle validation, K3s/Helm lifecycle,
   storage, secrets, health and diagnostics.
 - `appliance-release` owns build/publish orchestration, signed offline bundle
@@ -51,7 +52,7 @@ These rules apply to all code, scripts, tests, workflows, and documentation in t
 
 ## Installation Model
 
-- V1 has one production package: the complete signed air-gapped appliance bundle produced from pinned `appliance-code` inputs.
+- V1 has one production package. The complete signed air-gapped appliance bundle uses pinned `appliance-code` and `appliance-ui` inputs.
 - Installation, startup, normal operation, authentication, builds, registry use, backup, restore, diagnostics, and upgrade must not require public internet access.
 - Do not add a connected installer, install-time downloader, remote package repository requirement, phone-home behavior, external license check, dynamic plugin fetch, or background internet updater.
 

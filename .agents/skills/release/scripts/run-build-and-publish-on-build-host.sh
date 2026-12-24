@@ -10,6 +10,7 @@ set +H
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=/dev/null
 source "${SCRIPT_DIR}/common.sh"
+source "${SCRIPT_DIR}/sync-release-source.sh"
 
 usage() {
   cat <<'EOF'
@@ -19,7 +20,7 @@ usage: run-build-and-publish-on-build-host.sh \
   [options]
 
 From the Mac/devhost: live-repo preflight, scp build-publish YAML, sync remote
-appliance-release, SSH-run build-and-publish.sh --local with secrets from
+appliance-release and the pinned product sources, then SSH-run build-and-publish.sh --local with secrets from
 *this* shell (build_flow.mode + online/offline image pull + bundle_store *_env +
 sudo). Pack selection comes from build_flow.appliance_packs in the YAML.
 
@@ -93,8 +94,8 @@ if [[ -z "${BUILD_HOST}" ]]; then
 fi
 [[ -n "${BUILD_HOST}" ]] || fail "build_host.alias is empty"
 require_devhost_release_checkout "${SCRIPT_DIR}"
-zon_workspace_repo appliance-code >/dev/null
-zon_workspace_repo appliance-ctl >/dev/null
+code_repo="$(zon_workspace_repo appliance-code)"
+ctl_repo="$(zon_workspace_repo appliance-ctl)"
 
 require_cmd ssh
 require_cmd scp
@@ -123,13 +124,34 @@ if [[ -z "${REMOTE_REPO_SOURCE}" ]]; then
   REMOTE_REPO_SOURCE="$(resolve_local_git_origin "$(skill_release_repo_root "${SCRIPT_DIR}")")"
 fi
 [[ -n "${REMOTE_REPO_SOURCE}" ]] || fail "release_workspace.remote_repo_source is required in build-publish config"
-EFFECTIVE_REMOTE_REPO_SOURCE="$(normalize_readonly_git_source "${REMOTE_REPO_SOURCE}")"
 reject_removed_build_publish_packaging_keys "${BUILD_PUBLISH_CONFIG}"
 
 # Platform and UI builds use immutable source pins; the local working trees are not inputs.
 readonly ctl_git_ref="main"
 log "running local live-build repo preflight against release=${REMOTE_REPO_REF}, appliance-ctl=${ctl_git_ref}"
 preflight_live_release_inputs "$(skill_release_repo_root "${SCRIPT_DIR}")" "${REMOTE_REPO_REF}" "${ctl_git_ref}"
+release_repo="$(skill_release_repo_root "${SCRIPT_DIR}")"
+release_revision="$(git -C "${release_repo}" rev-parse HEAD)"
+[[ "${release_revision}" == "$(git -C "${release_repo}" rev-parse --verify --end-of-options "${REMOTE_REPO_REF}^{commit}")" ]] ||
+  fail "appliance-release checkout must match the configured local ref ${REMOTE_REPO_REF}"
+ctl_revision="$(git -C "${ctl_repo}" rev-parse "refs/heads/${ctl_git_ref}")"
+source_pins="$(git -C "${release_repo}" show "${release_revision}:configs/signed-sources.env")"
+PLATFORM_GIT_REVISION="$(printf '%s\n' "${source_pins}" | sed -n 's/^PLATFORM_GIT_REVISION=//p')"
+UI_GIT_REVISION="$(printf '%s\n' "${source_pins}" | sed -n 's/^UI_GIT_REVISION=//p')"
+[[ "${PLATFORM_GIT_REVISION}" =~ ^[0-9a-f]{40}$ && "${UI_GIT_REVISION}" =~ ^[0-9a-f]{40}$ ]] ||
+  fail 'signed-sources.env must pin appliance-code and appliance-ui to full Git revisions'
+platform_override="$(config_get_optional "${BUILD_PUBLISH_CONFIG}" build_flow.platform_source_dir || true)"
+ui_override="$(config_get_optional "${BUILD_PUBLISH_CONFIG}" build_flow.ui_source_dir || true)"
+ui_candidate="$(config_get_optional "${BUILD_PUBLISH_CONFIG}" build_flow.ui_candidate_archive || true)"
+if [[ -z "${platform_override}" ]]; then
+  git -C "${code_repo}" cat-file -e "${PLATFORM_GIT_REVISION}^{commit}" ||
+    fail "appliance-code is missing the platform pin ${PLATFORM_GIT_REVISION}"
+fi
+if [[ -z "${ui_override}${ui_candidate}" ]]; then
+  ui_repo="$(zon_workspace_repo appliance-ui)"
+  git -C "${ui_repo}" cat-file -e "${UI_GIT_REVISION}^{commit}" ||
+    fail "appliance-ui is missing the UI pin ${UI_GIT_REVISION}"
+fi
 
 BUILD_ENV_NAMES=()
 while IFS= read -r _env_name; do
@@ -211,18 +233,37 @@ scp -q "${BUILD_PUBLISH_CONFIG}" "${BUILD_HOST}:${REMOTE_CONFIG_PATH}"
 } | tee "${transfer_log}" >/dev/null
 
 if ! bool_true "${SKIP_REPO_SYNC}"; then
-  release_repo_sync_remote_cmd="$(render_ensure_remote_release_repo_cmd "${REMOTE_REPO_PATH}" "${EFFECTIVE_REMOTE_REPO_SOURCE}" "${REMOTE_REPO_REF}")"
-  log "ensuring remote appliance-release checkout on ${BUILD_HOST}"
-  if ! run_ssh_logged "${BUILD_HOST}" "${repo_sync_log}" "${release_repo_sync_remote_cmd}"; then
+  log "synchronizing appliance-release on ${BUILD_HOST}"
+  if ! sync_release_source "${BUILD_HOST}" "${release_repo}" "${release_revision}" "${REMOTE_REPO_PATH}" >"${repo_sync_log}" 2>&1; then
     fail "failed to sync appliance-release on ${BUILD_HOST}; see ${repo_sync_log}"
   fi
 else
   log "skipping release repo sync (--skip-repo-sync)"
 fi
 
+{
+  if [[ -z "${platform_override}" ]]; then
+    sync_release_source "${BUILD_HOST}" "${code_repo}" "${PLATFORM_GIT_REVISION}" "${REMOTE_BUILD_ROOT}/sources/appliance-code" || exit 1
+  fi
+  if [[ -z "${ui_override}${ui_candidate}" ]]; then
+    sync_release_source "${BUILD_HOST}" "${ui_repo}" "${UI_GIT_REVISION}" "${REMOTE_BUILD_ROOT}/sources/appliance-ui" || exit 1
+  fi
+  sync_release_source "${BUILD_HOST}" "${ctl_repo}" "${ctl_revision}" "${REMOTE_BUILD_ROOT}/sources/appliance-ctl"
+} 2>&1 | tee "${RUN_DIR}/logs/product-source-sync.log"
+
 remote_worker="${REMOTE_REPO_PATH}/.agents/skills/release/scripts/build-and-publish.sh"
 remote_cmd="set -euo pipefail
 ${REMOTE_ENV_EXPORTS}
+expected_release=$(shell_quote "${release_revision}")
+actual_release=\$(git -C $(shell_quote "${REMOTE_REPO_PATH}") rev-parse HEAD)
+if [[ \$actual_release != \$expected_release ]]; then
+  echo \"Build-host appliance-release is \$actual_release, expected \$expected_release\" >&2
+  exit 1
+fi
+export CTL_REPO_SOURCE=$(shell_quote "${REMOTE_BUILD_ROOT}/sources/appliance-ctl")
+export USE_LOCAL_CHECKOUTS=1
+export ZON_RELEASE_REPO_SOURCE=$(shell_quote "${REMOTE_REPO_SOURCE}")
+export PRODUCT_VERSION=$(shell_quote "${PRODUCT_VERSION:-}")
 if [[ ! -f $(shell_quote "${remote_worker}") ]]; then
   echo \"build-and-publish.sh not found at ${remote_worker}; pull remote_repo_ref on the build host\" >&2
   exit 1

@@ -1,6 +1,6 @@
 # Zon Appliance / Zonited Project Context
 
-This repository is part of one platform implemented across three repositories:
+Four repositories implement this platform.
 
 | Repository | Responsibility |
 | --- | --- |

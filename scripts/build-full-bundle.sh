@@ -60,6 +60,7 @@ See docs/offline-build-deps.md.
 Optional overrides:
   PRODUCT_VERSION=0.1.0         # overrides configs/default-product-version
   SUPPORTED_UPGRADE_SOURCES=0.1.0,0.1.1  # optional exact previous versions to sign
+  RELEASE_SIGNING_KEY_DIR=/abs/path/to/keys  # reuse an existing key pair for a signed upgrade
   RELEASE_WORK_ROOT=${TMPDIR:-/tmp}/appliance-build
   K3S_VERSION_OVERRIDE=v1.30.4+k3s1
   HELM_VERSION=v3.21.1
@@ -163,6 +164,7 @@ source "${DEFAULTS_FILE}"
 set +a
 source "${RELEASE_REPO_DIR}/configs/signed-sources.env"
 source "${SCRIPT_DIR}/lib/pinned-source.sh"
+source "${SCRIPT_DIR}/lib/release-signing.sh"
 
 # Reject removed offline/local archive path knobs.
 _removed_offline_build_inputs=(
@@ -305,6 +307,13 @@ HELM_BINARY="${USER_HELM_BINARY:-${HELM_BINARY:-}}"
 HELM_VERSION="${USER_HELM_VERSION:-${HELM_VERSION:-}}"
 VALUES_FILE_SOURCE="${USER_VALUES_FILE_SOURCE:-${VALUES_FILE:-}}"
 RELEASE_WORK_ROOT="${USER_RELEASE_WORK_ROOT:-${RELEASE_WORK_ROOT:-${TMPDIR:-/tmp}/appliance-build}}"
+if [[ -n "${RELEASE_SIGNING_KEY_DIR:-}" ]]; then
+  if [[ -z "${SUPPORTED_UPGRADE_ARGS}" ]]; then
+    echo 'build-full-bundle: RELEASE_SIGNING_KEY_DIR requires explicit SUPPORTED_UPGRADE_SOURCES' >&2
+    exit 2
+  fi
+  RELEASE_SIGNING_KEY_DIR="$(resolve_release_signing_key_dir "${RELEASE_SIGNING_KEY_DIR}" "${RELEASE_WORK_ROOT}")"
+fi
 CODE_REPO_SOURCE="${USER_CODE_REPO_SOURCE:-${RELEASE_WORK_ROOT}/sources/appliance-code}"
 UI_REPO_SOURCE="${UI_REPO_SOURCE:-${RELEASE_WORK_ROOT}/sources/appliance-ui}"
 EXPORT_DIR="${RELEASE_WORK_ROOT}/export"
@@ -1566,8 +1575,8 @@ set_env_var() {
 
   printf -v escaped '%q' "${value}"
   tmp="${file}.tmp"
-  awk -v key="${name}" -v val="${escaped}" '
-    BEGIN { done = 0 }
+  ZON_RELEASE_CONFIG_VALUE="${escaped}" awk -v key="${name}" '
+    BEGIN { done = 0; val = ENVIRON["ZON_RELEASE_CONFIG_VALUE"] }
     $0 ~ ("^" key "=") { print key "=" val; done = 1; next }
     { print }
     END {
@@ -2947,6 +2956,7 @@ fi
 
 cp "${DEFAULTS_FILE}" "${CONFIG_OUT}"
 set_env_var "${CONFIG_OUT}" WORKDIR "${WORKSPACE}"
+set_env_var "${CONFIG_OUT}" RELEASE_SIGNING_KEY_DIR "${RELEASE_SIGNING_KEY_DIR:-}"
 set_env_var "${CONFIG_OUT}" PRODUCT_VERSION "${PRODUCT_VERSION}"
 set_env_var "${CONFIG_OUT}" OS_VERSION "${OS_VERSION}"
 set_env_var "${CONFIG_OUT}" K3S_VERSION "${K3S_VERSION}"

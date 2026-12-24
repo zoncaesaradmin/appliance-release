@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the complete three-repository commit -> build/publish -> install loop.
+# Run the complete repository commit -> build/publish -> install loop.
 #
 # This is an orchestration wrapper.  The product release path remains
 # run-release-from-devhost.sh; this script only adds repeatable commit,
@@ -21,12 +21,12 @@ usage: run-release-loop.sh \
   [--force-application-refresh | --clean-reinstall-preserve-data | --clean-reinstall-discard-data]
 
 Run the configured workflow on the current devhost:
-  1. commit and push aligned appliance-release/appliance-ctl/appliance-code
+  1. commit appliance-code, appliance-ctl, appliance-ui and appliance-release
   2. repair known deterministic packaging failures or seed dependencies
   3. run run-release-from-devhost.sh (build/publish/install/verify)
   4. retry the release after verified recovery
 
-Set ZON_WS to the absolute workstation directory containing the three repositories.
+Set ZON_WS to the absolute workstation directory containing the four repositories.
 The three paths are the existing role configs. The wrapper derives the commit
 helper, commit message, build host, remote checkout path,
 architecture, and dependency seed command itself. In offline mode, a failed
@@ -86,8 +86,8 @@ run_logged() {
 
 run_commit() {
   local log_path=$1
-  local args=(--root "$REPO_ROOT" --message "$COMMIT_MESSAGE")
-  run_logged "$log_path" env TARGET_ARCH="$TARGET_ARCH" bash "$COMMIT_SCRIPT" "${args[@]}"
+  run_logged "$log_path" env TARGET_ARCH="$TARGET_ARCH" bash "$COMMIT_SCRIPT" \
+    "$REPO_ROOT" "$RELEASE_BRANCH" "$COMMIT_MESSAGE" "$UPDATE_UI_PIN"
 }
 
 run_release() {
@@ -109,7 +109,7 @@ run_release() {
   if bool_true "$CLEAN_REINSTALL_DISCARD_DATA"; then
     args+=(--clean-reinstall-discard-data)
   fi
-  # Keep the complete release run outside all three repositories.  The commit
+  # Keep the complete release run outside all four repositories. The commit
   # helper runs `make clean` in every checkout before each retry, and those
   # clean targets intentionally remove repository-local .run directories.
   local attempt_run_dir="${RUN_DIR}/attempt-${ATTEMPT}/release-run"
@@ -169,7 +169,7 @@ run_seed_deps() {
   local remote_command="set -euo pipefail
 ${remote_exports}
 cd $(shell_quote "$REMOTE_REPO_PATH")
-RELEASE_WORK_ROOT=$(shell_quote "$REMOTE_BUILD_ROOT") TARGET_ARCH=$(shell_quote "$TARGET_ARCH") make seed-build-deps"
+RELEASE_WORK_ROOT=$(shell_quote "$REMOTE_BUILD_ROOT") TARGET_ARCH=$(shell_quote "$TARGET_ARCH") UI_NPM_SOURCE_DIR=$(shell_quote "$UI_SOURCE_OVERRIDE") make seed-build-deps"
   run_logged "$log_path" ssh "$BUILD_HOST" "$remote_command"
 }
 
@@ -244,9 +244,15 @@ REPO_ROOT="$(zon_workspace_root)"
 RELEASE_ROOT="$(zon_workspace_repo appliance-release)"
 code_repo_dir="$(zon_workspace_repo appliance-code)"
 zon_workspace_repo appliance-ctl >/dev/null
+zon_workspace_repo appliance-ui >/dev/null
 
-COMMIT_SCRIPT="$HOME/.codex/skills/appliance-three-repo-commit/scripts/three-repo-commit.sh"
-[[ -f "$COMMIT_SCRIPT" ]] || die "three-repo commit script not found: $COMMIT_SCRIPT"
+COMMIT_SCRIPT="$SCRIPT_DIR/commit-release-repositories.sh"
+RELEASE_BRANCH="$(config_get_optional "$BUILD_PUBLISH_CONFIG" release_workspace.remote_repo_ref || true)"
+RELEASE_BRANCH="${RELEASE_BRANCH:-main}"
+UPDATE_UI_PIN=false
+if [[ -n "$(config_get_optional "$BUILD_PUBLISH_CONFIG" release.update_ui_pin || true)" ]]; then
+  UPDATE_UI_PIN="$(config_require_bool "$BUILD_PUBLISH_CONFIG" release.update_ui_pin)"
+fi
 
 COMMIT_MESSAGE="chore: automated appliance release"
 RELEASE_RUNNER="$RELEASE_ROOT/.agents/skills/release/scripts/run-release-from-devhost.sh"
@@ -259,6 +265,7 @@ BUILD_FLOW_MODE=$(resolve_build_flow_mode "$BUILD_PUBLISH_CONFIG")
 TARGET_ARCH=$(resolve_target_arch_from_config "$BUILD_PUBLISH_CONFIG")
 REMOTE_BUILD_ROOT=$(resolve_build_publish_remote_build_root "$BUILD_PUBLISH_CONFIG")
 REMOTE_REPO_PATH=$(derive_remote_repo_path_from_build_root "$REMOTE_BUILD_ROOT")
+UI_SOURCE_OVERRIDE="$(config_get_optional "$BUILD_PUBLISH_CONFIG" build_flow.ui_source_dir || true)"
 DEPS_ENV_NAMES=()
 while IFS= read -r env_name; do
   [[ -n "$env_name" ]] && DEPS_ENV_NAMES+=("$env_name")
@@ -271,7 +278,7 @@ RUN_ROOT="$HOME/.run/appliance-release-loop"
 [[ -d "$RELEASE_ROOT" ]] || die "release_root does not exist: $RELEASE_ROOT"
 case "$RUN_ROOT/" in
   "$RELEASE_ROOT/.run/"*)
-    die "run_root must not be under release_root/.run because the three-repo commit helper cleans that directory"
+    die "run_root must not be under release_root/.run because the release commit helper cleans that directory"
     ;;
 esac
 RUN_ID=$(date -u +%Y%m%dT%H%M%SZ)

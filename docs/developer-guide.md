@@ -140,9 +140,12 @@ bash "$ZON_WS/appliance-release/.agents/skills/release/scripts/run-release-loop.
   --install-config "$HOME/ec2-install.yaml"
 ```
 
-The loop commits and pushes the lock with pending platform changes, builds and
-publishes the signed bundle, and installs and verifies it on the configured
-target. To try the rebuilt apps on an appliance already running the same
+The loop commits pending changes in `appliance-code`, `appliance-ctl`,
+`appliance-ui`, and `appliance-release`. It publishes the selected platform,
+installer, and release Git branches and transfers the pinned internal UI
+source to the build host over SSH. Review pending files in all four checkouts
+before starting the loop. The loop then builds, publishes and verifies the
+signed bundle on the configured target. To try the rebuilt apps on an appliance already running the same
 bundle version, append `--force-application-refresh` to refresh workloads in
 place. See the [operator guide](operator-guide.md) for install modes.
 
@@ -157,11 +160,30 @@ install profile. Production releases use all delivery packs. See
 ### Qualify a candidate on a disposable appliance
 
 1. Set a unique candidate bundle version and `release.publish_latest_alias: false`.
+   For an in-place upgrade, set `release.signing_key_dir` to the existing
+   disposable key directory on the build host and `release.supported_upgrade_sources`
+   to the exact installed release version.
 2. Set `build_flow.mini_app_input_dir` to an absolute path outside the build-host
    release workspace. Include the OCI archive, OpenAPI contract and release
    descriptor for every app in the candidate.
 3. Run the release loop against the disposable appliance. After installation,
    run `zonctl verify` and smoke-test each app.
+
+These build/publish settings select the existing disposable key on the .151
+builder and the release currently installed on .155.
+
+```yaml
+release:
+  signing_key_dir: /home/zonsys/zon-ui-default.2EvyPL/build/workspace/keys
+  supported_upgrade_sources: 0.1.0-signed-ui-pin.20261224022253
+  publish_latest_alias: false
+```
+
+Use the installed version reported by `zonctl status` for subsequent upgrades.
+Keep the key directory outside the new build's work root. The build reads the
+private key in place, exports the matching public key, and writes the supported
+versions into the signed manifest. Direct builds accept the same values through
+`RELEASE_SIGNING_KEY_DIR` and `SUPPORTED_UPGRADE_SOURCES`.
 
 ### Update the signed platform and UI pins
 
@@ -172,10 +194,11 @@ contract export. The normal release build checks out both pins and builds the
 UI from `appliance-ui`. The existing UI archive input is an explicit candidate
 option.
 
-By default, stage the reviewed Git checkouts under
-`$RELEASE_WORK_ROOT/sources/appliance-code` and
-`$RELEASE_WORK_ROOT/sources/appliance-ui`. The build copies the exact pins from
-those checkouts. To use another pair of synchronized checkouts, set
+The devhost runner stages the reviewed commits under
+`$RELEASE_WORK_ROOT/sources` before packaging. To promote the committed UI HEAD
+as part of the automation, set `release.update_ui_pin: true` in the
+build/publish config. The loop checks the UI's platform revision and contract,
+then commits the new UI pin with the release changes. To use another pair of synchronized checkouts, set
 `build_flow.platform_source_dir` and `build_flow.ui_source_dir` to their
 absolute build-host paths. Offline builders also use the LAN-seeded npm
 dependency image for the UI lockfile.

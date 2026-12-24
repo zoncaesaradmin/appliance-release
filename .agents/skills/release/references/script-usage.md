@@ -21,9 +21,9 @@ export ONLINE_IMAGE_TAG=latest
 export ONLINE_REGISTRY_USER=zoncaesaradmin
 export ONLINE_REGISTRY_TOKEN='...'
 export ONLINE_REGISTRY_TLS_VERIFY=true
-export APPLIANCE_BUILD_SUDO_PASSWORD='caesar'
-export APPLIANCE_TARGET_SUDO_PASSWORD='caesar'
-export APPLIANCE_FIRST_ADMIN_PASSWORD='ins3965!'
+export APPLIANCE_BUILD_SUDO_PASSWORD='<set in your shell>'
+export APPLIANCE_TARGET_SUDO_PASSWORD='<set in your shell>'
+export APPLIANCE_FIRST_ADMIN_PASSWORD='<set in your shell>'
 export APPLIANCE_FIRST_OPERATOR_PASSWORD='change-me-after-install'
 ```
 
@@ -451,15 +451,13 @@ repo-local skill path: `.agents/skills/release/scripts`.
 ## 7. Live Release Local Repo Preflight
 
 `run-build-and-publish-on-build-host.sh` (and thus `run-release-from-devhost.sh`)
-uses `ZON_WS` to locate the workstation checkouts and refuses to start a
-**live** remote build when one of them has uncommitted
-changes that could affect what the remote git clone builds (repo `scripts/`,
-product code, Makefiles, schemas, charts, etc.). The remote build clones
-`origin/<ref>` and hard-resets, so those local edits are never used — the guard
-exists so a dirty tree is not mistaken for “what got tested.”
+uses `ZON_WS` to locate the four checkouts. It transfers the committed release
+and installer checkouts and the pinned platform and UI revisions over SSH.
+The build host receives shallow Git checkouts with the exact selected commits.
+The preflight rejects uncommitted build-affecting changes in the release and
+installer checkouts.
 
-Local-only dirt (for example under `docs/`, `.cursor/`, `.run/`, and the
-locally executed `.agents/skills/release/` skill files) only logs a warning and
+Local-only changes such as `docs/`, `.cursor/` and `.run/` only log a warning and
 does not block. To force-continue with build-affecting dirty files (knowing the
 remote will still ignore them):
 
@@ -471,7 +469,9 @@ APPLIANCE_RELEASE_ALLOW_DIRTY=1 \
   --install-config /abs/path/to/install.yaml
 ```
 
-Unpushed commits ahead of `origin/<ref>` still fail closed; push those first.
+Release and installer commits ahead of `origin/<ref>` still fail preflight.
+The loop pushes those branches before invoking this runner. The internal UI
+source reaches the build host through the SSH transfer.
 
 ## 8. Simplest Day-To-Day Usage
 
@@ -480,9 +480,9 @@ Most days, this is enough:
 ```bash
 export DEV_REGISTRY_USER=zoncaesaradmin
 export DEV_REGISTRY_TOKEN='...'
-export APPLIANCE_BUILD_SUDO_PASSWORD='caesar'
-export APPLIANCE_TARGET_SUDO_PASSWORD='caesar'
-export APPLIANCE_FIRST_ADMIN_PASSWORD='ins3965!'
+export APPLIANCE_BUILD_SUDO_PASSWORD='<set in your shell>'
+export APPLIANCE_TARGET_SUDO_PASSWORD='<set in your shell>'
+export APPLIANCE_FIRST_ADMIN_PASSWORD='<set in your shell>'
 
 /Users/zoncaesar/ws/appliance-release/.agents/skills/release/scripts/run-release-from-devhost.sh \
   --config /Users/you/lab-devhost.yaml \
@@ -514,8 +514,7 @@ recovery. This protects the declared development data through a verified
 backup/restore sequence; it does not mean the underlying storage is never
 temporarily reset.
 
-Before the remote build starts, the live path checks the local
-`appliance-release`, `appliance-code`, and `appliance-ctl` repos and fails
-closed if any of them are dirty or ahead of the remote ref the build host will
-clone. This prevents a long live run from silently building stale remote `main`
-while local cross-repo fixes are only in the workspace.
+Before packaging, the runner checks that the selected source revisions exist.
+The signed-source file determines the platform and UI commits. The
+build/publish receipt records the actual platform revision so installed API
+checks use the corresponding contract.

@@ -39,6 +39,7 @@ Read each participating repository's `AGENTS.md` before making code or command d
 - `appliance-release`
 - `appliance-ctl`
 - `appliance-code`
+- `appliance-ui`
 
 ## Offline build-host dependencies
 
@@ -85,9 +86,9 @@ TARGET_ARCH=amd64 make seed-build-deps
 Skill config: see `references/config.build-publish.example.yaml`
 (`mode: online` + `online_image_pull` / `mode: offline` + `offline_image_pull`).
 
-Product source (`appliance-code` / `appliance-ctl`) is **not** under `deps/` —
-this skill's workspace sync provides local trees; with `OFFLINE_BUILD=1` or
-`USE_LOCAL_CHECKOUTS=1`, packaging uses those trees without fetching remotes.
+The devhost runner transfers committed Git checkouts to the build host over
+SSH. The platform and standalone UI are selected by the signed source pins.
+Packaging uses the synchronized sources in both build modes.
 
 See [docs/offline-build-deps.md](../../../docs/offline-build-deps.md).
 
@@ -103,7 +104,7 @@ Configs are **three YAML/JSON files** (one role each). Start from:
 Index: [config.example.yaml](references/config.example.yaml).
 
 Set `ZON_WS` to the absolute workstation root containing `appliance-release`,
-`appliance-code`, and `appliance-ctl`. Use the configured remote build root
+`appliance-code`, `appliance-ctl`, and `appliance-ui`. Use the configured remote build root
 for the build host.
 
 Day-to-day e2e:

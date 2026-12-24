@@ -110,7 +110,7 @@ if [[ -z "${RELEASE_VERSION}" ]]; then
   RELEASE_VERSION="$(read_default_product_version "${SKILL_RELEASE_REPO_ROOT}")"
 fi
 if [[ -z "${REMOTE_REPO_SOURCE}" ]]; then
-  REMOTE_REPO_SOURCE="$(resolve_local_git_origin "${SKILL_RELEASE_REPO_ROOT}")"
+  REMOTE_REPO_SOURCE="${ZON_RELEASE_REPO_SOURCE:-$(resolve_local_git_origin "${SKILL_RELEASE_REPO_ROOT}")}"
 fi
 [[ -n "${REMOTE_REPO_SOURCE}" ]] || fail "release_workspace.remote_repo_source is required (or run from a checkout with origin)"
 EFFECTIVE_REMOTE_REPO_SOURCE="$(normalize_readonly_git_source "${REMOTE_REPO_SOURCE}")"
@@ -121,6 +121,11 @@ resolve_bundle_store_mode "${CONFIG_PATH}" >/dev/null
 
 BUILD_FLOW_MODE="$(resolve_build_flow_mode "${CONFIG_PATH}")"
 SUPPORTED_UPGRADE_SOURCES="$(config_get_optional "${CONFIG_PATH}" "release.supported_upgrade_sources" || true)"
+RELEASE_SIGNING_KEY_DIR="$(config_get_optional "${CONFIG_PATH}" "release.signing_key_dir" || true)"
+if [[ -n "${RELEASE_SIGNING_KEY_DIR}" ]]; then
+  [[ "${RELEASE_SIGNING_KEY_DIR}" == /* ]] || fail 'release.signing_key_dir must be an absolute build-host path'
+  [[ -n "${SUPPORTED_UPGRADE_SOURCES}" ]] || fail 'release.signing_key_dir requires release.supported_upgrade_sources'
+fi
 MINI_APP_INPUT_DIR="$(config_get_optional "${CONFIG_PATH}" "build_flow.mini_app_input_dir" || true)"
 if [[ -n "${MINI_APP_INPUT_DIR}" && ( "${MINI_APP_INPUT_DIR}" != /* || "${MINI_APP_INPUT_DIR}" == *:* ) ]]; then
   fail "build_flow.mini_app_input_dir must be an absolute build-host path without a colon"
@@ -339,6 +344,7 @@ build_env_prefix="$(append_env_assignments "${BUILD_PRODUCT_ENV_PREFIX}" \
   "ZON_MINI_APP_INPUT_DIR" "${MINI_APP_INPUT_DIR}" \
   "ZON_UI_CANDIDATE_ARCHIVE" "${UI_CANDIDATE_ARCHIVE}" \
   "ZON_UI_CANDIDATE_SHA256" "${UI_CANDIDATE_SHA256}" \
+  "RELEASE_SIGNING_KEY_DIR" "${RELEASE_SIGNING_KEY_DIR}" \
   "SUPPORTED_UPGRADE_SOURCES" "${SUPPORTED_UPGRADE_SOURCES}")"
 build_cmd="cd $(shell_quote "${REMOTE_CWD}") && set -euo pipefail && ${build_env_prefix}${BUILD_CMD}"
 publish_cmd="cd $(shell_quote "${REMOTE_CWD}") && set -euo pipefail && ${PUBLISH_PRODUCT_ENV_PREFIX}${EFFECTIVE_PUBLISH_CMD}"
@@ -360,11 +366,16 @@ validate_collected_release_artifacts
 release_stage_finish 0
 
 remote_release_commit="$(git -C "${REMOTE_CWD}" rev-parse HEAD 2>/dev/null || true)"
+platform_revision="$(git -C "${REMOTE_BUILD_ROOT}/repos/appliance-code" rev-parse HEAD)"
+ui_revision=""
+if [[ -z "${UI_CANDIDATE_ARCHIVE}" ]]; then
+  ui_revision="$(git -C "${REMOTE_BUILD_ROOT}/repos/appliance-code/.run/standalone-ui" rev-parse HEAD)"
+fi
 BUILD_HOST="local@$(hostname -s 2>/dev/null || hostname 2>/dev/null || echo build-host)"
 
 PYTHONPATH="${SCRIPT_DIR}${PYTHONPATH:+:${PYTHONPATH}}" python3 - "${RUN_DIR}" "${CONFIG_PATH}" "${BUILD_HOST}" "${REMOTE_CWD}" "${RELEASE_VERSION}" \
   "${BOOTSTRAP_CMD}" "${BUILD_CMD}" "${EFFECTIVE_PUBLISH_CMD}" "${remote_release_commit}" \
-  "${REMOTE_REPO_SOURCE}" "${EFFECTIVE_REMOTE_REPO_SOURCE}" "${REMOTE_REPO_REF}" <<'PY'
+  "${REMOTE_REPO_SOURCE}" "${EFFECTIVE_REMOTE_REPO_SOURCE}" "${REMOTE_REPO_REF}" "${platform_revision}" "${ui_revision}" <<'PY'
 import json
 from pathlib import Path
 import sys
@@ -383,7 +394,9 @@ run_dir = Path(sys.argv[1])
     remote_repo_source,
     effective_remote_repo_source,
     remote_repo_ref,
-) = sys.argv[2:13]
+    platform_revision,
+    ui_revision,
+) = sys.argv[2:15]
 
 def read_text(path: Path):
     return path.read_text(encoding="utf-8") if path.is_file() else None
@@ -439,6 +452,8 @@ payload = {
     # bundle. Keep that identity for the install coordinator's comparison.
     "releaseId": (release_manifest or {}).get("releaseId") if release_manifest else None,
     "remoteReleaseCommit": remote_release_commit or None,
+    "platformRevision": platform_revision,
+    "uiRevision": ui_revision or None,
     "remoteRepoSource": remote_repo_source or None,
     "effectiveRemoteRepoSource": effective_remote_repo_source or None,
     "remoteRepoRef": remote_repo_ref or None,

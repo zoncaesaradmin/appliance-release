@@ -1,20 +1,26 @@
 ---
 name: appliance-release-loop
-description: Run the complete Zon three-repository commit, dependency-seed, build, publish, install, and verify workflow with bounded repair retries.
+description: Run the Zon four-repository commit, dependency-seed, build, publish, install, and verify workflow with bounded repair retries.
 ---
 
 # Appliance release loop
 
 Use this skill when a release must move from local source changes through all
-three repositories and then through the existing build-host/target workflow.
+four repositories and then through the existing build-host/target workflow.
 The deterministic entrypoint is the tracked script
 `../release/scripts/run-release-loop.sh`; it is usable from a Codex devhost,
-the Hermes host, or another machine with the three repositories and SSH access.
+the Hermes host, or another machine with the four repositories and SSH access.
 
 The script does not replace the product release path. It calls
 `run-release-from-devhost.sh` with the three existing role configs, and only
 adds the surrounding commit/push, automatic offline dependency seeding, and
 bounded retry behavior.
+
+The tracked commit helper commits pending changes in the four checkouts. It
+pushes the selected platform, installer, and release branches to their
+origins. The internal UI commit is local and the runner transfers the signed
+UI pin over SSH. Set `release.update_ui_pin` to `true` to include the
+committed UI checkout after checking its contract against the pinned platform.
 
 ## Run it
 
@@ -63,13 +69,13 @@ stops the loop with logs and installed state preserved. A post-install check
 cannot cause another reset/reinstall or dependency seed automatically.
 
 The loop stores its attempt directories under
-`$HOME/.run/appliance-release-loop/<run-id>`, outside all three repositories.
+`$HOME/.run/appliance-release-loop/<run-id>`, outside all four repositories.
 This also keeps the collected signed bundle available when the commit helper
 runs each repository's `make clean` before a retry.
 
 Retries are bounded by three attempts in the tracked wrapper. A repair hook
-must not push: the existing `appliance-three-repo-commit` helper owns review,
-commit, and push. Retries follow dependency seeding, a verified deterministic
+must not push. The tracked `commit-release-repositories.sh` helper handles
+commit and push. Retries follow dependency seeding, a verified deterministic
 repair, or reuse of verified build artifacts after an install-stage failure.
 
 Do not use this skill to bypass the release skill's signed-bundle checks,

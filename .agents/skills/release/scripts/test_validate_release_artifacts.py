@@ -233,6 +233,30 @@ def test_rejects_deployment_topology_mismatch() -> None:
             raise AssertionError(result.stderr)
 
 
+def test_upgrade_sources_must_match_the_signed_manifest_and_compatibility_artifact() -> None:
+    with tempfile.TemporaryDirectory(prefix="release-artifact-upgrade-sources-") as tmp_dir:
+        root = Path(tmp_dir)
+        populate_positive_case(root)
+        sources = ["1.0.0-lab.20261224022253"]
+        release_path = root / "release-input" / "release-input.json"
+        release = json.loads(release_path.read_text())
+        release["compatibility"]["supportedUpgradeSources"] = sources
+        write(release_path, json.dumps(release))
+        result = run_validator(root)
+        assert result.returncode != 0 and "compatibility artifact supportedUpgradeSources" in result.stderr
+
+        write(root / "release-input" / "compatibility.json", json.dumps({"supportedUpgradeSources": sources}))
+        result = run_validator(root)
+        assert result.returncode != 0 and "bundle manifest supportedUpgradeSources" in result.stderr
+
+        manifest_path = root / "bundle" / "release-manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        manifest["compatibility"]["supportedUpgradeSources"] = sources
+        write(manifest_path, json.dumps(manifest))
+        result = run_validator(root)
+        assert result.returncode == 0, result.stderr
+
+
 def test_rejects_missing_host_packages_when_flags_false() -> None:
     """Complete product release-input always requires host-packages."""
     with tempfile.TemporaryDirectory(prefix="release-artifact-validator-") as tmp_dir:
@@ -824,6 +848,7 @@ def main() -> None:
     test_storage_network_pack_is_independent_of_optional_packs()
     test_positive_case()
     test_rejects_deployment_topology_mismatch()
+    test_upgrade_sources_must_match_the_signed_manifest_and_compatibility_artifact()
     test_rejects_missing_host_packages_when_flags_false()
     test_foundation_pack_rejects_missing_host_support_from_bundle()
     test_foundation_pack_allows_catalog_optional_artifacts_absent_from_release_input()

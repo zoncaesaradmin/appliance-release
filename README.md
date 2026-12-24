@@ -1,15 +1,16 @@
 # appliance-release
 
-These three repositories form the Zon appliance platform:
+Four repositories form the Zon appliance platform.
 
-- `appliance-code` is the product source: backend services, shared UI, Geo UI, Helm charts, metadata catalogs, image definitions, and component tests.
+- `appliance-code` provides backend services, API contracts, charts, catalogs, and legacy UI source.
+- `appliance-ui` provides the standalone UI image used by signed releases.
 - `appliance-ctl` contains `zonctl`, the installer and lifecycle controller. It validates signed release inputs, manages K3s and Helm, deploys services, handles secrets/storage, and performs health checks, upgrades, rollback, and diagnostics.
 - `appliance-release` is the release orchestration and packaging layer. It builds and publishes pinned artifacts, assembles the signed offline bundle, and coordinates build/install verification.
 
-The normal flow is: `appliance-code` produces product artifacts → `appliance-release` packages and signs them → `appliance-ctl` installs and operates them. Cross-repository changes must keep the signed manifest, image digests, chart values, namespaces, service endpoints, installer behavior, and tests aligned.
+`appliance-release` builds and signs the pinned platform and UI artifacts. `appliance-ctl` installs and operates the signed bundle.
 
 See [PROJECT.md](PROJECT.md) for the shared functional model and working
-guidelines across all three repositories.
+guidelines across the four repositories.
 
 ## Build and install
 
