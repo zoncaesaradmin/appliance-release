@@ -69,7 +69,7 @@ exit 17
                 fake_bin.mkdir()
                 (fake_bin / "ssh").write_text('''#!/bin/bash
 cmd="${!#}"
-if [[ "$cmd" == *'printf %s "$HOME"'* ]]; then printf %s "$FIXTURE/remote-home"; exit 0; fi
+if [[ "$cmd" == *zon-release-ssh* ]]; then cmd="$(cat)"; fi
 if [[ "$cmd" == *'df -k --output=avail,iavail'* && "$FAIL_STAGE" == storage ]]; then
   exec bash -c "${cmd/bash -lc/bash -c}"
 fi

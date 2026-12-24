@@ -80,7 +80,15 @@ echo "bootstrap-build-host: using appliance-code at:"
 echo "  ${CODE_REPO_DIR}"
 echo "bootstrap-build-host: running one-time host bootstrap commands"
 
-make -C "${CODE_REPO_DIR}" dev-registry-login
+DEV_REGISTRY_AUTH_FILE="${DEV_REGISTRY_AUTH_FILE:-${HOME}/.config/containers/auth.json}"
+export DEV_REGISTRY_AUTH_FILE
+mkdir -p "$(dirname "${DEV_REGISTRY_AUTH_FILE}")"
+(
+  umask 077
+  printf '%s\n' "${DEV_REGISTRY_TOKEN}" | podman login --tls-verify="${DEV_REGISTRY_TLS_VERIFY}" \
+    --authfile "${DEV_REGISTRY_AUTH_FILE}" --username "${DEV_REGISTRY_USER}" --password-stdin \
+    "${DEV_REGISTRY_HOST:-${DEV_REGISTRY}}"
+)
 make -C "${CODE_REPO_DIR}" dev-sudo-setup
 
 echo

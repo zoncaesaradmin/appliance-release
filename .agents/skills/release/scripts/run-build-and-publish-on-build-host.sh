@@ -171,24 +171,20 @@ transfer_log="${RUN_DIR}/logs/build-host-config-transfer.log"
 repo_sync_log="${RUN_DIR}/logs/release-repo-sync.log"
 worker_log="${RUN_DIR}/logs/build-and-publish-remote.log"
 
-REMOTE_HOME="$(ssh -q -T "${BUILD_HOST}" 'printf %s "$HOME"')"
-[[ -n "${REMOTE_HOME}" ]] || fail "could not resolve remote HOME on ${BUILD_HOST}"
-
-# Build-host SSH sessions typically start in $HOME, so build-and-publish.sh
-# parks multi-GB validation copies under $HOME/.run/appliance-release. Clear
-# that tree before every fresh build so prior runs cannot fill the disk.
-remote_run_root="${REMOTE_HOME}/.run/appliance-release"
+remote_run_root="${REMOTE_BUILD_ROOT}/.run/appliance-release"
 if [[ -n "${REMOTE_RUN_DIR}" ]]; then
   _remote_from_override="$(appliance_release_run_root_from_run_dir "${REMOTE_RUN_DIR}" || true)"
   if [[ -n "${_remote_from_override}" ]]; then
     remote_run_root="${_remote_from_override}"
   fi
+else
+  REMOTE_RUN_DIR="${remote_run_root}/worker"
 fi
 log "pruning remote release run artifacts on ${BUILD_HOST}:${remote_run_root}"
 ssh -q -T "${BUILD_HOST}" "rm -rf $(shell_quote "${remote_run_root}")"
 
 if [[ -z "${REMOTE_CONFIG_PATH}" ]]; then
-  REMOTE_CONFIG_PATH="${REMOTE_HOME}/.config/appliance-release/build-publish.yaml"
+  REMOTE_CONFIG_PATH="${REMOTE_BUILD_ROOT}/.config/build-publish.yaml"
 fi
 
 storage_log="${RUN_DIR}/logs/build-host-storage.log"
@@ -264,6 +260,7 @@ export CTL_REPO_SOURCE=$(shell_quote "${REMOTE_BUILD_ROOT}/sources/appliance-ctl
 export USE_LOCAL_CHECKOUTS=1
 export ZON_RELEASE_REPO_SOURCE=$(shell_quote "${REMOTE_REPO_SOURCE}")
 export PRODUCT_VERSION=$(shell_quote "${PRODUCT_VERSION:-}")
+export DEV_REGISTRY_AUTH_FILE=$(shell_quote "${REMOTE_BUILD_ROOT}/.config/registry-auth.json")
 if [[ ! -f $(shell_quote "${remote_worker}") ]]; then
   echo \"build-and-publish.sh not found at ${remote_worker}; pull remote_repo_ref on the build host\" >&2
   exit 1

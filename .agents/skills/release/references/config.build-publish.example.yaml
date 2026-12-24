@@ -76,6 +76,8 @@ release_workspace:
   # Single build-host root. Skill-managed layout under this path:
   #   release/ — committed appliance-release checkout synchronized from the devhost
   #   sources/ — pinned appliance-code, appliance-ctl and appliance-ui checkouts
+  #   .config/ — the worker config and registry authentication for this workspace
+  #   .run/appliance-release/ — logs and metadata for this workspace
   #   export/ — bundle export output ($RELEASE_WORK_ROOT/export)
   #   workspace/inputs/ — K3s inputs staged by the bundle build
   remote_build_root: /home/zonsys/appliance-build

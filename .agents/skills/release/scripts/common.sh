@@ -472,10 +472,9 @@ cleanup_build_host_after_successful_release() {
   [[ -n "${build_host}" ]] || fail "cleanup_build_host_after_successful_release requires a build host"
   [[ -n "${build_publish_config}" ]] || fail "cleanup_build_host_after_successful_release requires a build-publish config"
   require_cmd ssh
-  local remote_home remote_run_root remote_build_root remote_cmd
-  remote_home="$(ssh -q -T "${build_host}" 'printf %s "$HOME"')"
-  [[ -n "${remote_home}" ]] || fail "could not resolve remote HOME on ${build_host}"
-  remote_run_root="${remote_home}/.run/appliance-release"
+  local remote_run_root remote_build_root remote_cmd
+  remote_build_root="$(resolve_build_publish_remote_build_root "${build_publish_config}")"
+  remote_run_root="${remote_build_root}/.run/appliance-release"
   if [[ -n "${remote_run_dir_override}" ]]; then
     local from_override
     from_override="$(appliance_release_run_root_from_run_dir "${remote_run_dir_override}" || true)"
@@ -483,7 +482,6 @@ cleanup_build_host_after_successful_release() {
       remote_run_root="${from_override}"
     fi
   fi
-  remote_build_root="$(resolve_build_publish_remote_build_root "${build_publish_config}")"
   remote_cmd="$(render_cleanup_build_host_work_cmd "${remote_run_root}" "${remote_build_root}")"
   log "cleaning build-host work after successful e2e on ${build_host} (${remote_run_root} + intermediates under ${remote_build_root})"
   ssh -q -T "${build_host}" "${remote_cmd}"
@@ -873,34 +871,37 @@ inject_env_path_after_sudo() {
   printf '%s\n' "${command//sudo /sudo env PATH=${env_path} }"
 }
 
+protected_ssh_receiver() {
+  local mode="$1"
+  local receiver
+  receiver="$(cat <<'EOF'
+set -e
+umask 077
+zon_release_script="$(mktemp)"
+trap 'rm -f -- "$zon_release_script"' EXIT
+cat >"$zon_release_script"
+if [[ "$1" == tty ]]; then
+  printf -v command 'env -u BASH_ENV bash -l %q' "$zon_release_script"
+  script -q -e -c "$command" /dev/null </dev/null
+else
+  env -u BASH_ENV bash -l "$zon_release_script" </dev/null
+fi
+EOF
+)"
+  printf 'bash -c %s zon-release-ssh %s' "$(shell_quote "${receiver}")" "$(shell_quote "${mode}")"
+}
+
 run_ssh_logged() {
   local host="$1"
   local log_file="$2"
   local remote_command="$3"
-  local quoted_remote_command=""
-  local wrapped_remote_command=""
   local cmd_status=0
 
   ensure_dir "$(dirname "${log_file}")"
-  quoted_remote_command="$(shell_quote "${remote_command}")"
-  # Ubuntu EC2 images may report status 1 when sshd's login shell ends
-  # directly with `env ... bash -lc ...`, even though the nested command
-  # succeeded. Capture the nested status in the outer shell so SSH returns
-  # the actual result rather than the login-shell teardown status.
-  wrapped_remote_command="env -u BASH_ENV bash -lc ${quoted_remote_command}; remote_status=\$?; true; exit \$remote_status"
   set +e
-  # Non-interactive login shell: sources ~/.bash_profile or ~/.profile (not the
-  # interactive-only half of ~/.bashrc). Operators should export DEV_* and
-  # APPLIANCE_* there.
-  #
-  # Use -tt so the remote has a real TTY. That is required for the long-standing
-  # build-host path: wrap_remote_cmd_with_sudo does `sudo -S -v` and later plain
-  # `sudo` / `sudo -n` rely on a TTY-bound credential cache. Switching this to
-  # -T broke that (password prompts, false "host bootstrap missing").
-  #
-  # Redirect local stdin from /dev/null so ssh does not wait on the Mac TTY after
-  # short commands finish (that hung install post-stages: bootstrap admin/license).
-  ssh -tt "${host}" "${wrapped_remote_command}" </dev/null 2>&1 \
+  # Receive the program before allocating a remote TTY. Sudo can reuse its
+  # per-TTY session and credentials travel on stdin without terminal echo.
+  ssh -T "${host}" "$(protected_ssh_receiver tty)" <<<"${remote_command}" 2>&1 \
     | python3 -c 'import sys; [sys.stdout.write(line) for line in sys.stdin if not line.startswith("Connection to ") or " closed." not in line]' \
     | tee "${log_file}"
   # Capture status before any other command overwrites PIPESTATUS (incl. `local`).
@@ -914,20 +915,16 @@ run_ssh_captured() {
   local host="$1"
   local log_file="$2"
   local remote_command="$3"
-  local quoted_remote_command=""
-  local wrapped_remote_command=""
   local cmd_status=0
   # Optional hard cap (seconds). Default 0 = no extra timeout beyond OpenSSH.
   # Used for short post-install kubectl stages so a stuck attach cannot stall e2e forever.
   local timeout_sec="${RUN_SSH_CAPTURED_TIMEOUT_SEC:-0}"
 
   ensure_dir "$(dirname "${log_file}")"
-  quoted_remote_command="$(shell_quote "${remote_command}")"
-  wrapped_remote_command="env -u BASH_ENV bash -lc ${quoted_remote_command}; remote_status=\$?; true; exit \$remote_status"
   set +e
   if [[ "${timeout_sec}" =~ ^[1-9][0-9]*$ ]]; then
     # portable timeout (macOS has no GNU timeout by default)
-    python3 - "${timeout_sec}" "${host}" "${log_file}" "${wrapped_remote_command}" <<'PY'
+    python3 -c "$(cat <<'PY'
 import subprocess
 import sys
 
@@ -942,7 +939,6 @@ with open(log_file, "wb") as handle:
                 "ssh",
                 "-q",
                 "-T",
-                "-n",
                 "-o",
                 "BatchMode=yes",
                 "-o",
@@ -952,7 +948,7 @@ with open(log_file, "wb") as handle:
                 host,
                 remote,
             ],
-            stdin=subprocess.DEVNULL,
+            input=sys.stdin.buffer.read(),
             stdout=handle,
             stderr=subprocess.STDOUT,
             timeout=timeout_sec,
@@ -964,15 +960,14 @@ with open(log_file, "wb") as handle:
         sys.exit(124)
     sys.exit(completed.returncode)
 PY
+)" "${timeout_sec}" "${host}" "${log_file}" "$(protected_ssh_receiver plain)" <<<"${remote_command}"
     cmd_status=$?
   else
-    # -n / </dev/null: do not consume the caller's stdin. A while-read over
-    # extra cluster aliases used to lose every host after the first enroll.
-    ssh -q -T -n \
+    ssh -q -T \
       -o BatchMode=yes \
       -o ServerAliveInterval=15 \
       -o ServerAliveCountMax=4 \
-      "${host}" "${wrapped_remote_command}" </dev/null >"${log_file}" 2>&1
+      "${host}" "$(protected_ssh_receiver plain)" <<<"${remote_command}" >"${log_file}" 2>&1
     cmd_status=$?
   fi
   # Leave set -e off (see run_ssh_logged). Caller decides whether non-zero is fatal.
@@ -1159,7 +1154,7 @@ stage_target_bundle_export() {
   else
     remove_cmd="rm -rf -- $(shell_quote "${remote_root}")"
   fi
-  ssh -q -T "${target}" "${remove_cmd} && mkdir -p -- $(shell_quote "${remote_release_dir}")"
+  ssh -q -T "${target}" "$(protected_ssh_receiver plain)" <<<"${remove_cmd} && mkdir -p -- $(shell_quote "${remote_release_dir}")"
   scp -q -r "${export_dir}/." "${target}:${remote_release_dir}/"
 }
 
@@ -1174,7 +1169,7 @@ cleanup_target_bundle_export() {
   else
     remove_cmd="rm -rf -- $(shell_quote "${remote_root}")"
   fi
-  ssh -q -T "${target}" "${remove_cmd}"
+  ssh -q -T "${target}" "$(protected_ssh_receiver plain)" <<<"${remove_cmd}"
 }
 
 product_control_plane_namespace() {
@@ -1507,7 +1502,7 @@ run_local_logged() {
 
   ensure_dir "$(dirname "${log_file}")"
   set +e
-  bash -c "${command}" 2>&1 | tee "${log_file}"
+  bash -s <<<"${command}" 2>&1 | tee "${log_file}"
   local cmd_status="${PIPESTATUS[0]}"
   set -e
   return "${cmd_status}"
