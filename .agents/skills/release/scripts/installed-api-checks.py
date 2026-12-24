@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 from urllib.parse import urlsplit
@@ -65,12 +66,14 @@ def safe_checks(report):
             and type(c.get("ok")) is bool]
 
 
-def source_revision(repo):
+def source_revision(repo, pinned_revision=None):
     """Bind the installed client to clean product source, independently of tests."""
     def git(*args):
         return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
     head = git("rev-parse", "HEAD")
-    if head != git("rev-parse", "--verify", "origin/main^{commit}"):
+    if pinned_revision is not None and head != pinned_revision:
+        raise ValueError("appliance-code HEAD must match the signed build's platform revision")
+    if pinned_revision is None and head != git("rev-parse", "--verify", "origin/main^{commit}"):
         raise ValueError("appliance-code HEAD must exactly match origin/main")
     if git("status", "--porcelain", "--untracked-files=all"):
         raise ValueError("appliance-code must be clean for revision-bound API evidence")
@@ -116,7 +119,27 @@ def run(code_dir, run_dir, base_url, profile, connect_ip="", insecure=False,
                 "startedAt": datetime.now(timezone.utc).isoformat(), "checks": []}
     path.write_text(json.dumps(evidence) + "\n")
     try:
-        revision = source_revision(code_dir)
+        receipt = run_dir / "metadata/build-publish.json"
+        pinned_revision = None
+        if receipt.is_file():
+            build = json.loads(receipt.read_text())
+            if not isinstance(build, dict):
+                raise ValueError("invalid build/publish receipt")
+            pinned_revision = build.get("platformRevision")
+        if pinned_revision is not None:
+            if not isinstance(pinned_revision, str) or not re.fullmatch(r"[0-9a-f]{40}", pinned_revision):
+                raise ValueError("invalid platform revision in the build/publish receipt")
+            stage_script = Path(__file__).resolve().parents[4] / "scripts/lib/pinned-source.sh"
+            installed_source = run_dir / "sources/appliance-code"
+            staged = subprocess.run(
+                ["bash", "-c", 'source "$1"; stage_pinned_source "$2" "$3" "$4"', "installed-api-checks",
+                 str(stage_script), str(code_dir), pinned_revision, str(installed_source)],
+                capture_output=True, timeout=60, check=False,
+            )
+            if staged.returncode:
+                raise ValueError(f"could not stage appliance-code at the build's platform revision {pinned_revision}")
+            code_dir = installed_source
+        revision = source_revision(code_dir, pinned_revision)
         evidence["sourceRevision"] = revision
         apps = installed_mini_apps(run_dir)
         evidence["miniApps"] = apps
@@ -193,7 +216,7 @@ def run(code_dir, run_dir, base_url, profile, connect_ip="", insecure=False,
         resolved = subprocess.check_output(["git", "-C", str(code_dir), "rev-parse", "--verify", f"{runtime_commit}^{{commit}}"], text=True).strip()
         if resolved != revision:
             raise ValueError("installed runtime commit differs from expected source revision")
-        if source_revision(code_dir) != revision:
+        if source_revision(code_dir, pinned_revision) != revision:
             raise ValueError("product client source changed during installed checks")
         evidence.update(status=report["status"], unrunChecks=unrun, contractSHA256=expected_digest, runtimeCommit=runtime_commit,
                         resolvedProviderOrigin=safe_origin(report.get("providerOrigin")),

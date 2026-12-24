@@ -262,6 +262,10 @@ def test_four_repo_commits_and_pinned_source_transfer() -> None:
             f"PLATFORM_GIT_REVISION={platform}\nUI_GIT_REVISION={ui_commit}")
         assert git(root / "appliance-release.git", "rev-parse", "main") == git(release, "rev-parse", "HEAD")
         assert git(root / "appliance-ui.git", "rev-parse", "main") == original_ui
+        for name in ("appliance-code", "appliance-ctl", "appliance-release"):
+            git(workspace / name, "remote", "set-url", "origin", str(root / "unavailable"))
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout + result.stderr
 
         (ui / "tracked").write_text("uncommitted work\n")
         (ui / "untracked").write_text("untracked work\n")

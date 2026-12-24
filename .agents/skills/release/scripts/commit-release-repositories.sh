@@ -91,5 +91,9 @@ done
 for name in appliance-code appliance-ctl appliance-release; do
   repo="${workspace}/${name}"
   branch="$(git -C "${repo}" symbolic-ref --short HEAD)"
+  published="$(git -C "${repo}" rev-parse --verify --quiet "refs/remotes/origin/${branch}" || true)"
+  if [[ "${published}" == "$(git -C "${repo}" rev-parse HEAD)" ]]; then
+    continue
+  fi
   git -C "${repo}" push origin "HEAD:refs/heads/${branch}"
 done
