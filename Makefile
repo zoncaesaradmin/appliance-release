@@ -165,6 +165,7 @@ verify-json:
 
 .PHONY: verify-release-artifacts
 verify-release-artifacts:
+	@bash scripts/test-pinned-source.sh
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/test-stage-zonapps.py
 	@python3 scripts/test-hermes-appliance-run.py
 	@python3 scripts/test-update-zonapp.py

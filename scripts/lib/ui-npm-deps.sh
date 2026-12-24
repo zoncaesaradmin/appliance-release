@@ -3,16 +3,23 @@
 source "$(dirname "${BASH_SOURCE[0]}")/zon-workspace.sh"
 
 ui_npm_deps_source_dir() {
-  local candidate code_repo
+  local candidate
   if [[ -n "${UI_NPM_SOURCE_DIR:-}" ]]; then
     ui_npm_deps_require_source "${UI_NPM_SOURCE_DIR}" || return 1
     printf '%s\n' "${UI_NPM_SOURCE_DIR}"
     return 0
   fi
-  code_repo="$(zon_seed_code_repo)" || return
-  candidate="${code_repo}/services/controlplane-ui"
+  if [[ -n "${RELEASE_WORK_ROOT:-}" ]]; then
+    candidate="${RELEASE_WORK_ROOT}/sources/appliance-ui"
+    if [[ "${candidate}" != /* ]]; then
+      echo "RELEASE_WORK_ROOT must be absolute: ${RELEASE_WORK_ROOT}" >&2
+      return 2
+    fi
+  else
+    candidate="$(zon_workspace_repo appliance-ui)" || return
+  fi
   ui_npm_deps_require_source "${candidate}" || return
-  printf '%s\n' "${candidate}"
+  (cd "${candidate}" && pwd -P)
 }
 
 ui_npm_deps_require_source() {
@@ -20,7 +27,7 @@ ui_npm_deps_require_source() {
   local file
   for file in package.json package-lock.json; do
     if [[ ! -f "${source_dir}/${file}" ]]; then
-      echo "UI npm dependency source is missing ${source_dir}/${file}; set UI_NPM_SOURCE_DIR to the synchronized appliance-code controlplane-ui directory" >&2
+      echo "UI npm dependency source is missing ${source_dir}/${file}; set UI_NPM_SOURCE_DIR to the synchronized appliance-ui directory" >&2
       return 1
     fi
   done

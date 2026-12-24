@@ -125,6 +125,18 @@ MINI_APP_INPUT_DIR="$(config_get_optional "${CONFIG_PATH}" "build_flow.mini_app_
 if [[ -n "${MINI_APP_INPUT_DIR}" && ( "${MINI_APP_INPUT_DIR}" != /* || "${MINI_APP_INPUT_DIR}" == *:* ) ]]; then
   fail "build_flow.mini_app_input_dir must be an absolute build-host path without a colon"
 fi
+UI_CANDIDATE_ARCHIVE="$(config_get_optional "${CONFIG_PATH}" "build_flow.ui_candidate_archive" || true)"
+UI_CANDIDATE_SHA256="$(config_get_optional "${CONFIG_PATH}" "build_flow.ui_candidate_sha256" || true)"
+PLATFORM_SOURCE_DIR="$(config_get_optional "${CONFIG_PATH}" "build_flow.platform_source_dir" || true)"
+UI_SOURCE_DIR="$(config_get_optional "${CONFIG_PATH}" "build_flow.ui_source_dir" || true)"
+for source_dir in "${PLATFORM_SOURCE_DIR}" "${UI_SOURCE_DIR}"; do
+  [[ -z "${source_dir}" || ( "${source_dir}" == /* && -d "${source_dir}" ) ]] ||
+    fail "build_flow platform_source_dir and ui_source_dir must name existing absolute build-host directories"
+done
+if [[ -n "${UI_CANDIDATE_ARCHIVE}${UI_CANDIDATE_SHA256}" ]]; then
+  [[ "${UI_CANDIDATE_ARCHIVE}" == /* && "${UI_CANDIDATE_SHA256}" =~ ^[0-9a-f]{64}$ ]] ||
+    fail "UI candidate requires build_flow.ui_candidate_archive (absolute path) and ui_candidate_sha256"
+fi
 OFFLINE_BUILD="0"
 if [[ "${BUILD_FLOW_MODE}" == "offline" ]]; then
   OFFLINE_BUILD="1"
@@ -251,6 +263,9 @@ PUBLISH_LATEST_ALIAS="$(config_get_optional "${CONFIG_PATH}" "release.publish_la
 if [[ -z "${PUBLISH_LATEST_ALIAS}" ]]; then
   PUBLISH_LATEST_ALIAS="false"
 fi
+if [[ -n "${UI_CANDIDATE_ARCHIVE}" ]] && bool_true "${PUBLISH_LATEST_ALIAS}"; then
+  fail "UI candidate releases require release.publish_latest_alias: false"
+fi
 
 # Bootstrap + build: unified DEV_* only (no ONLINE_* past this point).
 BUILD_PRODUCT_ENV_PREFIX=""
@@ -313,9 +328,17 @@ run_step() {
   run_local_logged "${log_file}" "${command}"
 }
 
+if [[ -n "${PLATFORM_SOURCE_DIR}" ]]; then
+  BUILD_PRODUCT_ENV_PREFIX="$(append_env_assignments "${BUILD_PRODUCT_ENV_PREFIX}" "CODE_REPO_SOURCE" "${PLATFORM_SOURCE_DIR}")"
+fi
+if [[ -n "${UI_SOURCE_DIR}" ]]; then
+  BUILD_PRODUCT_ENV_PREFIX="$(append_env_assignments "${BUILD_PRODUCT_ENV_PREFIX}" "UI_REPO_SOURCE" "${UI_SOURCE_DIR}")"
+fi
 bootstrap_cmd="cd $(shell_quote "${REMOTE_CWD}") && set -euo pipefail && ${BUILD_PRODUCT_ENV_PREFIX}${BOOTSTRAP_CMD}"
 build_env_prefix="$(append_env_assignments "${BUILD_PRODUCT_ENV_PREFIX}" \
   "ZON_MINI_APP_INPUT_DIR" "${MINI_APP_INPUT_DIR}" \
+  "ZON_UI_CANDIDATE_ARCHIVE" "${UI_CANDIDATE_ARCHIVE}" \
+  "ZON_UI_CANDIDATE_SHA256" "${UI_CANDIDATE_SHA256}" \
   "SUPPORTED_UPGRADE_SOURCES" "${SUPPORTED_UPGRADE_SOURCES}")"
 build_cmd="cd $(shell_quote "${REMOTE_CWD}") && set -euo pipefail && ${build_env_prefix}${BUILD_CMD}"
 publish_cmd="cd $(shell_quote "${REMOTE_CWD}") && set -euo pipefail && ${PUBLISH_PRODUCT_ENV_PREFIX}${EFFECTIVE_PUBLISH_CMD}"

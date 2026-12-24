@@ -163,6 +163,23 @@ install profile. Production releases use all delivery packs. See
 3. Run the release loop against the disposable appliance. After installation,
    run `zonctl verify` and smoke-test each app.
 
+### Update the signed platform and UI pins
+
+Review the platform and standalone UI commits together, then update
+`configs/signed-sources.env`. The UI's `openapi/PLATFORM_REVISION` must name the
+pinned platform commit, and its public OpenAPI JSON must match that commit's
+contract export. The normal release build checks out both pins and builds the
+UI from `appliance-ui`. The existing UI archive input is an explicit candidate
+option.
+
+By default, stage the reviewed Git checkouts under
+`$RELEASE_WORK_ROOT/sources/appliance-code` and
+`$RELEASE_WORK_ROOT/sources/appliance-ui`. The build copies the exact pins from
+those checkouts. To use another pair of synchronized checkouts, set
+`build_flow.platform_source_dir` and `build_flow.ui_source_dir` to their
+absolute build-host paths. Offline builders also use the LAN-seeded npm
+dependency image for the UI lockfile.
+
 ## Local verification
 
 Run `make verify` in each edited platform repository. For the separate product

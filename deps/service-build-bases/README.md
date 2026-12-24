@@ -19,8 +19,8 @@ TARGET_ARCH=arm64 make -C deps/service-build-bases release
 ```
 
 The image tag is derived from the synchronized
-`appliance-code/services/controlplane-ui/package-lock.json`, so each lockfile
-gets a lockfile-specific cache entry. The seed uses `$ZON_WS/appliance-code`
-on the workstation or `$RELEASE_WORK_ROOT/repos/appliance-code` on the
+`appliance-ui/package-lock.json`, so each lockfile
+gets a lockfile-specific cache entry. The seed uses `$ZON_WS/appliance-ui`
+on the workstation or `$RELEASE_WORK_ROOT/sources/appliance-ui` on the
 configured release build host. The selected checkout must match the release
 input. Re-run `make release` when the lockfile changes.

@@ -71,9 +71,9 @@ def main() -> None:
         base = Path(temp)
         workspace = base / "workspace with spaces"
         remote_root = base / "remote-build"
-        suffix = Path("appliance-code/services/controlplane-ui")
+        suffix = Path("appliance-ui")
         local_ui = workspace / suffix
-        remote_ui = remote_root / "repos" / suffix
+        remote_ui = remote_root / "sources" / suffix
         for ui in (local_ui, remote_ui):
             ui.mkdir(parents=True)
             for name in ("package.json", "package-lock.json"):

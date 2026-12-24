@@ -302,8 +302,8 @@ archive `index.json` digest so a stale sidecar cannot disagree with the tar
 ## Updating UI npm deps
 
 `controlplane-ui-web-deps` is content-addressed by the synchronized
-`appliance-code/services/controlplane-ui/package-lock.json`. The seed uses the
-appliance-code checkout selected by `ZON_WS` or the configured build root. Run
+`appliance-ui/package-lock.json`. The seed uses the
+appliance-ui checkout selected by `ZON_WS` or the configured build root. Run
 from `appliance-release`:
 
 ```bash

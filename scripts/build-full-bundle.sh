@@ -66,6 +66,10 @@ Optional overrides:
   HELM_BINARY=/abs/path/to/linux-amd64/helm
   VALUES_FILE_SOURCE=/ci/inputs/values-minimal.yaml
   ZON_MINI_APP_INPUT_DIR=/abs/path/to/reviewed-mini-apps  # optional override of the release lock
+  CODE_REPO_SOURCE=/abs/path/to/appliance-code          # defaults to RELEASE_WORK_ROOT/sources/appliance-code
+  UI_REPO_SOURCE=/abs/path/to/appliance-ui               # defaults to RELEASE_WORK_ROOT/sources/appliance-ui
+  ZON_UI_CANDIDATE_ARCHIVE=/abs/path/to/appliance-ui.oci.tar  # optional standalone UI candidate
+  ZON_UI_CANDIDATE_SHA256=<64 lowercase hex>                  # SHA-256 of that reviewed archive
   # Host packages: always export-host-packages for mdns + wifi-client + wifi-ap under OS_VERSION
   # (ubuntu/<version>/amd64/*.deb). Install stages debs; enablement is day-2 only.
   # COMPONENT_CACHE_DIR=/var/cache/appliance-build/components  # optional dirty-only rebuild cache
@@ -157,6 +161,8 @@ set -a
 # shellcheck disable=SC1090
 source "${DEFAULTS_FILE}"
 set +a
+source "${RELEASE_REPO_DIR}/configs/signed-sources.env"
+source "${SCRIPT_DIR}/lib/pinned-source.sh"
 
 # Reject removed offline/local archive path knobs.
 _removed_offline_build_inputs=(
@@ -272,8 +278,7 @@ EOF
   fi
 }
 
-# Fixed dependent-repo git refs (edit this script to pin a different branch).
-code_git_ref="main"
+# The installer checkout retains its own release source configuration.
 ctl_git_ref="main"
 
 # Product version: PRODUCT_VERSION env overrides configs/default-product-version.
@@ -295,12 +300,13 @@ if [[ -n "${SUPPORTED_UPGRADE_SOURCES:-}" ]]; then
     SUPPORTED_UPGRADE_ARGS+=" --supported-upgrade-source ${upgrade_source}"
   done
 fi
-CODE_REPO_SOURCE="${USER_CODE_REPO_SOURCE:-${CODE_REPO_SOURCE:-}}"
 CTL_REPO_SOURCE="${USER_CTL_REPO_SOURCE:-${CTL_REPO_SOURCE:-}}"
 HELM_BINARY="${USER_HELM_BINARY:-${HELM_BINARY:-}}"
 HELM_VERSION="${USER_HELM_VERSION:-${HELM_VERSION:-}}"
 VALUES_FILE_SOURCE="${USER_VALUES_FILE_SOURCE:-${VALUES_FILE:-}}"
 RELEASE_WORK_ROOT="${USER_RELEASE_WORK_ROOT:-${RELEASE_WORK_ROOT:-${TMPDIR:-/tmp}/appliance-build}}"
+CODE_REPO_SOURCE="${USER_CODE_REPO_SOURCE:-${RELEASE_WORK_ROOT}/sources/appliance-code}"
+UI_REPO_SOURCE="${UI_REPO_SOURCE:-${RELEASE_WORK_ROOT}/sources/appliance-ui}"
 EXPORT_DIR="${RELEASE_WORK_ROOT}/export"
 OS_VERSION="${USER_OS_VERSION:-${OS_VERSION:-24.04}}"
 K3S_VERSION_OVERRIDE="${USER_K3S_VERSION_OVERRIDE:-}"
@@ -1696,8 +1702,16 @@ require_var CODE_REPO_SOURCE
 require_var CTL_REPO_SOURCE
 require_var K3S_VERSION
 
-warn_if_local_repo_source "${CODE_REPO_SOURCE}" "CODE_REPO"
 warn_if_local_repo_source "${CTL_REPO_SOURCE}" "CTL_REPO"
+if { [[ "${CODE_REPO_SOURCE}" == /* ]] || offline_build_enabled; } && [[ ! -d "${CODE_REPO_SOURCE}" ]]; then
+  echo "build-full-bundle: synchronize the pinned platform source to ${CODE_REPO_SOURCE} or set CODE_REPO_SOURCE" >&2
+  exit 2
+fi
+if [[ -z "${ZON_UI_CANDIDATE_ARCHIVE:-}" ]] && ! bool_true "${FREEZE_THIRD_PARTY_ONLY}" &&
+   { [[ "${UI_REPO_SOURCE}" == /* ]] || offline_build_enabled; } && [[ ! -d "${UI_REPO_SOURCE}" ]]; then
+  echo "build-full-bundle: synchronize the pinned UI source to ${UI_REPO_SOURCE} or set UI_REPO_SOURCE" >&2
+  exit 2
+fi
 
 # K3s inputs: downloaded into workspace after dirs exist (mkdir below).
 if [[ -n "${VALUES_FILE_SOURCE}" ]]; then
@@ -1750,6 +1764,20 @@ if appliance_pack_wanted acc-llm; then
     fi
   fi
 fi
+if [[ -n "${ZON_UI_CANDIDATE_ARCHIVE:-}${ZON_UI_CANDIDATE_SHA256:-}" ]]; then
+  if [[ "${ZON_UI_CANDIDATE_ARCHIVE:-}" != /* || ! -f "${ZON_UI_CANDIDATE_ARCHIVE}" ||
+        ! "${ZON_UI_CANDIDATE_SHA256:-}" =~ ^[0-9a-f]{64}$ ]] || bool_true "${FREEZE_THIRD_PARTY_ONLY}"; then
+    echo 'build-full-bundle: UI candidate requires an absolute OCI archive path and SHA-256 in a product build' >&2
+    exit 2
+  fi
+  ZON_UI_CANDIDATE_ARCHIVE="$(realpath -- "${ZON_UI_CANDIDATE_ARCHIVE}")"
+  if is_within_dir "${ZON_UI_CANDIDATE_ARCHIVE}" "$(realpath -m -- "${RELEASE_WORK_ROOT}")" ||
+     is_within_dir "${ZON_UI_CANDIDATE_ARCHIVE}" "$(realpath -m -- "${EXPORT_DIR}")"; then
+    echo 'build-full-bundle: store the UI candidate outside the release work and export directories' >&2
+    exit 2
+  fi
+fi
+
 rm -rf "${ARTIFACTS_DIR}" "${WORKSPACE}"
 if is_within_dir "${EXPORT_DIR}" "${RELEASE_WORK_ROOT}"; then
   rm -rf "${EXPORT_DIR}"
@@ -1774,11 +1802,33 @@ if [[ -z "${ZON_MINI_APP_INPUT_DIR:-}" ]] && ! bool_true "${FREEZE_THIRD_PARTY_O
   fi
 fi
 
-clone_repo "${CODE_REPO_SOURCE}" "${code_git_ref}" "${CODE_REPO_DIR}"
+stage_pinned_source "${CODE_REPO_SOURCE}" "${PLATFORM_GIT_REVISION}" "${CODE_REPO_DIR}"
 clone_repo "${CTL_REPO_SOURCE}" "${ctl_git_ref}" "${CTL_REPO_DIR}"
 
-UI_NPM_SOURCE_DIR="${CODE_REPO_DIR}/services/controlplane-ui"
-UI_WEB_DEPS_CACHE_TAG="$(ui_npm_deps_cache_tag "${UI_NPM_SOURCE_DIR}" "${HOST_ARCH}")"
+UI_NPM_SOURCE_DIR=""
+UI_WEB_DEPS_CACHE_TAG=""
+if [[ -n "${ZON_UI_CANDIDATE_ARCHIVE:-}" ]]; then
+  mkdir -p "${CODE_REPO_DIR}/.run"
+  ui_candidate_stage="$(mktemp "${CODE_REPO_DIR}/.run/ui-candidate.XXXXXX")"
+  if ! cp -- "${ZON_UI_CANDIDATE_ARCHIVE}" "${ui_candidate_stage}" ||
+    ! python3 "${SCRIPT_DIR}/lib/validate-ui-candidate.py" "${ui_candidate_stage}" "${ZON_UI_CANDIDATE_SHA256}" \
+      "${TARGET_ARCH}" "localhost/appliance-ui:${PRODUCT_VERSION}" \
+      "$(git -C "${CODE_REPO_DIR}" rev-parse HEAD)" \
+      "${CODE_REPO_DIR}/services/controlplane-ui/public/api-contract-v1.json"; then
+    rm -f -- "${ui_candidate_stage}"
+    exit 2
+  fi
+  mv -f -- "${ui_candidate_stage}" "${CODE_REPO_DIR}/.run/appliance-ui-candidate.tar"
+elif ! bool_true "${FREEZE_THIRD_PARTY_ONLY}"; then
+  UI_NPM_SOURCE_DIR="${CODE_REPO_DIR}/.run/standalone-ui"
+  stage_pinned_source "${UI_REPO_SOURCE}" "${UI_GIT_REVISION}" "${UI_NPM_SOURCE_DIR}"
+  if [[ "$(cat "${UI_NPM_SOURCE_DIR}/openapi/PLATFORM_REVISION")" != "${PLATFORM_GIT_REVISION}" ]] ||
+    ! cmp -s "${UI_NPM_SOURCE_DIR}/public/api-contract-v1.json" "${CODE_REPO_DIR}/services/controlplane-ui/public/api-contract-v1.json"; then
+    echo 'build-full-bundle: pinned appliance-ui does not match the platform revision and API contract' >&2
+    exit 2
+  fi
+  UI_WEB_DEPS_CACHE_TAG="$(ui_npm_deps_cache_tag "${UI_NPM_SOURCE_DIR}" "${HOST_ARCH}")"
+fi
 
 # Catalog SSOT: selected packs → capabilities → artifacts.required.
 eval "$(python3 "${SCRIPT_DIR}/lib/resolve-pack-artifacts.py" \
@@ -2582,18 +2632,37 @@ AUTH_EOF
 '
 fi
 if ! bool_true "${FREEZE_THIRD_PARTY_ONLY}"; then
-  PRODUCT_PACKAGE_LINES=$(cat <<PRODUCT_EOF
-make package-control-plane-image-archive OUT_FILE="\${CONTROL_PLANE_IMAGE_OUT}" IMAGE_TAG="\${CODE_VERSION}" \\
-  GO_IMAGE=$(shell_quote "${CP_GO_IMAGE}") \\
-  RUNTIME_IMAGE=$(shell_quote "${CP_RUNTIME_IMAGE}") \\
-  RUNTIME_PREBAKED=$(shell_quote "${RUNTIME_PACKAGES_INSTALLED}")
-make package-ui-image-archive OUT_FILE="\${UI_IMAGE_OUT}" IMAGE_TAG="\${CODE_VERSION}" \\
+  if [[ -n "${ZON_UI_CANDIDATE_ARCHIVE:-}" ]]; then
+    UI_PACKAGE_LINES='cp -- /workspace/.run/appliance-ui-candidate.tar "${UI_IMAGE_OUT}"'
+  else
+    UI_PACKAGE_LINES=$(cat <<UI_EOF
+UI_BUILD_TIME="\$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+make -C /workspace/.run/standalone-ui image CONTAINER_RUNTIME=buildah \\
+  TARGET_ARCH="\${TARGET_ARCH}" BUILDPLATFORM=linux/$(shell_quote "${HOST_ARCH}") \\
+  UI_IMAGE="localhost/appliance-ui:\${CODE_VERSION}" VERSION="\${CODE_VERSION}" \\
+  COMMIT=$(shell_quote "${UI_GIT_REVISION}") BUILD_TIME="\${UI_BUILD_TIME}" \\
   UI_NODE_IMAGE=$(shell_quote "${UI_NODE_IMAGE}") \\
   UI_GO_IMAGE=$(shell_quote "${UI_GO_IMAGE}") \\
   UI_RUNTIME_IMAGE=$(shell_quote "${UI_RUNTIME_IMAGE}") \\
   UI_WEB_DEPS_IMAGE=$(shell_quote "${UI_WEB_DEPS_IMAGE}") \\
   USE_PREBAKED_NPM=$(shell_quote "${RUNTIME_PACKAGES_INSTALLED}") \\
   RUNTIME_PREBAKED=$(shell_quote "${RUNTIME_PACKAGES_INSTALLED}")
+rm -f -- "\${UI_IMAGE_OUT}"
+skopeo copy --override-os linux --override-arch "\${TARGET_ARCH}" \\
+  "containers-storage:localhost/appliance-ui:\${CODE_VERSION}" \\
+  "oci-archive:\${UI_IMAGE_OUT}:localhost/appliance-ui:\${CODE_VERSION}"
+python3 ./scripts/package/verify-oci-archive-build-metadata.py \\
+  --archive "\${UI_IMAGE_OUT}" --binary-path appliance-ui --expect-version "\${CODE_VERSION}" \\
+  --expect-commit $(shell_quote "${UI_GIT_REVISION}") --expect-build-time "\${UI_BUILD_TIME}" --label ui
+UI_EOF
+)
+  fi
+  PRODUCT_PACKAGE_LINES=$(cat <<PRODUCT_EOF
+make package-control-plane-image-archive OUT_FILE="\${CONTROL_PLANE_IMAGE_OUT}" IMAGE_TAG="\${CODE_VERSION}" \\
+  GO_IMAGE=$(shell_quote "${CP_GO_IMAGE}") \\
+  RUNTIME_IMAGE=$(shell_quote "${CP_RUNTIME_IMAGE}") \\
+  RUNTIME_PREBAKED=$(shell_quote "${RUNTIME_PACKAGES_INSTALLED}")
+${UI_PACKAGE_LINES}
 ${HOST_AGENTD_PACKAGE_LINES}
 ${HOST_AGENT_IMAGE_PACKAGE_LINES}
 ${CHANNEL_INTEGRATION_PACKAGE_LINES}

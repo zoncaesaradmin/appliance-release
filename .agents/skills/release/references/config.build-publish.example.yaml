@@ -134,6 +134,17 @@ build_flow:
   # on the build host outside the release workspace. Include app-stack.
   # mini_app_input_dir: /home/zonsys/reviewed-mini-apps
 
+  # Source commits come from configs/signed-sources.env in appliance-release.
+  # Defaults to release_workspace.remote_build_root/sources/<repo>.
+  # Sync both reviewed checkouts to the build host before building.
+  # platform_source_dir: /home/zonsys/sources/appliance-code
+  # ui_source_dir: /home/zonsys/sources/appliance-ui
+
+  # Standalone appliance-ui qualification only. Put the OCI archive outside
+  # the release work and export directories, and keep publish_latest_alias false.
+  # ui_candidate_archive: /home/zonsys/reviewed-ui/appliance-ui.oci.tar
+  # ui_candidate_sha256: <64 lowercase hex>
+
   # Optional durable third-party packaging freeze (large OCI archives / host-packages).
   # Seed once per TARGET_ARCH, then product rebuilds skip re-exporting unchanged
   # upstream pins. Product images (control-plane, UI, host-agent, inference-manager)

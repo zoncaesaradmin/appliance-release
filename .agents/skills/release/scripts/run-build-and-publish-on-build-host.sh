@@ -126,11 +126,10 @@ fi
 EFFECTIVE_REMOTE_REPO_SOURCE="$(normalize_readonly_git_source "${REMOTE_REPO_SOURCE}")"
 reject_removed_build_publish_packaging_keys "${BUILD_PUBLISH_CONFIG}"
 
-# Live check on this Mac before touching the build host (refs fixed to main in product scripts).
-readonly code_git_ref="main"
+# Platform and UI builds use immutable source pins; the local working trees are not inputs.
 readonly ctl_git_ref="main"
-log "running local live-build repo preflight against release=${REMOTE_REPO_REF}, appliance-code=${code_git_ref}, appliance-ctl=${ctl_git_ref}"
-preflight_live_release_inputs "$(skill_release_repo_root "${SCRIPT_DIR}")" "${REMOTE_REPO_REF}" "${code_git_ref}" "${ctl_git_ref}"
+log "running local live-build repo preflight against release=${REMOTE_REPO_REF}, appliance-ctl=${ctl_git_ref}"
+preflight_live_release_inputs "$(skill_release_repo_root "${SCRIPT_DIR}")" "${REMOTE_REPO_REF}" "${ctl_git_ref}"
 
 BUILD_ENV_NAMES=()
 while IFS= read -r _env_name; do

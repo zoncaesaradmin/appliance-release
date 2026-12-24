@@ -44,11 +44,11 @@ set -a
 # shellcheck disable=SC1090
 source "${DEFAULTS_FILE}"
 set +a
+source "${RELEASE_REPO_DIR}/configs/signed-sources.env"
+source "${SCRIPT_DIR}/lib/pinned-source.sh"
 
-CODE_REPO_SOURCE="${USER_CODE_REPO_SOURCE:-${CODE_REPO_SOURCE:-}}"
-# Fixed appliance-code git ref (edit this script to pin a different branch).
-code_git_ref="main"
 RELEASE_WORK_ROOT="${USER_RELEASE_WORK_ROOT:-${TMPDIR:-/tmp}/appliance-build}"
+CODE_REPO_SOURCE="${USER_CODE_REPO_SOURCE:-${RELEASE_WORK_ROOT}/sources/appliance-code}"
 
 REPOS_DIR="${RELEASE_WORK_ROOT}/repos"
 CODE_REPO_DIR="${REPOS_DIR}/appliance-code"
@@ -59,51 +59,6 @@ require_var() {
     echo "bootstrap-build-host: ${name} is required" >&2
     usage >&2
     exit 2
-  fi
-}
-
-normalize_clone_source() {
-  local source="$1"
-  if [[ -d "${source}" ]]; then
-    if [[ -d "${source}/.git" ]]; then
-      if git -C "${source}" remote get-url origin >/dev/null 2>&1; then
-        git -C "${source}" remote get-url origin
-        return 0
-      fi
-    fi
-    echo "bootstrap-build-host: local repo source ${source} has no origin remote configured" >&2
-    exit 1
-  else
-    printf '%s\n' "${source}"
-  fi
-}
-
-clone_repo() {
-  local source="$1"
-  local ref="$2"
-  local dest="$3"
-  local clone_source
-
-  clone_source="$(normalize_clone_source "${source}")"
-  mkdir -p "$(dirname "${dest}")"
-
-  if [[ -d "${dest}/.git" ]]; then
-    git -C "${dest}" remote set-url origin "${clone_source}"
-    if [[ -n "${ref}" ]]; then
-      git -C "${dest}" fetch --prune --depth 1 origin "${ref}"
-      git -C "${dest}" checkout --detach FETCH_HEAD
-    else
-      git -C "${dest}" fetch --prune --depth 1 origin
-      git -C "${dest}" checkout --detach origin/HEAD
-    fi
-    return 0
-  fi
-
-  rm -rf "${dest}"
-  if [[ -n "${ref}" ]]; then
-    git clone --depth 1 --branch "${ref}" "${clone_source}" "${dest}"
-  else
-    git clone --depth 1 "${clone_source}" "${dest}"
   fi
 }
 
@@ -119,7 +74,7 @@ export DEV_REGISTRY DEV_IMAGE_REPO DEV_IMAGE_NAME DEV_IMAGE_TAG
 export DEV_REGISTRY_USER DEV_REGISTRY_TOKEN DEV_REGISTRY_TLS_VERIFY
 
 mkdir -p "${REPOS_DIR}"
-clone_repo "${CODE_REPO_SOURCE}" "${code_git_ref}" "${CODE_REPO_DIR}"
+stage_pinned_source "${CODE_REPO_SOURCE}" "${PLATFORM_GIT_REVISION}" "${CODE_REPO_DIR}"
 
 echo "bootstrap-build-host: using appliance-code at:"
 echo "  ${CODE_REPO_DIR}"

@@ -1649,14 +1649,11 @@ assert_local_repo_clean_for_remote_ref() {
 preflight_live_release_inputs() {
   local release_repo_root="$1"
   local release_ref="${2:-main}"
-  local code_ref="${3:-main}"
-  local ctl_ref="${4:-main}"
-  local code_repo_dir ctl_repo_dir
-  code_repo_dir="$(zon_workspace_repo appliance-code)" || return
+  local ctl_ref="${3:-main}"
+  local ctl_repo_dir
   ctl_repo_dir="$(zon_workspace_repo appliance-ctl)" || return
 
   assert_local_repo_clean_for_remote_ref "${release_repo_root}" "appliance-release" "${release_ref}"
-  assert_local_repo_clean_for_remote_ref "${code_repo_dir}" "appliance-code" "${code_ref}"
   assert_local_repo_clean_for_remote_ref "${ctl_repo_dir}" "appliance-ctl" "${ctl_ref}"
 }
 

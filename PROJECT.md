@@ -4,7 +4,8 @@ This repository is part of one platform implemented across three repositories:
 
 | Repository | Responsibility |
 | --- | --- |
-| `appliance-code` | Product services, UI, APIs, OpenAPI, catalogs and Helm charts |
+| `appliance-code` | Product services, APIs, OpenAPI, catalogs and Helm charts |
+| `appliance-ui` | Internal platform UI and its runnable image |
 | `appliance-ctl` | `zonctl`, signed-bundle validation, K3s/Helm lifecycle, storage and diagnostics |
 | `appliance-release` | Build/publish orchestration, signed offline bundle assembly and release verification |
 
@@ -14,6 +15,10 @@ The handoff is:
 reviewed Zonapp builds → locked release staging → appliance-code release-input
 → appliance-release signed packs → appliance-ctl target install
 ```
+
+Signed builds pair the platform and standalone UI commits in
+`configs/signed-sources.env`. Release assembly checks the UI's platform
+revision and generated API contract against the pinned platform checkout.
 
 ## Functional model
 
