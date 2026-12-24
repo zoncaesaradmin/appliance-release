@@ -48,13 +48,27 @@ Multiple services can be refreshed in one ordered run:
 ```bash
 /home/zonsys/.local/bin/appliance-run \
   image-refresh \
-  --service ui,identity,ordering \
+  --service ui,channel-integration,offering-svc,provider-svc \
   --source-ref main
 ```
 
 The runner holds one lock and writes one log for the run. Services are built
 and rolled out in the order given; it stops on the first failure, while earlier
 successful rollouts remain deployed.
+
+The build host needs clean checkouts of `appliance-code` and `appliance-ui`.
+The runner builds `ui` with `make image` in `appliance-ui` using Buildah. It
+builds backend services with their existing `image-local` targets in
+`appliance-code`. Set `APPLIANCE_BUILD_REPO` on Hermes to override the
+build-host platform checkout path. The UI checkout defaults to the sibling
+`appliance-ui` directory. Set `APPLIANCE_UI_BUILD_REPO` to override it.
+Build inputs for the UI follow the standalone repository's Makefile.
+
+`--source-ref` is resolved in each service's source repository. Use
+`--ui-source-ref REF` when the standalone UI is on a different branch or
+revision from the backend. The chosen UI ref needs the standalone build
+files at its root. Use `--dry-run` to print the checkout and ref for each
+service.
 
 The same command supports the currently deployed code-backed services:
 
@@ -72,7 +86,7 @@ The same command supports the currently deployed code-backed services:
 /home/zonsys/.local/bin/appliance-run image-refresh --service open-webui-gateway
 ```
 
-Each service is an allowlisted mapping to its source directory, image name,
+Each service is an allowlisted mapping to its checkout, source directory, image name,
 Kubernetes namespace, deployment, and container. The workflow verifies a clean
 build checkout, fetches the requested ref on 151, builds only that service,
 pushes an immutable digest to 156, and updates the mapped deployment on 155.

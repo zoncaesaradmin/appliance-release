@@ -3,6 +3,7 @@ import io
 import json
 import os
 from pathlib import Path
+import platform
 import subprocess
 import tarfile
 import tempfile
@@ -13,6 +14,8 @@ RUNNER = Path(__file__).resolve().parent / "hermes" / "appliance-run"
 REPOSITORY = "registry.local/mini-app-water-can"
 OLD_IMAGE = f"{REPOSITORY}@sha256:{'0' * 64}"
 TARGET = "ubuntu@test-appliance"
+BUILD_HOST = "builder@test-build-host"
+REFRESH_SERVICES = "ui,channel-integration,offering-svc,provider-svc"
 
 FAKE_COMMAND = """#!/usr/bin/env python3
 import os
@@ -90,6 +93,86 @@ elif action == "rollout":
     sys.exit(int(os.environ.get("TEST_FAIL_ROLLOUT") == current))
 elif action in ("get", "describe", "logs"):
     pass
+else:
+    raise AssertionError(args)
+"""
+
+FAKE_IMAGE_COMMAND = """#!/usr/bin/env python3
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+
+command = Path(sys.argv[0]).name
+args = sys.argv[1:]
+root = Path(os.environ["TEST_ROOT"])
+
+def log(*event):
+    with (root / "events").open("a") as events:
+        print(json.dumps(event), file=events)
+
+def image_digest(image):
+    return "sha256:" + hashlib.sha256(image.encode()).hexdigest()
+
+if command == "flock":
+    sys.exit(0)
+if command == "ssh":
+    assert args[-2] in ("builder@test-build-host", "ubuntu@test-appliance"), args
+    os.execvp("bash", ["bash", "-c", args[-1]])
+if command == "sudo":
+    assert args[:3] == ["-n", "-p", ""], args
+    os.execvp(args[3], args[3:])
+if command == "refresh-test-build":
+    log("build", str(Path.cwd()), *args)
+    sys.exit(0)
+if command == "skopeo":
+    src, dest = args[-2:]
+    image = src.removeprefix("containers-storage:")
+    path, tag = dest.removeprefix("oci-archive:").split(":", 1)
+    assert tag == image, args
+    Path(path).write_text(image)
+    Path(args[args.index("--digestfile") + 1]).write_text(image_digest(image))
+    log("archive", image)
+    sys.exit(0)
+if command == "buildah":
+    if args[0] == "push":
+        image, dest = args[-2:]
+        assert dest.startswith("docker://"), args
+        Path(args[args.index("--digestfile") + 1]).write_text(image_digest(image))
+        log("push", image, dest.removeprefix("docker://"))
+    else:
+        assert args[0] in ("tag", "rmi"), args
+    sys.exit(0)
+if args[:4] == ["ctr", "-n", "k8s.io", "images"]:
+    if args[4:] == ["import", "--digests", "-"]:
+        image = sys.stdin.read()
+        (root / "imported").write_text(image)
+        log("import", image)
+    else:
+        image = (root / "imported").read_text()
+        ref = f"{image.split(':', 1)[0]}@{image_digest(image)}"
+        assert args[4:] == ["tag", "--force", image, ref], args
+        log("digest", ref)
+    sys.exit(0)
+
+assert args[:3] == ["kubectl", "-n", "ace-apps"], args
+action, *rest = args[3:]
+deployment = rest[1].removeprefix("deployment/")
+state = root / f"deployed-{deployment}"
+if action == "get" and rest[0] == "deployment":
+    value = state.read_text() if state.exists() else "localhost/previous:bundled"
+    print(value if rest[-1].endswith(".image}") else "Never", end="")
+elif action == "get" and rest[0] == "pods":
+    pass
+elif action == "patch":
+    log("policy", deployment, json.loads(rest[-1])["spec"]["template"]["spec"]["containers"][0]["imagePullPolicy"])
+elif action == "set":
+    container, image = rest[2].split("=", 1)
+    state.write_text(image)
+    log("deploy", deployment, container, image)
+elif action == "rollout":
+    log("ready", deployment, state.read_text())
 else:
     raise AssertionError(args)
 """
@@ -203,14 +286,123 @@ class ZonappRefreshTest(unittest.TestCase):
         password = self.root / "target.sudo"
         password.write_text("fixture\n")
         password.chmod(0o600)
-        services = "ui,channel-integration,offering-svc,provider-svc"
+        services = REFRESH_SERVICES
         result = subprocess.run(["bash", RUNNER, "image-refresh", "--service", services,
                                  "--source-ref", "main", "--transport", "archive", "--target", TARGET, "--dry-run"],
-                                env={**self.env, "APPLIANCE_SUDO_PASSWORD_FILE": str(password)},
+                                env={**self.env, "APPLIANCE_SUDO_PASSWORD_FILE": str(password),
+                                     "APPLIANCE_BUILD_REPO": "/home/zonsys/appliance-build/repos/appliance-code",
+                                     "APPLIANCE_UI_BUILD_REPO": ""},
                                 capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(f"services={services} source=main transport=archive", result.stdout)
+        self.assertIn("repo=/home/zonsys/appliance-build/repos/appliance-ui ref=main", result.stdout)
         self.assertIn("service=provider-svc dry-run only", result.stdout)
+        self.assertFalse((self.root / "events").exists())
+
+
+class CodeImageRefreshTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        commands = self.root / "bin"
+        commands.mkdir()
+        fake = commands / "fake"
+        fake.write_text(FAKE_IMAGE_COMMAND)
+        fake.chmod(0o755)
+        for name in ("flock", "ssh", "sudo", "k3s", "refresh-test-build", "skopeo", "buildah"):
+            (commands / name).symlink_to(fake)
+        password = self.root / "target.sudo"
+        password.write_text("fixture\n")
+        password.chmod(0o600)
+
+        repositories = self.root / "build repos"
+        self.backend = repositories / "appliance-code"
+        self.ui = repositories / "appliance-ui"
+        self.backend_commit = self.make_checkout(self.backend, {
+            f"services/{service}/Makefile": "image-local:\n"
+            f"\trefresh-test-build {service} '$(SERVICE_IMAGE_NAME):$(SERVICE_IMAGE_TAG)' '$(TARGET_ARCH)' '$(COMMIT)'\n"
+            for service in ("channel-integration", "offering-svc", "provider-svc")
+        })
+        self.ui_commit = self.make_checkout(self.ui, {
+            "Makefile": "image:\n"
+            "\trefresh-test-build ui '$(UI_IMAGE)' '$(TARGET_ARCH)' '$(COMMIT)' '$(CONTAINER_RUNTIME)' '$(BUILDPLATFORM)'\n",
+        })
+        self.env = dict(os.environ, PATH=f"{commands}:{os.environ['PATH']}", TEST_ROOT=str(self.root),
+                        APPLIANCE_BUILD_REPO=str(self.backend), APPLIANCE_BUILD_HOST=BUILD_HOST,
+                        APPLIANCE_REGISTRY_HOST="test-registry", APPLIANCE_TARGET_ARCH="amd64",
+                        APPLIANCE_SUDO_PASSWORD_FILE=str(password), APPLIANCE_AUTOMATION_STATE_DIR=str(self.root / "state"))
+        self.env.pop("APPLIANCE_UI_BUILD_REPO", None)
+
+    def git(self, repo, *args):
+        return subprocess.check_output(["git", "-C", repo, "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+                                        "-c", "commit.gpgSign=false", *args], text=True).strip()
+
+    def make_checkout(self, repo, files):
+        repo.mkdir(parents=True)
+        self.git(repo, "init", "-q", "-b", "main")
+        for name, body in files.items():
+            path = repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body)
+        self.git(repo, "add", ".")
+        self.git(repo, "commit", "-qm", "Fixture source")
+        self.git(repo, "remote", "add", "origin", ".")
+        return self.git(repo, "rev-parse", "HEAD")
+
+    def run_refresh(self, services, *options):
+        return subprocess.run(["bash", RUNNER, "image-refresh", "--service", services,
+                               "--source-ref", "main", "--target", TARGET, *options],
+                              env=self.env, capture_output=True, text=True, timeout=30)
+
+    def events(self):
+        return [json.loads(line) for line in (self.root / "events").read_text().splitlines()]
+
+    def test_archive_batch_builds_each_repo_and_rolls_out_imported_digests(self):
+        result = self.run_refresh(REFRESH_SERVICES, "--transport", "archive")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        expected = []
+        machine = platform.machine()
+        build_arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(machine, machine)
+        for service in REFRESH_SERVICES.split(","):
+            ui = service == "ui"
+            commit = self.ui_commit if ui else self.backend_commit
+            name = "appliance-ui" if ui else f"appliance-{service}"
+            deployment = "ui-server" if ui else service
+            container = "appliance-ui" if ui else service
+            image_name = f"localhost/{name}"
+            image = f"{image_name}:image-refresh-{service}-{commit[:12]}"
+            digest = f"{image_name}@sha256:{hashlib.sha256(image.encode()).hexdigest()}"
+            expected += [
+                ["build", str(self.ui if ui else self.backend / "services" / service), service, image, "amd64",
+                 commit if ui else commit[:12], *(["buildah", f"linux/{build_arch}"] if ui else [])],
+                ["archive", image], ["import", image], ["digest", digest],
+                ["policy", deployment, "Never"], ["deploy", deployment, container, digest], ["ready", deployment, digest]
+            ]
+        self.assertEqual(self.events(), expected)
+
+    def test_ui_can_use_a_separate_ref_and_checkout_with_registry_transport(self):
+        relocated_ui = self.root / "reviewed UI"
+        self.ui.rename(relocated_ui)
+        self.env["APPLIANCE_UI_BUILD_REPO"] = str(relocated_ui)
+        self.git(relocated_ui, "switch", "-q", "-c", "reviewed")
+        self.git(relocated_ui, "commit", "--allow-empty", "-qm", "Reviewed UI")
+        review = self.git(relocated_ui, "rev-parse", "HEAD")
+        result = self.run_refresh("ui,provider-svc", "--ui-source-ref", "reviewed")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        builds = [event for event in self.events() if event[0] == "build"]
+        self.assertEqual([(event[1], event[2], event[5]) for event in builds],
+                         [(str(relocated_ui), "ui", review), (str(self.backend / "services/provider-svc"), "provider-svc", self.backend_commit[:12])])
+        self.assertTrue(any(event[0] == "push" and event[2].startswith("test-registry/appliance-images/appliance-ui:")
+                            for event in self.events()))
+        self.assertEqual([event[2] for event in self.events() if event[0] == "policy"], ["IfNotPresent", "IfNotPresent"])
+
+    def test_ui_ref_without_standalone_sources_stops_the_ordered_batch(self):
+        self.git(self.ui, "rm", "Makefile")
+        self.git(self.ui, "commit", "-qm", "Ref without UI sources")
+        result = self.run_refresh(REFRESH_SERVICES, "--transport", "archive")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("appliance-ui ref main has no root Makefile", result.stdout + result.stderr)
         self.assertFalse((self.root / "events").exists())
 
 

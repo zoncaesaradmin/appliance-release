@@ -10,6 +10,7 @@ BUILD_HOST="${APPLIANCE_BUILD_HOST:-zonsys@192.168.1.151}"
 TARGET_HOST="${APPLIANCE_TARGET_HOST:-zonsys@192.168.1.155}"
 REGISTRY_HOST="${APPLIANCE_REGISTRY_HOST:-192.168.1.156}"
 BUILD_REPO="${APPLIANCE_BUILD_REPO:-/home/zonsys/appliance-build/repos/appliance-code}"
+UI_BUILD_REPO="${APPLIANCE_UI_BUILD_REPO:-$(dirname "$BUILD_REPO")/appliance-ui}"
 SUDO_PASSWORD_FILE="${APPLIANCE_SUDO_PASSWORD_FILE:-$HOME/.config/zon-appliance-automation/secrets/target-default.sudo}"
 TARGET_ARCH="${APPLIANCE_TARGET_ARCH:-amd64}"
 STATE_DIR="${APPLIANCE_AUTOMATION_STATE_DIR:-$HOME/.local/state/zon-appliance-automation}"
@@ -38,7 +39,8 @@ deployment and leaves the installed signed bundle receipt as it was.
 
 Image refresh options:
   --service NAMES    Comma-separated services to refresh (required)
-  --source-ref REF   Git ref fetched on the build host (default: main)
+  --source-ref REF   Git ref fetched in each service's source repo (default: main)
+  --ui-source-ref REF Override the Git ref for appliance-ui only
   --transport MODE   registry (default) or archive (stream OCI archive over SSH)
   --build-host HOST  SSH destination (default: zonsys@192.168.1.151)
   --registry HOST    Artifact registry host (registry transport; default: 192.168.1.156)
@@ -53,7 +55,9 @@ Shared options:
   -h, --help         Show this help
 
 Environment overrides:
-  APPLIANCE_BUILD_REPO, APPLIANCE_SUDO_PASSWORD_FILE,
+  APPLIANCE_BUILD_REPO (appliance-code checkout),
+  APPLIANCE_UI_BUILD_REPO (defaults to appliance-ui beside appliance-code),
+  APPLIANCE_SUDO_PASSWORD_FILE,
   APPLIANCE_TARGET_ARCH, APPLIANCE_AUTOMATION_STATE_DIR
 EOF
 }
@@ -84,10 +88,14 @@ validate_ref() {
 }
 
 service_config() {
+  SERVICE_REPO="$BUILD_REPO"
+  SERVICE_REF="$SOURCE_REF"
   case "$1" in
     ui|controlplane-ui)
       SERVICE_KEY=ui
-      SERVICE_DIR=services/controlplane-ui
+      SERVICE_REPO="$UI_BUILD_REPO"
+      SERVICE_REF="${UI_SOURCE_REF:-$SOURCE_REF}"
+      SERVICE_DIR=.
       SERVICE_IMAGE_NAME=appliance-ui
       RUNTIME_IMAGE_NAME=appliance-ui
       DEPLOY_NAMESPACE=ace-apps
@@ -267,6 +275,7 @@ parse_args() {
   [[ -n "$COMMAND" ]] || { usage; exit 2; }
   shift || true
   SOURCE_REF="main"
+  UI_SOURCE_REF=""
   TRANSPORT="registry"
   SERVICE_ARGUMENT=""
   APP_ID=""
@@ -293,6 +302,13 @@ parse_args() {
         [[ "$COMMAND" == image-refresh ]] || die "--source-ref requires image-refresh"
         (($# >= 2)) || die "--source-ref needs a value"
         SOURCE_REF="$2"
+        shift 2
+        ;;
+      --ui-source-ref)
+        [[ "$COMMAND" == image-refresh ]] || die "--ui-source-ref requires image-refresh"
+        (($# >= 2)) || die "--ui-source-ref needs a value"
+        validate_ref "$2"
+        UI_SOURCE_REF="$2"
         shift 2
         ;;
       --transport)
@@ -489,11 +505,12 @@ transport="$9"
 software_version="${10}"
 auth_file="${HOME}/.config/containers/auth.json"
 
-[[ -d "$build_repo/.git" ]] || { echo "build repo not found: $build_repo" >&2; exit 1; }
+[[ -e "$build_repo/.git" ]] || { echo "build repo for $service_key not found: $build_repo" >&2; exit 1; }
 cd "$build_repo"
-[[ -z "$(git status --porcelain)" ]] || { echo "build repo has uncommitted changes; refusing to switch refs" >&2; exit 1; }
+worktree_status="$(git status --porcelain)"
+[[ -z "$worktree_status" ]] || { echo "build repo has uncommitted changes: $build_repo" >&2; exit 1; }
 
-git fetch --prune origin "$source_ref"
+git fetch --prune -- origin "$source_ref"
 git checkout --detach FETCH_HEAD
 commit="$(git rev-parse HEAD)"
 short_commit="$(git rev-parse --short=12 HEAD)"
@@ -508,16 +525,30 @@ if [[ -f "$auth_file" ]]; then
 fi
 
 echo "image-refresh: service=${service_key} building commit=${short_commit} tag=${image_tag}"
-make -C "$service_dir" image-local \
-  DEV_REGISTRY="$registry_host" \
-  DEV_REGISTRY_TLS_VERIFY=false \
-  SERVICE_IMAGE_NAME="localhost/${service_image_name}" \
-  SERVICE_IMAGE_TAG="$image_tag" \
-  VERSION="$software_version" \
-  COMMIT="$short_commit" \
-  BUILD_TIME="$build_time" \
-  TARGET_ARCH="$target_arch" \
-  SERVICE_IMAGE_EXTRA_BUILD_ARGS="--arch ${target_arch}"
+if [[ "$service_key" == ui ]]; then
+  [[ -f Makefile ]] || { echo "appliance-ui ref $source_ref has no root Makefile in $build_repo" >&2; exit 1; }
+  build_arch="$(uname -m | sed -e 's/^x86_64$/amd64/' -e 's/^aarch64$/arm64/')"
+  [[ "$build_arch" == amd64 || "$build_arch" == arm64 ]] || { echo "unsupported UI build host architecture: $build_arch" >&2; exit 1; }
+  make image \
+    CONTAINER_RUNTIME=buildah \
+    BUILDPLATFORM="linux/$build_arch" \
+    UI_IMAGE="$local_image" \
+    VERSION="$software_version" \
+    COMMIT="$commit" \
+    BUILD_TIME="$build_time" \
+    TARGET_ARCH="$target_arch"
+else
+  make -C "$service_dir" image-local \
+    DEV_REGISTRY="$registry_host" \
+    DEV_REGISTRY_TLS_VERIFY=false \
+    SERVICE_IMAGE_NAME="localhost/${service_image_name}" \
+    SERVICE_IMAGE_TAG="$image_tag" \
+    VERSION="$software_version" \
+    COMMIT="$short_commit" \
+    BUILD_TIME="$build_time" \
+    TARGET_ARCH="$target_arch" \
+    SERVICE_IMAGE_EXTRA_BUILD_ARGS="--arch ${target_arch}"
+fi
 
 digest_file="$(mktemp "/tmp/zon-image-refresh-${service_key}.XXXXXX")"
 cleanup() {
@@ -653,8 +684,8 @@ run_build() {
     software_version="0.0.0-dev"
   fi
   printf -v quoted_version '%q' "$software_version"
-  printf -v quoted_ref '%q' "$SOURCE_REF"
-  printf -v quoted_repo '%q' "$BUILD_REPO"
+  printf -v quoted_ref '%q' "$SERVICE_REF"
+  printf -v quoted_repo '%q' "$SERVICE_REPO"
   printf -v quoted_registry '%q' "$REGISTRY_HOST"
   printf -v quoted_arch '%q' "$TARGET_ARCH"
   printf -v quoted_service_key '%q' "$SERVICE_KEY"
@@ -662,7 +693,7 @@ run_build() {
   printf -v quoted_image_name '%q' "$SERVICE_IMAGE_NAME"
   printf -v quoted_runtime_image_name '%q' "$RUNTIME_IMAGE_NAME"
   printf -v quoted_transport '%q' "$TRANSPORT"
-  echo "image-refresh: service=$SERVICE_KEY starting build on $BUILD_HOST"
+  echo "image-refresh: service=$SERVICE_KEY starting build on $BUILD_HOST repo=$SERVICE_REPO ref=$SERVICE_REF"
   if ! ssh -T -o BatchMode=yes "$BUILD_HOST" \
       "bash -s -- $quoted_ref $quoted_repo $quoted_registry $quoted_arch $quoted_service_key $quoted_service_dir $quoted_image_name $quoted_runtime_image_name $quoted_transport $quoted_version" <<<"$payload" | tee "$build_log"; then
     die "remote $SERVICE_KEY build failed; log: $build_log"
@@ -813,7 +844,7 @@ main() {
     check_password_file
     for SERVICE_KEY in "${SERVICE_KEYS[@]}"; do
       service_config "$SERVICE_KEY"
-      echo "image-refresh: service=$SERVICE_KEY dry-run only; no remote commands executed"
+      echo "image-refresh: service=$SERVICE_KEY dry-run only; repo=$SERVICE_REPO ref=$SERVICE_REF"
     done
     exit 0
   fi
