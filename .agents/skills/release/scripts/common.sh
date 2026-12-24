@@ -876,8 +876,7 @@ protected_ssh_receiver() {
   local receiver
   receiver="$(cat <<'EOF'
 set -e
-umask 077
-zon_release_script="$(mktemp)"
+zon_release_script="$(umask 077; mktemp)"
 trap 'rm -f -- "$zon_release_script"' EXIT
 cat >"$zon_release_script"
 if [[ "$1" == tty ]]; then

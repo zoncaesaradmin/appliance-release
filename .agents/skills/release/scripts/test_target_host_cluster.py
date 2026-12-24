@@ -316,6 +316,20 @@ done''', "fixture", str(COMMON_SH), str(root)],
                 assert (root / f"{alias}.log").read_text() == "echo fixture-secret\n"
 
 
+def test_protected_ssh_receiver_preserves_program_umask() -> None:
+    result = subprocess.run(
+        ["bash", "-c", '''source "$1"
+umask 022
+bash -c "$(protected_ssh_receiver plain)" <<'PROGRAM'
+umask
+python3 -c 'import os, stat, sys; print(oct(stat.S_IMODE(os.stat(sys.argv[1]).st_mode)))' "$0"
+PROGRAM''', "fixture", str(COMMON_SH)],
+        text=True, capture_output=True, timeout=15,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == ["0022", "0o600"], result
+
+
 def test_verify_target_probes_every_server_ip() -> None:
     script = Path(__file__).resolve().parent / "verify-target.sh"
     text = script.read_text(encoding="utf-8")
@@ -425,6 +439,7 @@ def main() -> None:
     test_single_server_finalize_plan()
     test_snapshot_newline_list_survives_stdin_drain()
     test_run_ssh_captured_does_not_consume_stdin()
+    test_protected_ssh_receiver_preserves_program_umask()
     test_verify_target_probes_every_server_ip()
     test_join_script_exists()
     test_finalize_forwards_auth_otp_delivery_mode()
