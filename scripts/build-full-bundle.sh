@@ -290,6 +290,11 @@ if [[ -z "${default_product_version}" ]]; then
   exit 2
 fi
 PRODUCT_VERSION="${USER_PRODUCT_VERSION:-${default_product_version}}"
+# The reviewed default release declares its exact upgrade sources. A version
+# override or explicitly selected signing key still requires its own sources.
+if [[ "${PRODUCT_VERSION}" == "${default_product_version}" && -z "${SUPPORTED_UPGRADE_SOURCES:-}" && -z "${RELEASE_SIGNING_KEY_DIR:-}" ]]; then
+  SUPPORTED_UPGRADE_SOURCES="$(tr -d '[:space:]' < "${RELEASE_REPO_DIR}/configs/default-supported-upgrade-sources")"
+fi
 SUPPORTED_UPGRADE_ARGS=""
 if [[ -n "${SUPPORTED_UPGRADE_SOURCES:-}" ]]; then
   version_pattern='[a-zA-Z0-9][a-zA-Z0-9.+_-]*'

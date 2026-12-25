@@ -94,6 +94,8 @@ release:
   # For --force-application-refresh, an omitted version uses the installed version.
   # version: 0.1.0
   # Optional comma-separated exact installed versions that this signed bundle can upgrade.
+  # The reviewed default version uses configs/default-supported-upgrade-sources
+  # when no explicit signing key or upgrade sources are supplied.
   # supported_upgrade_sources: 0.1.0,0.1.1
   # For a disposable upgrade, reuse the existing release-signing.key and
   # release-signing.pub from an absolute build-host directory outside the work root.

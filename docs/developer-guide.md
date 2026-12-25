@@ -160,6 +160,11 @@ examples. Match the build architecture and delivery packs to the target and
 install profile. Production releases use all delivery packs. See
 [offline build dependencies](offline-build-deps.md) for LAN seeding.
 
+When promoting a release, update `configs/default-product-version` and
+`configs/default-supported-upgrade-sources` together. The latter lists the exact
+earlier releases accepted by the default signed bundle. Candidate versions and
+explicit signing-key selections continue to declare their own upgrade sources.
+
 ### Qualify a candidate on a disposable appliance
 
 1. Set a unique candidate bundle version and `release.publish_latest_alias: false`.
