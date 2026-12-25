@@ -123,6 +123,11 @@ factory-reset operation with its required confirmations internally, then
 reinstalls the signed bundle. This option discards appliance data and is
 mutually exclusive with `--clean-reinstall-preserve-data` and
 `--force-application-refresh`.
+For application refresh, when the caller supplies no `PRODUCT_VERSION` or
+`release.version`, the devhost uses the installed version from the durable
+receipt. A configured mismatched version fails before build/publish.
+For offline app-stack builds, the devhost mirrors missing locked Zonapp
+assets first; the build host continues to use only the offline sources.
 
 For a bounded agent-assisted loop that also commits and pushes the four
 repositories and can seed offline dependencies, use the separate

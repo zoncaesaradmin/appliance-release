@@ -43,6 +43,8 @@ post-install verification failures never trigger another install or reset.
 The optional application-refresh and clean-reinstall
 flags are forwarded to the release runner on every retry. They are mutually
 exclusive and never enabled by default.
+Application refresh uses the installed version when no version is specified.
+The devhost ensures locked Zonapp assets are mirrored before offline app builds.
 --verify-local opts in to local tests and coverage; deployment skips them by default.
 EOF
 }

@@ -256,6 +256,63 @@ default_appliance_state_dir() {
   printf '%s\n' "/var/lib/zon/state"
 }
 
+# The install coordinator and its build preflight read the same durable
+# receipt. zonctl still authorizes the actual lifecycle operation.
+probe_target_release_state() (
+  local host="$1" log_file="$2" password="$3"
+  local target_upgrade_probe_python='import json
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+
+def read(name):
+    path = root / name
+    return json.loads(path.read_bytes()) if path.is_file() else {}
+
+installed = read("installed-state.json")
+bootstrap = read("cluster-bootstrap-state.json")
+transaction = read("transaction.json")
+print(json.dumps({
+    "installedVersion": installed.get("installedVersion", ""),
+    "installedReleaseId": installed.get("installedReleaseId", ""),
+    "bootstrapPhase": bootstrap.get("phase", ""),
+    "finalizationInterrupted": transaction.get("type") == "cluster-finalize" and transaction.get("status") == "in-progress",
+    "zonctlPresent": Path("/usr/local/bin/zonctl").is_file(),
+}))'
+  local command="set -euo pipefail
+printf '%s\\n' $(shell_quote "${password}") | sudo -S -p '' python3 -c $(shell_quote "${target_upgrade_probe_python}") $(shell_quote "$(default_appliance_state_dir)")"
+  run_ssh_captured "${host}" "${log_file}" "${command}"
+)
+
+select_application_refresh_version() {
+  local config="$1" probe="$2" reused_metadata="${3:-}"
+  local installed requested reused_version
+  installed="$(python3 - "${probe}" <<'PY'
+import json, re, sys
+with open(sys.argv[1], encoding="utf-8") as file:
+    receipt = json.load(file)
+version = receipt.get("installedVersion")
+if (not isinstance(version, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.+_-]*", version)
+        or not receipt.get("zonctlPresent") or receipt.get("finalizationInterrupted")
+        or receipt.get("bootstrapPhase") not in ("", "finalized")):
+    sys.exit("application refresh requires a finalized installed appliance")
+print(version)
+PY
+)" || fail "cannot select an installed application-refresh version; inspect ${probe}"
+  requested="${PRODUCT_VERSION:-$(config_get_optional "${config}" release.version || true)}"
+  if [[ -n "${reused_metadata}" ]]; then
+    reused_version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["releaseVersion"])' "${reused_metadata}")"
+    [[ -z "${requested}" || "${requested}" == "${reused_version}" ]] ||
+      fail "requested release version ${requested} does not match reusable bundle ${reused_version}"
+    requested="${reused_version}"
+  fi
+  [[ -z "${requested}" || "${requested}" == "${installed}" ]] ||
+    fail "--force-application-refresh requires the installed version (${installed}) to match the bundle version (${requested}); use a normal signed upgrade for a version change"
+  export PRODUCT_VERSION="${installed}"
+  log "application refresh selected installed release version ${PRODUCT_VERSION}"
+}
+
 config_get() {
   local config_path="$1"
   local query="$2"
@@ -1251,6 +1308,32 @@ resolve_target_arch_from_config() {
       ;;
   esac
 }
+
+# Seed only reviewed, locked application assets on the devhost. The offline
+# build host continues to consume exclusively from the configured LAN files API.
+mirror_locked_zonapps_for_offline_build() (
+  local config="$1" release_root="$2" revision="$3" lock_file="$4"
+  local mode
+  mode="$(resolve_build_flow_mode "${config}")"
+  [[ "${mode}" == offline ]] || return 0
+  [[ -z "$(config_get_optional "${config}" build_flow.mini_app_input_dir || true)" ]] || return 0
+  local packs registry_env token_env tls_env
+  packs="$(resolve_appliance_packs_from_config "${config}")"
+  case ",${packs}," in
+    *,all,*|*,app-stack,*) ;;
+    *) return 0 ;;
+  esac
+  registry_env="$(config_get "${config}" build_flow.offline_image_pull.registry_env)"
+  token_env="$(config_get "${config}" build_flow.offline_image_pull.token_env)"
+  tls_env="$(config_get "${config}" build_flow.offline_image_pull.tls_verify_env)"
+  DEV_REGISTRY="$(resolve_env_value "${registry_env}" "offline registry")"
+  DEV_REGISTRY_TOKEN="$(resolve_secret "${token_env}" "offline registry token")"
+  DEV_REGISTRY_TLS_VERIFY="$(normalize_bool_value "$(resolve_env_value "${tls_env}" "offline registry TLS verify")")"
+  export DEV_REGISTRY DEV_REGISTRY_TOKEN DEV_REGISTRY_TLS_VERIFY
+  git -C "${release_root}" show "${revision}:configs/zonapps.lock.json" > "${lock_file}"
+  log "checking locked Zonapp assets in the offline files API"
+  python3 "${release_root}/scripts/stage-zonapps.py" --lock "${lock_file}" --arch "$(resolve_target_arch_from_config "${config}")" mirror
+)
 
 # Detect a wrong build/target pairing before any target lifecycle operation.
 require_target_host_architectures() {

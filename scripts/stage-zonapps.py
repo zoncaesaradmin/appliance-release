@@ -100,6 +100,13 @@ def transfer(url, path, *, lan=False, upload=False, allow_missing=False):
     return True
 
 
+def validate_descriptor(app, arch, output):
+    descriptor = json.loads((output / f"{app['id']}.release.json").read_text())
+    if (descriptor["id"], descriptor["version"], descriptor["architecture"], descriptor["archiveSha256"]) != (
+            app["id"], app["version"], arch, app["sha256"]["oci.tar"]):
+        raise ValueError(f"Zonapp descriptor does not match the lock: {app['id']}")
+
+
 def stage_files(selection, arch, output, lan):
     base = lan_base() if selection and lan else ""
     for app in selection:
@@ -110,10 +117,7 @@ def stage_files(selection, arch, output, lan):
             transfer(source, dest, lan=lan)
             if file_sha256(dest) != app["sha256"][extension]:
                 raise ValueError(f"Zonapp checksum mismatch: {app['id']} {arch} {extension}")
-        descriptor = json.loads((output / f"{app['id']}.release.json").read_text())
-        if (descriptor["id"], descriptor["version"], descriptor["architecture"], descriptor["archiveSha256"]) != (
-                app["id"], app["version"], arch, app["sha256"]["oci.tar"]):
-            raise ValueError(f"Zonapp descriptor does not match the lock: {app['id']}")
+        validate_descriptor(app, arch, output)
         print(f"verified Zonapp {app['id']} {app['version']} {arch} from {'LAN files' if lan else 'GitHub'} (locked source {app['commit']})",
               file=sys.stderr)
 
@@ -146,19 +150,29 @@ def mirror(selection, arch):
         return
     base = lan_base()
     with staged_directory(None) as source:
-        stage_files(selection, arch, source, lan=False)
         for app in selection:
+            missing = []
             for extension in RELEASE_FILES:
                 dest = f"{lan_directory(base, app, arch)}/{asset_name(app, arch, extension)}"
                 local = source / f"{app['id']}.{extension}"
-                check = source.parent / "mirror-check"
-                present = transfer(dest, check, lan=True, allow_missing=True)
-                if not present:
-                    transfer(dest, local, lan=True, upload=True)
-                    transfer(dest, check, lan=True)
-                if file_sha256(check) != app["sha256"][extension]:
+                if not transfer(dest, local, lan=True, allow_missing=True):
+                    missing.append(extension)
+                    continue
+                if file_sha256(local) != app["sha256"][extension]:
                     raise ValueError(f"Zonapp mirror checksum mismatch: {app['id']} {arch} {extension}")
-                print(f"{'already mirrored' if present else 'mirrored'} {asset_name(app, arch, extension)}")
+                print(f"already mirrored {asset_name(app, arch, extension)}")
+            if missing:
+                stage_files([app], arch, source, lan=False)
+                for extension in missing:
+                    dest = f"{lan_directory(base, app, arch)}/{asset_name(app, arch, extension)}"
+                    local = source / f"{app['id']}.{extension}"
+                    transfer(dest, local, lan=True, upload=True)
+                    check = source.parent / "mirror-check"
+                    transfer(dest, check, lan=True)
+                    if file_sha256(check) != app["sha256"][extension]:
+                        raise ValueError(f"Zonapp mirror checksum mismatch: {app['id']} {arch} {extension}")
+                    print(f"mirrored {asset_name(app, arch, extension)}")
+            validate_descriptor(app, arch, source)
 
 
 def main():

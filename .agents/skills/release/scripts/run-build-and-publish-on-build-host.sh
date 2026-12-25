@@ -167,6 +167,9 @@ done
 log "forwarding env from devhost: ${BUILD_ENV_NAMES[*]}"
 REMOTE_ENV_EXPORTS="$(render_export_assignments_from_current_env "${BUILD_ENV_NAMES[@]}")"
 
+mirror_locked_zonapps_for_offline_build "${BUILD_PUBLISH_CONFIG}" "${release_repo}" "${release_revision}" \
+  "${RUN_DIR}/metadata/locked-zonapps.json"
+
 transfer_log="${RUN_DIR}/logs/build-host-config-transfer.log"
 repo_sync_log="${RUN_DIR}/logs/release-repo-sync.log"
 worker_log="${RUN_DIR}/logs/build-and-publish-remote.log"

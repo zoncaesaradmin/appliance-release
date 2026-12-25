@@ -632,29 +632,6 @@ TARGET_INSTALLED_VERSION=""
 TARGET_INSTALLED_RELEASE_ID=""
 target_bootstrap_phase=""
 TARGET_ZONCTL_PRESENT="false"
-target_upgrade_probe_python='import json
-import sys
-from pathlib import Path
-
-root = Path(sys.argv[1])
-
-def read(name):
-    path = root / name
-    return json.loads(path.read_bytes()) if path.is_file() else {}
-
-installed = read("installed-state.json")
-bootstrap = read("cluster-bootstrap-state.json")
-transaction = read("transaction.json")
-print(json.dumps({
-    "installedVersion": installed.get("installedVersion", ""),
-    "installedReleaseId": installed.get("installedReleaseId", ""),
-    "bootstrapPhase": bootstrap.get("phase", ""),
-    "finalizationInterrupted": transaction.get("type") == "cluster-finalize" and transaction.get("status") == "in-progress",
-    "zonctlPresent": Path("/usr/local/bin/zonctl").is_file(),
-}))'
-target_upgrade_probe_cmd="set -euo pipefail
-printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' python3 -c $(shell_quote "${target_upgrade_probe_python}") $(shell_quote "$(default_appliance_state_dir)")
-"
 run_clean_reinstall_discard_data() {
   if [[ -z "${TARGET_INSTALLED_VERSION}" && "${TARGET_ZONCTL_PRESENT}" != "true" && -z "${target_bootstrap_phase}" ]]; then
     log "target is already clean; proceeding with fresh install for clean-reinstall-discard-data"
@@ -675,7 +652,7 @@ run_clean_reinstall_discard_data() {
   log "appliance data discarded after explicit clean-reinstall-discard-data request"
 }
 
-if run_ssh_captured "${TARGET_HOST}" "${target_upgrade_probe_log}" "${target_upgrade_probe_cmd}"; then
+if probe_target_release_state "${TARGET_HOST}" "${target_upgrade_probe_log}" "${target_sudo_password}"; then
   target_installed_version="$(python3 - "${target_upgrade_probe_log}" <<'PY'
 import json
 import sys

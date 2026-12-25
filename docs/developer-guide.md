@@ -147,7 +147,10 @@ source to the build host over SSH. Review pending files in all four checkouts
 before starting the loop. The loop then builds, publishes and verifies the
 signed bundle on the configured target. To try the rebuilt apps on an appliance already running the same
 bundle version, append `--force-application-refresh` to refresh workloads in
-place. See the [operator guide](operator-guide.md) for install modes.
+place. If no version is explicitly configured, the runner uses the installed
+release version. The devhost checks the locked mini-apps in the configured
+LAN files API before offline packaging and mirrors any missing reviewed assets.
+See the [operator guide](operator-guide.md) for install modes.
 
 For first-time setup, use the
 [devhost](../.agents/skills/release/references/config.devhost.example.yaml),

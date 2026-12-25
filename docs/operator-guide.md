@@ -135,6 +135,11 @@ verified PostgreSQL logical checkpoint when needed, and applies Helm releases
 with atomic wait/rollback semantics. Ordinary upgrades preserve namespaces,
 PVCs and application data. A matching release resumes idempotently; explicit
 `--force-application-refresh` selects application refresh for that same release.
+When no `PRODUCT_VERSION` or `release.version` is supplied, the devhost runner
+reads the installed receipt before building and uses its version for packaging
+and installation. An explicitly different version is rejected before building.
+Use a normal signed upgrade with the supported upgrade source for a version
+change.
 
 K3s-version changes, topology conversion, full embedded-etcd snapshot/restore,
 member replacement and cluster-wide uninstall remain outside this workload

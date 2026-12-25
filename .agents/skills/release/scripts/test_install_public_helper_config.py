@@ -140,7 +140,7 @@ def test_fresh_stage_requires_original_release_id() -> None:
 
 
 def test_install_probe_reads_interrupted_finalization() -> None:
-    text = RUN_INSTALL.read_text()
+    text = RUN_INSTALL.with_name("common.sh").read_text()
     probe = text.split("target_upgrade_probe_python='", 1)[1].split("\n}))'", 1)[0] + "\n}))"
     with tempfile.TemporaryDirectory() as raw:
         state = Path(raw)

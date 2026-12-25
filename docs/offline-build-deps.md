@@ -60,8 +60,10 @@ The automatic seed retry passes that configured build root to the build host.
 In offline mode, `prepare-zonapps.sh` mirrors the selected app releases as it
 updates the [mini-app lock](../configs/zonapps.lock.json). To seed a new or
 restored artifact server from an existing lock, run
-`make mirror-zonapps TARGET_ARCH=amd64` on a connected machine. Offline builds
-verify the same checksums as online builds. See the [mini-app release workflow](developer-guide.md#ship-reviewed-mini-apps-in-a-regular-appliance-release).
+`make mirror-zonapps TARGET_ARCH=amd64` on a connected machine. The devhost
+release runner also checks this lock before an offline app-stack build and
+mirrors missing assets. A complete verified LAN mirror needs no GitHub access.
+Offline builds verify the same checksums as online builds. See the [mini-app release workflow](developer-guide.md#ship-reviewed-mini-apps-in-a-regular-appliance-release).
 
 ## Auth
 

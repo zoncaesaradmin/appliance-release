@@ -49,6 +49,9 @@ full product suite once per attempt before commit/push or any other remote work,
 or run `make verify-api` separately from appliance-release. The flag and successful
 attempt result are forwarded to the child runner without repeating the suite.
 Installed health/API and signed-artifact checks remain enabled.
+An application refresh uses the target's installed version when no explicit
+version is supplied. The child runner checks and mirrors missing locked
+Zonapp artifacts before offline app-stack builds.
 
 ## Failure and repair contract
 

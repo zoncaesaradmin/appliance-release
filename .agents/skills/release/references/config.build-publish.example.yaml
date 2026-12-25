@@ -91,6 +91,7 @@ release_workspace:
 release:
   # Optional. Overrides configs/default-product-version for this workflow.
   # PRODUCT_VERSION in the shell also overrides (takes precedence over this key).
+  # For --force-application-refresh, an omitted version uses the installed version.
   # version: 0.1.0
   # Optional comma-separated exact installed versions that this signed bundle can upgrade.
   # supported_upgrade_sources: 0.1.0,0.1.1

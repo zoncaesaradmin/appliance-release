@@ -86,8 +86,10 @@ class StageZonappsTests(unittest.TestCase):
     def test_mirror_then_offline_stage(self):
         zonapps.mirror([self.app], "amd64")
         self.assertEqual(len(self.uploads), 3)
+        self.requests.clear()
         zonapps.mirror([self.app], "amd64")
         self.assertEqual(len(self.uploads), 3)
+        self.assertCountEqual(self.requests, self.lan)
         self.requests.clear()
         zonapps.stage([self.app], "amd64", self.dest, lan=True)
         self.assertCountEqual(self.requests, self.lan)

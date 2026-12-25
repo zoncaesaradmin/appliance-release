@@ -82,6 +82,7 @@ def main():
         if code:
             event["recoveryState"] = {
                 "localVerification": "deployment-not-started",
+                "applicationRefreshPreflight": "deployment-not-started",
                 "buildPublish": "build-incomplete-preserve-logs",
                 "install": "install-incomplete-preserve-verified-bundle-and-receipts",
                 "clusterStageFinalize": "staged-install-incomplete-inspect-receipts",

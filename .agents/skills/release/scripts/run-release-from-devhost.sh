@@ -45,7 +45,9 @@ Export on this Mac as needed:
   --force-application-refresh
                           → force an installed embedded-etcd target through
                             the signed zonctl upgrade path, even when the
-                            bundle version and release ID match. All
+                            bundle version and release ID match. With no
+                            explicit release version, reuse the installed
+                            version; an explicit mismatch fails before build. All
                             application-owned Deployments are restarted;
                             K3s, infrastructure, and persistent data are
                             preserved.
@@ -228,6 +230,20 @@ else
   release_stage_skip localVerification 'not requested; --verify-local is optional'
 fi
 verify_local_if_requested "${VERIFY_LOCAL}" "${code_repo_dir}" "${RUN_DIR}"
+
+if bool_true "${FORCE_APPLICATION_REFRESH}"; then
+  release_stage_begin applicationRefreshPreflight 'read installed receipt and select same-version signed build'
+  refresh_probe="${RUN_DIR}/logs/application-refresh-preflight.json"
+  target_sudo_password="$(resolve_secret APPLIANCE_TARGET_SUDO_PASSWORD "Target host sudo password")"
+  probe_target_release_state "${TARGET_BOOTSTRAP_HOST}" "${refresh_probe}" "${target_sudo_password}" ||
+    fail "cannot read installed release version; inspect ${refresh_probe}"
+  reuse_metadata=""
+  if [[ -n "${REUSE_BUILD_RUN_DIR}" ]]; then
+    reuse_metadata="${RUN_DIR}/metadata/build-publish.json"
+  fi
+  select_application_refresh_version "${BUILD_PUBLISH_CONFIG}" "${refresh_probe}" "${reuse_metadata}"
+  release_stage_finish 0
+fi
 
 if [[ -n "${BUILD_PUBLISH_CONFIG}" && -z "${REUSE_BUILD_RUN_DIR}" ]]; then
   release_stage_begin buildPublish 'fresh build/publish; existing source policy and caches unchanged'

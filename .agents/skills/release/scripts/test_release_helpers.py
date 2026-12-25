@@ -31,6 +31,60 @@ mkdir -p "$RUN_DIR/metadata" "$RUN_DIR/logs" "$RUN_DIR/artifacts"
 
 
 class ReleaseHelpersTest(unittest.TestCase):
+    def test_refresh_version_selection_and_reuse(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            installed = "0.1.1-zonity-units.20261224.2"
+            probe = root / "receipt.json"
+            probe.write_text(json.dumps({"installedVersion": installed, "bootstrapPhase": "finalized",
+                                         "zonctlPresent": True, "finalizationInterrupted": False}))
+            config = root / "build.json"
+            reused = root / "reused.json"
+            reused.write_text(json.dumps({"releaseVersion": installed}))
+            for configured, override, reuse, expected in (
+                (None, "", False, True),
+                (installed, "", False, True),
+                ("0.1.0", "", False, False),
+                ("0.1.0", installed, False, True),
+                (None, "", True, True),
+                (None, "0.1.0", True, False),
+            ):
+                config.write_text(json.dumps({"release": {"version": configured}} if configured else {}))
+                result = shell('select_application_refresh_version "$CONFIG" "$PROBE" "$REUSED"; echo "$PRODUCT_VERSION"',
+                               root, CONFIG=str(config), PROBE=str(probe), PRODUCT_VERSION=override,
+                               REUSED=str(reused) if reuse else "")
+                self.assertEqual(result.returncode == 0, expected, result.stderr)
+                if expected:
+                    self.assertEqual(result.stdout.strip(), installed)
+            reused.write_text('{"releaseVersion":"0.1.0"}')
+            result = shell('select_application_refresh_version "$CONFIG" "$PROBE" "$REUSED"', root,
+                           CONFIG=str(config), PROBE=str(probe), PRODUCT_VERSION="", REUSED=str(reused))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("use a normal signed upgrade", result.stderr)
+
+    def test_offline_locked_apps_mirror_uses_configured_registry(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            (root / "scripts").mkdir()
+            (root / "scripts/stage-zonapps.py").write_text(
+                'import os,sys\nprint(os.environ["DEV_REGISTRY"], os.environ["DEV_REGISTRY_TLS_VERIFY"], *sys.argv[1:])\n'
+                'assert os.environ["DEV_REGISTRY_TOKEN"] == "fixture-token"\n'
+                'assert open(sys.argv[2]).read().strip() == "committed-lock"\n')
+            config = root / "build.json"
+            flow = {"mode": "offline", "target_arch": "amd64", "appliance_packs": "foundation,app-stack",
+                    "offline_image_pull": {"registry_env": "FIXTURE_REGISTRY", "token_env": "FIXTURE_TOKEN",
+                                           "tls_verify_env": "FIXTURE_TLS"}}
+            for overrides, expected in (({}, True), ({"mode": "online"}, False),
+                                        ({"appliance_packs": "foundation"}, False),
+                                        ({"mini_app_input_dir": "/reviewed"}, False)):
+                config.write_text(json.dumps({"build_flow": {**flow, **overrides}}))
+                result = shell('git() { [[ "$4" == "fixture-revision:configs/zonapps.lock.json" ]] && echo committed-lock; }; '
+                               'mirror_locked_zonapps_for_offline_build "$CONFIG" "$FIXTURE" fixture-revision "$FIXTURE/locked.json"', root,
+                               CONFIG=str(config), FIXTURE_REGISTRY="lab.invalid", FIXTURE_TOKEN="fixture-token",
+                               FIXTURE_TLS="false")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), f"lab.invalid false --lock {root / 'locked.json'} --arch amd64 mirror" if expected else "")
+
     def test_failed_worker_transports_bounded_stages_without_reuse_receipt(self):
         for failure in ("storage", "worker-start", "build", "publish"):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as raw:
@@ -174,13 +228,16 @@ exit "$FAIL_STATUS"
             # reuse validation, lifecycle selection and report all execute.
             with (scripts / "common.sh").open("a") as out:
                 out.write('\ncleanup_build_host_after_successful_release() { echo cleanup >> "$EVENTS"; }\n')
+                out.write('probe_target_release_state() { printf \'%s\\n\' \'{"installedVersion":"fixture","bootstrapPhase":"finalized","zonctlPresent":true}\' > "$2"; }\n')
             (scripts / "run-build-and-publish-on-build-host.sh").write_text('''#!/bin/bash
 set -eu
+[[ "$PRODUCT_VERSION" == fixture ]]
 echo build >> "$EVENTS"
 echo '{"releaseVersion":"fixture"}' > "$FIXTURE_RUN/metadata/build-publish.json"
 ''')
             (scripts / "run-install-via-public-helper-on-target.sh").write_text('''#!/bin/bash
 set -eu
+[[ "$PRODUCT_VERSION" == fixture ]]
 echo install >> "$EVENTS"
 if [[ ! -f "$FIXTURE_RUN/install-tried" ]]; then touch "$FIXTURE_RUN/install-tried"; exit 17; fi
 echo '{"operation":"upgrade","releaseVersion":"fixture"}' > "$FIXTURE_RUN/metadata/install.json"
@@ -198,16 +255,22 @@ echo '{"status":"passed"}' > "$FIXTURE_RUN/metadata/installed-api.json"
             devhost.write_text(json.dumps({"build_host": {"alias": "fake-build"},
                                            "target_host": {"alias": "fake-target"}}))
             build = root / "build.json"
-            build.write_text('{}')
+            build.write_text('{"build_flow":{"mode":"online","target_arch":"amd64"}}')
             install = root / "install.json"
             install.write_text('{}')
             run = root / "run"
             env = {**os.environ, "RELEASE_RUN_DIR": str(run), "FIXTURE_RUN": str(run),
-                   "EVENTS": str(root / "events"), "HOME": str(root / "home"), "ZON_WS": str(root)}
+                   "EVENTS": str(root / "events"), "HOME": str(root / "home"), "ZON_WS": str(root),
+                   "APPLIANCE_TARGET_SUDO_PASSWORD": "fixture-password", "PRODUCT_VERSION": ""}
             env.pop("RELEASE_REUSE_BUILD_RUN_DIR", None)
             env.pop("RELEASE_VERIFIED_LOCAL_RUN_DIR", None)
             args = ["bash", str(scripts / "run-release-from-devhost.sh"), "--config", str(devhost),
-                    "--build-publish-config", str(build), "--install-config", str(install)]
+                    "--build-publish-config", str(build), "--install-config", str(install), "--force-application-refresh"]
+            mismatch = subprocess.run(args, env={**env, "PRODUCT_VERSION": "0.1.0"},
+                                      capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(mismatch.returncode, 0)
+            self.assertIn("use a normal signed upgrade", mismatch.stderr)
+            self.assertFalse((root / "events").exists())
             result = subprocess.run(args, env=env, capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 17, result.stderr)
             report = json.loads((run / "metadata/release-report.json").read_text())
