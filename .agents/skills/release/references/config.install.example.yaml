@@ -189,8 +189,10 @@ verification:
 
 client_verification:
   mini_apps:
-    # Require every authenticated probe for Water Can and Bills selected by
-    # the signed installed catalog. Optional mode reports missing sessions.
+    # Production installations keep this false. Set true in a disposable
+    # certification config to require authenticated checks for supported apps
+    # actually selected by the signed installed catalog. Other profiles and
+    # apps have no Water Can/Bills requirement.
     require_authenticated: false
     # Protected session file for dedicated test accounts. The existing
     # APPLIANCE_MINI_APP_SESSIONS_FILE environment variable takes precedence.

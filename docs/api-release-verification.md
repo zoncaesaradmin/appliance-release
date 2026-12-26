@@ -171,12 +171,15 @@ needed for this correction.
 
 ## Installed Water Can and Bills smoke
 
-The client selects Water Can and Bills from the successful target
+The client selects supported app-specific probes from the successful target
 verification run. `zonctl status` emits mini-app workload checks from the
 install receipt, which records the selection resolved from the verified signed
-catalog for the installed profile. A release without either app has no probes
-for that app. For a standalone client run, use the same run directory as
-`verify-target.sh`.
+catalog for the installed profile. Water Can and Bills have dedicated probes
+today. A profile without either app has no Water Can or Bills checks or
+credential requirement. A profile with one app runs only its probes. Future
+apps can add their own certification checks without changing the base appliance
+verification requirements. For a standalone client run, use the same run
+directory as `verify-target.sh`.
 
 For selected apps the client sends customer and provider GET requests through
 ingress and requires HTTP 401 or 403 without a session. Authorized Water Can
@@ -185,7 +188,8 @@ requests check the customer bills response and the provider or Admin Team
 billing context. The Admin Team check reads the current UTC month. A supplied
 denied scope must return HTTP 403 even with the billing session.
 
-Enable the authenticated mini-app release gate in the install role file:
+Enable the authenticated mini-app gate in the **disposable certification**
+install role file:
 
 ```yaml
 client_verification:
@@ -194,12 +198,15 @@ client_verification:
     sessions_file: /absolute/path/mini-app-sessions.json
 ```
 
-All authenticated probes for installed Water Can and Bills apps must then run
-and pass, including the Bills scope denial. Missing credentials or incomplete
-evidence fail `clientVerify` and preserve the installed appliance and report.
-Without the required gate, omitted credentials remain explicit warnings for
-existing configurations. A deployment with neither app requires no mini-app
-credentials.
+All authenticated probes for the selected, supported mini apps must then run
+and pass, including the Bills scope denial when Bills is installed. Missing
+credentials or incomplete evidence fail `clientVerify` and preserve the
+installed appliance and report. In production, leave
+`require_authenticated: false` (the default). The verifier completes the
+mandatory public checks and installed-app anonymous denial checks independently
+of optional test sessions. Expired or invalid supplied mini-app sessions and
+other authenticated probe failures are retained as warnings with check evidence;
+failures of mandatory public or anonymous checks still fail the verification.
 
 For event-delivery appliances, use dedicated test accounts and a protected
 session file with mode `0600`, outside the repo. The existing
@@ -225,8 +232,8 @@ session uses `__Host-app_session`. Provider and Admin Team sessions use
 For a deployment using the existing Internal Provider billing path, supply
 `providerId` in place of `zonityId` and use a provider ID outside that
 session's access for `deniedScopeId`. Omitted sessions or denied scopes appear
-as unrun checks with warning status in optional mode and fail the required gate.
-Supplied sessions must pass. Browser
+as unrun checks with warning status in optional mode and fail the disposable
+certification gate. Browser
 credentials go only to the specified HTTPS workspace host. With direct HTTP
 probes behind a TLS-terminating edge, authorized checks use the configured
 HTTPS endpoint. Reports retain check names and outcomes without cookies,

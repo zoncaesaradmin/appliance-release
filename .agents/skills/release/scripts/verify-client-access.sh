@@ -568,12 +568,13 @@ if bool_true "${MINI_APP_REQUIRE_AUTH}"; then
   product_args+=(--require-mini-app-auth)
 fi
 if [[ -n "${MINI_APP_LOCAL_ACTORS}" ]]; then
-  [[ -z "${MINI_APP_SESSIONS_FILE}" ]] || fail "choose either mini-app sessions_file or local_otp_actors_file"
-  [[ "$(config_get_optional "${INSTALL_CONFIG}" install.auth_service_otp_delivery_mode || true)" == local ]] ||
-    fail "mini-app local OTP actors require install.auth_service_otp_delivery_mode: local"
-  [[ -n "${DEVHOST_CONFIG}" ]] || fail "mini-app local OTP actors require --devhost-config"
-  parse_target_host_cluster "${DEVHOST_CONFIG}"
-  product_args+=(--local-otp-actors-file "${MINI_APP_LOCAL_ACTORS}" --local-otp-target "${TARGET_BOOTSTRAP_HOST}")
+  # The adapter checks these inputs only when supported mini-apps are installed.
+  product_args+=(--local-otp-actors-file "${MINI_APP_LOCAL_ACTORS}"
+    --local-otp-mode "$(config_get_optional "${INSTALL_CONFIG}" install.auth_service_otp_delivery_mode || true)")
+  if [[ -n "${DEVHOST_CONFIG}" ]]; then
+    parse_target_host_cluster "${DEVHOST_CONFIG}"
+    product_args+=(--local-otp-target "${TARGET_BOOTSTRAP_HOST}")
+  fi
 fi
 APPLIANCE_ACCESS_TOKEN="${TOKEN}" APPLIANCE_OPERATOR_TOKEN="${OPERATOR_TOKEN}" \
   APPLIANCE_MINI_APP_SESSIONS_FILE="${MINI_APP_SESSIONS_FILE}" \

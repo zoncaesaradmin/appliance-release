@@ -172,6 +172,8 @@ def write_markdown(path: Path, report: dict) -> None:
             auth = step["miniAppAuthentication"]
             policy = "required" if auth.get("required") else "optional"
             lines.append(f"  - Mini-app authentication: `{auth.get('status')}` ({auth.get('passedChecks')}/{auth.get('expectedChecks')} checks, {policy}, {auth.get('source')})")
+            if auth.get("reason"):
+                lines.append(f"    - {auth['reason']}")
         unrun = step.get("unrunChecks") or step.get("unrunAuthenticatedChecks")
         if unrun:
             lines.append(f"  - Authenticated checks not run (credentials not supplied): {', '.join(unrun)}")

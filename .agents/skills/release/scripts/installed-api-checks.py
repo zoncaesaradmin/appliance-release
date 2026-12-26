@@ -114,7 +114,7 @@ def installed_mini_apps(run_dir, authentication_requested=False):
 
 def run(code_dir, run_dir, base_url, profile, connect_ip="", insecure=False,
         provider_origin="", operator_origin="", require_mini_app_auth=False,
-        local_otp_actors_file="", local_otp_target=""):
+        local_otp_actors_file="", local_otp_target="", local_otp_mode=""):
     path = run_dir / "metadata/installed-api.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     evidence = {"status": "failed", "baseUrl": base_url, "profile": profile,
@@ -145,12 +145,18 @@ def run(code_dir, run_dir, base_url, profile, connect_ip="", insecure=False,
         revision = source_revision(code_dir, pinned_revision)
         evidence["sourceRevision"] = revision
         supplied_sessions = os.environ.get("APPLIANCE_MINI_APP_SESSIONS_FILE", "")
-        if supplied_sessions and local_otp_actors_file:
-            raise ValueError("choose either protected mini-app sessions or local OTP actors")
-        require_mini_app_auth = require_mini_app_auth or bool(local_otp_actors_file)
-        apps = installed_mini_apps(run_dir, require_mini_app_auth)
+        apps = installed_mini_apps(run_dir, require_mini_app_auth or bool(local_otp_actors_file))
         evidence["miniApps"] = apps
         selected_auth = {name for name in MINI_APP_AUTH_CHECKS if any(name.startswith(f"mini-app-{app}-") for app in apps)}
+        # Certification applies only to the supported apps actually selected by
+        # the verified install receipt, irrespective of the appliance profile name.
+        require_mini_app_auth = bool(selected_auth) and (require_mini_app_auth or bool(local_otp_actors_file))
+        if not apps:
+            supplied_sessions = local_otp_actors_file = ""
+        elif supplied_sessions and local_otp_actors_file:
+            raise ValueError("choose either protected mini-app sessions or local OTP actors")
+        elif local_otp_actors_file and (local_otp_mode != "local" or not local_otp_target):
+            raise ValueError("mini-app local OTP certification requires local delivery mode and a disposable SSH target")
         evidence["miniAppAuthentication"] = {"required": require_mini_app_auth,
             "source": "local-otp" if local_otp_actors_file else "sessions-file" if supplied_sessions else "none",
             "status": "failed" if selected_auth else "skipped", "expectedChecks": len(selected_auth), "passedChecks": 0}
@@ -183,72 +189,103 @@ def run(code_dir, run_dir, base_url, profile, connect_ip="", insecure=False,
                 command.extend([flag, origin])
         env = {**os.environ, "GOTOOLCHAIN": "local", "GOPROXY": "off", "GOSUMDB": "off", "GOWORK": "off", "API_CONTRACT_TRACE_FILE": ""}
         # Product errors/responses never become arbitrary release log contents.
-        sessions = (local_otp_sessions(local_otp_actors_file, apps, local_otp_target, connect_ip, insecure)
-                    if apps and local_otp_actors_file else nullcontext(supplied_sessions))
-        with sessions as sessions_file:
+        def probe(sessions_file, probe_evidence):
             env["APPLIANCE_MINI_APP_SESSIONS_FILE"] = sessions_file
             result = subprocess.run(command, cwd=code_dir / "e2etests", env=env,
                                     capture_output=True, text=True, timeout=300, check=False)
-        evidence["exitCode"] = result.returncode
-        try:
-            report = json.loads(result.stdout)
-        except ValueError:
-            report = {}
-        # Retain bounded partial check evidence on product failure as well.
-        evidence["checks"] = safe_checks(report)
-        evidence["miniAppAuthentication"]["passedChecks"] = len({c["name"] for c in evidence["checks"]
-                                                                   if c["name"] in selected_auth and c["ok"]})
-        if result.returncode:
-            code = report.get("failureCode") if isinstance(report, dict) else None
-            failed = next((c for c in reversed(evidence["checks"]) if not c["ok"]), None)
-            if isinstance(code, str) and code in FAILURE_MESSAGES and failed:
-                evidence["failureCode"] = code
-                evidence["failedCheck"] = failed
-                status = f"; HTTP {failed['status']}" if failed["status"] else ""
-                raise ValueError(f"product API check {failed['name']} failed: {FAILURE_MESSAGES[code]}{status}")
-            raise ValueError("product API client failed without valid failure evidence; check local tooling, build and inputs")
-        if not isinstance(report, dict):
-            raise ValueError("product client returned an invalid verification report")
-        checks = report.get("checks")
-        unrun = report.get("unrunChecks", [])
-        if (not isinstance(unrun, list) or any(not isinstance(name, str) or name not in AUTH_CHECKS | MINI_APP_AUTH_CHECKS for name in unrun)
-                or len(set(unrun)) != len(unrun)
-                or any(c["name"] in unrun for c in evidence["checks"])
-                or (os.environ.get("APPLIANCE_ACCESS_TOKEN") and any(name in unrun for name in ("console-session", "console-cannot-act-as-operator")))
-                or (os.environ.get("APPLIANCE_OPERATOR_TOKEN") and any(name in unrun for name in ("operator-providers", "operator-offerings", "operator-overview")))):
-            raise ValueError("product client returned invalid unrun-check evidence")
-        selected_checks = {name for name in MINI_APP_CHECKS if any(name.startswith(f"mini-app-{app}-") for app in apps)}
-        reported_checks = [c["name"] for c in evidence["checks"] if c["name"] in MINI_APP_CHECKS]
-        if (len(reported_checks) != len(set(reported_checks))
-                or set(reported_checks) | (set(unrun) & MINI_APP_CHECKS) != selected_checks):
-            raise ValueError("product client returned incomplete signed-catalog mini-app evidence")
-        if (report.get("status") != ("warning" if unrun else "passed") or report.get("contractSHA256") != expected_digest
-                or report.get("profile") != profile or not isinstance(checks, list) or not checks
-                or report.get("failureCode") not in (None, "")
-                or len(safe_checks(report)) != len(checks)
-                or any(c.get("ok") is not True or c["status"] == 0 for c in checks)):
-            raise ValueError("product client returned incomplete or mismatched verification evidence")
-        runtime_commit = report.get("runtimeCommit")
-        if not isinstance(runtime_commit, str) or not 7 <= len(runtime_commit) <= 40 or any(c not in "0123456789abcdef" for c in runtime_commit):
-            raise ValueError("product client did not verify a valid runtime commit")
-        # Existing product builds stamp short commits. Resolve them uniquely in
-        # the trusted source repository, rather than accepting arbitrary prefixes.
-        resolved = subprocess.check_output(["git", "-C", str(code_dir), "rev-parse", "--verify", f"{runtime_commit}^{{commit}}"], text=True).strip()
-        if resolved != revision:
-            raise ValueError("installed runtime commit differs from expected source revision")
-        if source_revision(code_dir, pinned_revision) != revision:
-            raise ValueError("product client source changed during installed checks")
-        evidence.update(unrunChecks=unrun, contractSHA256=expected_digest, runtimeCommit=runtime_commit,
-                        resolvedProviderOrigin=safe_origin(report.get("providerOrigin")),
-                        resolvedOperatorOrigin=safe_origin(report.get("operatorOrigin")),
-                        checks=[{k: c[k] for k in ("name", "status", "ok") if k in c} for c in checks])
-        missing = sorted(set(unrun) & MINI_APP_AUTH_CHECKS)
-        if require_mini_app_auth and missing:
-            raise ValueError("required authenticated mini-app checks were unrun: " + ", ".join(missing))
-        if selected_auth:
-            evidence["miniAppAuthentication"]["status"] = "warning" if missing else "passed"
-        evidence["status"] = report["status"]
+            probe_evidence["exitCode"] = result.returncode
+            try:
+                report = json.loads(result.stdout)
+            except ValueError:
+                report = {}
+            # Retain bounded partial check evidence on product failure as well.
+            probe_evidence["checks"] = safe_checks(report)
+            probe_evidence["miniAppAuthentication"]["passedChecks"] = len({c["name"] for c in probe_evidence["checks"]
+                                                                       if c["name"] in selected_auth and c["ok"]})
+            if result.returncode:
+                code = report.get("failureCode") if isinstance(report, dict) else None
+                failed = next((c for c in reversed(probe_evidence["checks"]) if not c["ok"]), None)
+                if isinstance(code, str) and code in FAILURE_MESSAGES and failed:
+                    probe_evidence["failureCode"] = code
+                    probe_evidence["failedCheck"] = failed
+                    status = f"; HTTP {failed['status']}" if failed["status"] else ""
+                    raise ValueError(f"product API check {failed['name']} failed: {FAILURE_MESSAGES[code]}{status}")
+                raise ValueError("product API client failed without valid failure evidence; check local tooling, build and inputs")
+            if not isinstance(report, dict):
+                raise ValueError("product client returned an invalid verification report")
+            checks = report.get("checks")
+            unrun = report.get("unrunChecks", [])
+            if (not isinstance(unrun, list) or any(not isinstance(name, str) or name not in AUTH_CHECKS | MINI_APP_AUTH_CHECKS for name in unrun)
+                    or len(set(unrun)) != len(unrun)
+                    or any(c["name"] in unrun for c in probe_evidence["checks"])
+                    or (os.environ.get("APPLIANCE_ACCESS_TOKEN") and any(name in unrun for name in ("console-session", "console-cannot-act-as-operator")))
+                    or (os.environ.get("APPLIANCE_OPERATOR_TOKEN") and any(name in unrun for name in ("operator-providers", "operator-offerings", "operator-overview")))):
+                raise ValueError("product client returned invalid unrun-check evidence")
+            selected_checks = {name for name in MINI_APP_CHECKS if any(name.startswith(f"mini-app-{app}-") for app in apps)}
+            reported_checks = [c["name"] for c in probe_evidence["checks"] if c["name"] in MINI_APP_CHECKS]
+            if (len(reported_checks) != len(set(reported_checks))
+                    or set(reported_checks) | (set(unrun) & MINI_APP_CHECKS) != selected_checks):
+                raise ValueError("product client returned incomplete signed-catalog mini-app evidence")
+            if (report.get("status") != ("warning" if unrun else "passed") or report.get("contractSHA256") != expected_digest
+                    or report.get("profile") != profile or not isinstance(checks, list) or not checks
+                    or report.get("failureCode") not in (None, "")
+                    or len(safe_checks(report)) != len(checks)
+                    or any(c.get("ok") is not True or c["status"] == 0 for c in checks)):
+                raise ValueError("product client returned incomplete or mismatched verification evidence")
+            runtime_commit = report.get("runtimeCommit")
+            if not isinstance(runtime_commit, str) or not 7 <= len(runtime_commit) <= 40 or any(c not in "0123456789abcdef" for c in runtime_commit):
+                raise ValueError("product client did not verify a valid runtime commit")
+            # Existing product builds stamp short commits. Resolve them uniquely in
+            # the trusted source repository, rather than accepting arbitrary prefixes.
+            resolved = subprocess.check_output(["git", "-C", str(code_dir), "rev-parse", "--verify", f"{runtime_commit}^{{commit}}"], text=True).strip()
+            if resolved != revision:
+                raise ValueError("installed runtime commit differs from expected source revision")
+            if source_revision(code_dir, pinned_revision) != revision:
+                raise ValueError("product client source changed during installed checks")
+            probe_evidence.update(unrunChecks=unrun, contractSHA256=expected_digest, runtimeCommit=runtime_commit,
+                            resolvedProviderOrigin=safe_origin(report.get("providerOrigin")),
+                            resolvedOperatorOrigin=safe_origin(report.get("operatorOrigin")),
+                            checks=[{k: c[k] for k in ("name", "status", "ok") if k in c} for c in checks])
+            missing = sorted(set(unrun) & MINI_APP_AUTH_CHECKS)
+            if require_mini_app_auth and missing:
+                raise ValueError("required authenticated mini-app checks were unrun: " + ", ".join(missing))
+            if selected_auth:
+                probe_evidence["miniAppAuthentication"]["status"] = "warning" if missing else "passed"
+            probe_evidence["status"] = report["status"]
+        optional_sessions = bool(supplied_sessions) and not require_mini_app_auth
+        sessions = (local_otp_sessions(local_otp_actors_file, apps, local_otp_target, connect_ip, insecure)
+                    if local_otp_actors_file else nullcontext("" if optional_sessions else supplied_sessions))
+        with sessions as sessions_file:
+            probe(sessions_file, evidence)
+        if optional_sessions:
+            # Verify the complete mandatory public/anonymous baseline first.
+            # The existing product client aborts on the first failing check, so
+            # an expired optional cookie cannot be allowed to hide later denial checks.
+            optional_evidence = {"miniAppAuthentication": dict(evidence["miniAppAuthentication"])}
+            try:
+                probe(supplied_sessions, optional_evidence)
+            except ValueError as exc:
+                failed = optional_evidence.get("failedCheck", {})
+                if failed.get("name") not in selected_auth | {"mini-app-inputs"}:
+                    evidence.update(optional_evidence)
+                    raise
+                if source_revision(code_dir, pinned_revision) != revision:
+                    raise ValueError("product client source changed during installed checks")
+                # Keep the verified baseline and retain only bounded optional
+                # auth outcomes from the second, partially completed probe.
+                auth_checks = [c for c in optional_evidence["checks"] if c["name"] in selected_auth]
+                attempted = {c["name"] for c in auth_checks}
+                evidence["checks"].extend(auth_checks)
+                evidence["unrunChecks"] = [name for name in evidence["unrunChecks"] if name not in attempted]
+                evidence["miniAppAuthentication"].update(status="warning",
+                    passedChecks=optional_evidence["miniAppAuthentication"]["passedChecks"],
+                    failedCheck=failed, failureCode=optional_evidence["failureCode"], reason=str(exc))
+                evidence["status"] = "warning"
+            else:
+                evidence.update(optional_evidence)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        # A failed optional follow-up on a mandatory check must still fail the stage.
+        evidence["status"] = "failed"
         # Do not include subprocess stderr or credential-bearing arguments.
         evidence["reason"] = str(exc) if isinstance(exc, ValueError) else "installed API prerequisite or execution failed"
     evidence["completedAt"] = datetime.now(timezone.utc).isoformat()
@@ -257,7 +294,11 @@ def run(code_dir, run_dir, base_url, profile, connect_ip="", insecure=False,
         print(f"installed-api-checks: {evidence['reason']}", file=sys.stderr)
         return 1
     if evidence["status"] == "warning":
-        print("installed-api-checks: public checks passed; authenticated checks unrun: " + ", ".join(evidence["unrunChecks"]), file=sys.stderr)
+        optional_reason = evidence.get("miniAppAuthentication", {}).get("reason")
+        if optional_reason:
+            print("installed-api-checks: optional mini-app authentication warning: " + optional_reason, file=sys.stderr)
+        if evidence.get("unrunChecks"):
+            print("installed-api-checks: public checks passed; authenticated checks unrun: " + ", ".join(evidence["unrunChecks"]), file=sys.stderr)
     return 0
 
 
@@ -274,8 +315,9 @@ if __name__ == "__main__":
     parser.add_argument("--require-mini-app-auth", action="store_true")
     parser.add_argument("--local-otp-actors-file", default="")
     parser.add_argument("--local-otp-target", default="")
+    parser.add_argument("--local-otp-mode", default="")
     args = parser.parse_args()
     raise SystemExit(run(args.code_dir.resolve(), args.run_dir.resolve(), args.base_url,
                          args.expected_profile, args.connect_ip, args.insecure,
                          args.provider_origin, args.operator_origin, args.require_mini_app_auth,
-                         args.local_otp_actors_file, args.local_otp_target))
+                         args.local_otp_actors_file, args.local_otp_target, args.local_otp_mode))
