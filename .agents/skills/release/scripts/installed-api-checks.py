@@ -2,6 +2,7 @@
 """Run the version-matched product-owned read-only client on the devhost."""
 
 import argparse
+from contextlib import nullcontext
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -13,6 +14,7 @@ import sys
 from urllib.parse import urlsplit
 
 from verification_results import command_result
+from mini_app_sessions import local_otp_sessions
 
 SMOKE_APPS = ("water-can", "bills")
 MINI_APP_DENIAL_CHECKS = {f"mini-app-{app}-{audience}-anonymous-denied" for app in SMOKE_APPS
@@ -80,13 +82,13 @@ def source_revision(repo, pinned_revision=None):
     return head
 
 
-def installed_mini_apps(run_dir):
+def installed_mini_apps(run_dir, authentication_requested=False):
     # zonctl emits these workload checks from the install receipt, whose
     # selection comes from the verified signed catalog after profile filtering.
     # Their presence is independent of whether the public app routes work.
     verify_path = run_dir / "metadata/verify.json"
     if not verify_path.is_file():
-        if os.environ.get("APPLIANCE_MINI_APP_SESSIONS_FILE"):
+        if authentication_requested or os.environ.get("APPLIANCE_MINI_APP_SESSIONS_FILE"):
             raise ValueError("mini-app sessions require the successful target verification run directory")
         return []
     try:
@@ -111,7 +113,8 @@ def installed_mini_apps(run_dir):
 
 
 def run(code_dir, run_dir, base_url, profile, connect_ip="", insecure=False,
-        provider_origin="", operator_origin=""):
+        provider_origin="", operator_origin="", require_mini_app_auth=False,
+        local_otp_actors_file="", local_otp_target=""):
     path = run_dir / "metadata/installed-api.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     evidence = {"status": "failed", "baseUrl": base_url, "profile": profile,
@@ -141,8 +144,16 @@ def run(code_dir, run_dir, base_url, profile, connect_ip="", insecure=False,
             code_dir = installed_source
         revision = source_revision(code_dir, pinned_revision)
         evidence["sourceRevision"] = revision
-        apps = installed_mini_apps(run_dir)
+        supplied_sessions = os.environ.get("APPLIANCE_MINI_APP_SESSIONS_FILE", "")
+        if supplied_sessions and local_otp_actors_file:
+            raise ValueError("choose either protected mini-app sessions or local OTP actors")
+        require_mini_app_auth = require_mini_app_auth or bool(local_otp_actors_file)
+        apps = installed_mini_apps(run_dir, require_mini_app_auth)
         evidence["miniApps"] = apps
+        selected_auth = {name for name in MINI_APP_AUTH_CHECKS if any(name.startswith(f"mini-app-{app}-") for app in apps)}
+        evidence["miniAppAuthentication"] = {"required": require_mini_app_auth,
+            "source": "local-otp" if local_otp_actors_file else "sessions-file" if supplied_sessions else "none",
+            "status": "failed" if selected_auth else "skipped", "expectedChecks": len(selected_auth), "passedChecks": 0}
         contract = code_dir / "docs/openapi/public/api-contract-v1.json"
         if pinned_revision is not None and not contract.exists():
             # An older installed receipt can name a platform revision before the UI cutover.
@@ -172,8 +183,12 @@ def run(code_dir, run_dir, base_url, profile, connect_ip="", insecure=False,
                 command.extend([flag, origin])
         env = {**os.environ, "GOTOOLCHAIN": "local", "GOPROXY": "off", "GOSUMDB": "off", "GOWORK": "off", "API_CONTRACT_TRACE_FILE": ""}
         # Product errors/responses never become arbitrary release log contents.
-        result = subprocess.run(command, cwd=code_dir / "e2etests", env=env,
-                                capture_output=True, text=True, timeout=300, check=False)
+        sessions = (local_otp_sessions(local_otp_actors_file, apps, local_otp_target, connect_ip, insecure)
+                    if apps and local_otp_actors_file else nullcontext(supplied_sessions))
+        with sessions as sessions_file:
+            env["APPLIANCE_MINI_APP_SESSIONS_FILE"] = sessions_file
+            result = subprocess.run(command, cwd=code_dir / "e2etests", env=env,
+                                    capture_output=True, text=True, timeout=300, check=False)
         evidence["exitCode"] = result.returncode
         try:
             report = json.loads(result.stdout)
@@ -181,6 +196,8 @@ def run(code_dir, run_dir, base_url, profile, connect_ip="", insecure=False,
             report = {}
         # Retain bounded partial check evidence on product failure as well.
         evidence["checks"] = safe_checks(report)
+        evidence["miniAppAuthentication"]["passedChecks"] = len({c["name"] for c in evidence["checks"]
+                                                                   if c["name"] in selected_auth and c["ok"]})
         if result.returncode:
             code = report.get("failureCode") if isinstance(report, dict) else None
             failed = next((c for c in reversed(evidence["checks"]) if not c["ok"]), None)
@@ -221,10 +238,16 @@ def run(code_dir, run_dir, base_url, profile, connect_ip="", insecure=False,
             raise ValueError("installed runtime commit differs from expected source revision")
         if source_revision(code_dir, pinned_revision) != revision:
             raise ValueError("product client source changed during installed checks")
-        evidence.update(status=report["status"], unrunChecks=unrun, contractSHA256=expected_digest, runtimeCommit=runtime_commit,
+        evidence.update(unrunChecks=unrun, contractSHA256=expected_digest, runtimeCommit=runtime_commit,
                         resolvedProviderOrigin=safe_origin(report.get("providerOrigin")),
                         resolvedOperatorOrigin=safe_origin(report.get("operatorOrigin")),
                         checks=[{k: c[k] for k in ("name", "status", "ok") if k in c} for c in checks])
+        missing = sorted(set(unrun) & MINI_APP_AUTH_CHECKS)
+        if require_mini_app_auth and missing:
+            raise ValueError("required authenticated mini-app checks were unrun: " + ", ".join(missing))
+        if selected_auth:
+            evidence["miniAppAuthentication"]["status"] = "warning" if missing else "passed"
+        evidence["status"] = report["status"]
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         # Do not include subprocess stderr or credential-bearing arguments.
         evidence["reason"] = str(exc) if isinstance(exc, ValueError) else "installed API prerequisite or execution failed"
@@ -248,7 +271,11 @@ if __name__ == "__main__":
     parser.add_argument("--insecure", action="store_true")
     parser.add_argument("--provider-origin", default="")
     parser.add_argument("--operator-origin", default="")
+    parser.add_argument("--require-mini-app-auth", action="store_true")
+    parser.add_argument("--local-otp-actors-file", default="")
+    parser.add_argument("--local-otp-target", default="")
     args = parser.parse_args()
     raise SystemExit(run(args.code_dir.resolve(), args.run_dir.resolve(), args.base_url,
                          args.expected_profile, args.connect_ip, args.insecure,
-                         args.provider_origin, args.operator_origin))
+                         args.provider_origin, args.operator_origin, args.require_mini_app_auth,
+                         args.local_otp_actors_file, args.local_otp_target))

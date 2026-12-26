@@ -185,8 +185,26 @@ requests check the customer bills response and the provider or Admin Team
 billing context. The Admin Team check reads the current UTC month. A supplied
 denied scope must return HTTP 403 even with the billing session.
 
-For authorized checks, point `APPLIANCE_MINI_APP_SESSIONS_FILE` at an absolute
-path to a JSON file with mode `0600`, outside the repo. Use existing browser
+Enable the authenticated mini-app release gate in the install role file:
+
+```yaml
+client_verification:
+  mini_apps:
+    require_authenticated: true
+    sessions_file: /absolute/path/mini-app-sessions.json
+```
+
+All authenticated probes for installed Water Can and Bills apps must then run
+and pass, including the Bills scope denial. Missing credentials or incomplete
+evidence fail `clientVerify` and preserve the installed appliance and report.
+Without the required gate, omitted credentials remain explicit warnings for
+existing configurations. A deployment with neither app requires no mini-app
+credentials.
+
+For event-delivery appliances, use dedicated test accounts and a protected
+session file with mode `0600`, outside the repo. The existing
+`APPLIANCE_MINI_APP_SESSIONS_FILE` environment variable overrides `sessions_file`.
+Use existing browser
 session **values**, with the intended HTTPS origin for each. The customer
 session uses `__Host-app_session`. Provider and Admin Team sessions use
 `__Host-provider_session`. The file may contain the following entries.
@@ -207,11 +225,58 @@ session uses `__Host-app_session`. Provider and Admin Team sessions use
 For a deployment using the existing Internal Provider billing path, supply
 `providerId` in place of `zonityId` and use a provider ID outside that
 session's access for `deniedScopeId`. Omitted sessions or denied scopes appear
-as unrun checks with warning status. Supplied sessions must pass. Browser
+as unrun checks with warning status in optional mode and fail the required gate.
+Supplied sessions must pass. Browser
 credentials go only to the specified HTTPS workspace host. With direct HTTP
 probes behind a TLS-terminating edge, authorized checks use the configured
 HTTPS endpoint. Reports retain check names and outcomes without cookies,
 scope IDs, or billing response bodies.
+
+### Automated sessions on disposable appliances
+
+When the appliance is explicitly installed with
+`install.auth_service_otp_delivery_mode: local`, the release verifier can
+authenticate pre-enrolled test actors on every run without retaining browser
+sessions. Configure an absolute, protected `local_otp_actors_file` in place of
+`sessions_file`:
+
+```yaml
+client_verification:
+  mini_apps:
+    require_authenticated: true
+    local_otp_actors_file: /absolute/path/mini-app-test-actors.json
+```
+
+The actor file contains test phone numbers and the Bills scope to test:
+
+```json
+{
+  "customer": {"phone": "+12025550101"},
+  "provider": {"phone": "+12025550102"},
+  "bills": {
+    "phone": "+12025550103",
+    "zonityId": "<assigned Zonity ID>",
+    "deniedScopeId": "<other Zonity ID>"
+  }
+}
+```
+
+The `providerId` alternative is supported for a legacy Internal Provider
+billing actor. The actors and memberships must already exist on the disposable
+appliance. The verifier checks the deployed auth-service delivery mode and
+uses its configured HTTPS origins, dials the configured target IP, requests
+normal OTP challenges, and retrieves their codes through the existing
+node-local development inbox. It passes temporary cookie sessions to the
+product-owned read-only smoke client and revokes those sessions on completion.
+Local OTP requires the devhost config, direct target connection, and SSH access
+to the disposable node. The local inbox is never used on an event-delivery
+appliance. For event delivery, renew dedicated test sessions through the normal
+sign-in flow when they expire.
+
+The installed API receipt records the authentication policy and credential
+source along with each check result. Business data is only read during the
+checks; disposable session acquisition does not submit orders, deliveries,
+bills, or payments.
 
 ## Local validation
 

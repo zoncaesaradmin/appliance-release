@@ -378,8 +378,8 @@ PY
     --run-dir "${RUN_DIR}" \
     --appliance-profile "${APPLIANCE_PROFILE}"
 
-  # Public API checks protect every install. Optional accounts stay optional;
-  # authenticated checks without credentials are explicitly reported as unrun.
+  # Public API checks protect every install. The configured mini-app gate can
+  # require authenticated results; optional checks remain explicitly unrun.
   log "── clientVerify (required installed API gate)"
   release_stage_begin clientVerify 'required installed API checks; no local suite'
   bash "${SCRIPT_DIR}/verify-client-access.sh" \

@@ -73,14 +73,25 @@ expected_apps = os.environ.get("PRODUCT_EXPECT_MINI_APPS", "")
 assert (expected_apps != "") == ("--mini-apps" in args)
 if expected_apps:
     assert args[args.index("--mini-apps") + 1] == expected_apps
+    authenticated = mode == "authenticated"
+    if authenticated:
+        sessions_path = pathlib.Path(os.environ["APPLIANCE_MINI_APP_SESSIONS_FILE"])
+        assert sessions_path.stat().st_mode & 0o077 == 0
+        assert json.loads(sessions_path.read_text())["customer"]["session"] == "fixture-session-secret"
     for app in expected_apps.split(","):
         for audience in ("customer", "provider"):
             name = f"mini-app-{app}-{audience}"
             if mode != "skip-app-denial":
                 checks.append({"name": name + "-anonymous-denied", "status": 401, "ok": True})
-            unrun.append(name + "-authorized")
+            if authenticated:
+                checks.append({"name": name + "-authorized", "status": 200, "ok": True})
+            else:
+                unrun.append(name + "-authorized")
         if app == "bills":
-            unrun.append("mini-app-bills-provider-scope-denied")
+            if authenticated:
+                checks.append({"name": "mini-app-bills-provider-scope-denied", "status": 403, "ok": True})
+            else:
+                unrun.append("mini-app-bills-provider-scope-denied")
 print(json.dumps({"status": "warning" if unrun else "passed", "profile": profile, "unrunChecks": unrun,
     "failureCode": "unexpected_status" if mode == "passed-failure" else "",
     "runtimeCommit": "1111111" if mode == "runtime" else args[args.index("--expected-revision") + 1][:7] if mode == "short" else args[args.index("--expected-revision") + 1],
@@ -171,6 +182,42 @@ class InstalledClientTest(unittest.TestCase):
         for origin in ("https://user:secret@example.test", "https://example.test/path", "https://example.test?secret", "https://example.test:65536"):
             self.assertIsNone(installed.safe_origin(origin))
         self.assertEqual(installed.safe_origin("http://staff.example.test:9443"), "http://staff.example.test:9443")
+
+    def test_required_mini_app_authentication_gate(self):
+        for mode in ("missing", "authenticated", "no-apps"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                root, run_dir = Path(tmp), Path(tmp) / "run"
+                settings = product_fixture(root, run_dir)
+                (run_dir / "metadata/verify.json").write_text(json.dumps({"failed": False, "checks": {"status": {"exitCode": 0}}}))
+                (run_dir / "logs").mkdir()
+                apps = [] if mode == "no-apps" else ["water-can", "bills"]
+                health = [{"name": "k3s", "healthy": True}] + [{"name": f"mini-app-{app}-workload", "healthy": True} for app in apps]
+                (run_dir / "logs/status.log").write_text(json.dumps({"schemaVersion": 1, "command": "status", "status": "succeeded", "exitCode": 0, "data": {"componentHealth": health}}))
+                env = {**os.environ, **settings, "APPLIANCE_ACCESS_TOKEN": "fixture-token", "PRODUCT_FIXTURE_FAILURE": mode,
+                       "PRODUCT_EXPECT_MINI_APPS": ",".join(apps)}
+                if mode == "authenticated":
+                    sessions = root / "sessions.json"
+                    sessions.write_text(json.dumps({"customer": {"session": "fixture-session-secret"}}))
+                    sessions.chmod(0o600)
+                    env["APPLIANCE_MINI_APP_SESSIONS_FILE"] = str(sessions)
+                result = subprocess.run(["python3", str(SCRIPTS / "installed-api-checks.py"),
+                    "--code-dir", str(root / "appliance-code"), "--run-dir", str(run_dir),
+                    "--base-url", "https://fixture.test", "--expected-profile", "application-core", "--require-mini-app-auth"],
+                    env=env, capture_output=True, text=True, timeout=10)
+                evidence = json.loads((run_dir / "metadata/installed-api.json").read_text())
+                self.assertEqual(result.returncode == 0, mode != "missing", result.stderr)
+                self.assertTrue(evidence["miniAppAuthentication"]["required"])
+                self.assertNotIn("fixture-session-secret", json.dumps(evidence) + result.stderr)
+                if mode == "missing":
+                    self.assertEqual(evidence["status"], "failed")
+                    self.assertCountEqual(evidence["unrunChecks"], installed.MINI_APP_AUTH_CHECKS)
+                    self.assertEqual(evidence["miniAppAuthentication"]["status"], "failed")
+                    self.assertEqual(evidence["miniAppAuthentication"]["passedChecks"], 0)
+                else:
+                    self.assertEqual(evidence["status"], "passed")
+                    self.assertEqual(evidence["unrunChecks"], [])
+                    self.assertEqual(evidence["miniAppAuthentication"]["status"], "passed" if mode == "authenticated" else "skipped")
+                    self.assertEqual(evidence["miniAppAuthentication"]["passedChecks"], 5 if mode == "authenticated" else 0)
 
     def test_explicit_audience_origins_are_forwarded_without_derivation(self):
         with tempfile.TemporaryDirectory() as raw:

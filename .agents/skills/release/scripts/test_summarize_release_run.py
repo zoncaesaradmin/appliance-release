@@ -289,7 +289,8 @@ def test_optional_account_checks_are_visible_and_do_not_mask_failures() -> None:
         client = {"status": "warning", "unrunAuthenticatedChecks": ["login", "session", "operators", "artifact"],
                   "checks": {"productAPI": {"status": "warning"}}}
         write_json(run_dir / "metadata/client-verify.json", client)
-        write_json(run_dir / "metadata/installed-api.json", {"status": "warning", "unrunChecks": ["console-session"]})
+        auth = {"status": "passed", "required": True, "source": "local-otp", "passedChecks": 5, "expectedChecks": 5}
+        write_json(run_dir / "metadata/installed-api.json", {"status": "warning", "unrunChecks": ["console-session"], "miniAppAuthentication": auth})
         def summarize():
             result = subprocess.run(["python3", str(SUMMARIZER), "--run-dir", str(run_dir)], capture_output=True, text=True)
             assert result.returncode == 0, result.stderr
@@ -297,6 +298,8 @@ def test_optional_account_checks_are_visible_and_do_not_mask_failures() -> None:
         report = summarize()
         assert report["overallStatus"] == "warning", report
         assert report["steps"]["installedAPI"]["unrunChecks"] == ["console-session"]
+        assert report["steps"]["installedAPI"]["miniAppAuthentication"] == auth
+        assert "Mini-app authentication: `passed` (5/5 checks, required, local-otp)" in (run_dir / "release-report.md").read_text()
         assert "Authenticated checks not run" in (run_dir / "release-report.md").read_text()
         client["checks"]["login"] = {"statusCode": 401}
         write_json(run_dir / "metadata/client-verify.json", client)

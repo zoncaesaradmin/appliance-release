@@ -188,8 +188,16 @@ verification:
 # ============================================================================
 
 client_verification:
-  # Optional mini-app browser sessions go in a protected JSON file selected
-  # by APPLIANCE_MINI_APP_SESSIONS_FILE. See docs/api-release-verification.md.
+  mini_apps:
+    # Require every authenticated probe for Water Can and Bills selected by
+    # the signed installed catalog. Optional mode reports missing sessions.
+    require_authenticated: false
+    # Protected session file for dedicated test accounts. The existing
+    # APPLIANCE_MINI_APP_SESSIONS_FILE environment variable takes precedence.
+    # sessions_file: /absolute/path/mini-app-sessions.json
+    # Disposable appliances only, with local OTP delivery. Acquires and
+    # revokes temporary sessions automatically for pre-enrolled test actors.
+    # local_otp_actors_file: /absolute/path/mini-app-test-actors.json
   # Preferred: landns product FQDN. Mac-side DNS is not required when the
   # orchestrator has target_host.alias as user@IPv4 (curl --resolve is applied).
   # Console checks may use this IP URL; product API checks retain public_origin

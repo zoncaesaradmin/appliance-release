@@ -558,7 +558,25 @@ fi
 if [[ -n "${PRODUCT_OPERATOR_ORIGIN}" ]]; then
   product_args+=(--operator-origin "${PRODUCT_OPERATOR_ORIGIN}")
 fi
+MINI_APP_SESSIONS_FILE="${APPLIANCE_MINI_APP_SESSIONS_FILE:-$(config_get_optional "${INSTALL_CONFIG}" "client_verification.mini_apps.sessions_file" || true)}"
+MINI_APP_LOCAL_ACTORS="$(config_get_optional "${INSTALL_CONFIG}" "client_verification.mini_apps.local_otp_actors_file" || true)"
+MINI_APP_REQUIRE_AUTH="$(config_get_optional "${INSTALL_CONFIG}" "client_verification.mini_apps.require_authenticated" || true)"
+if [[ -n "${MINI_APP_REQUIRE_AUTH}" ]]; then
+  MINI_APP_REQUIRE_AUTH="$(config_require_bool "${INSTALL_CONFIG}" "client_verification.mini_apps.require_authenticated")"
+fi
+if bool_true "${MINI_APP_REQUIRE_AUTH}"; then
+  product_args+=(--require-mini-app-auth)
+fi
+if [[ -n "${MINI_APP_LOCAL_ACTORS}" ]]; then
+  [[ -z "${MINI_APP_SESSIONS_FILE}" ]] || fail "choose either mini-app sessions_file or local_otp_actors_file"
+  [[ "$(config_get_optional "${INSTALL_CONFIG}" install.auth_service_otp_delivery_mode || true)" == local ]] ||
+    fail "mini-app local OTP actors require install.auth_service_otp_delivery_mode: local"
+  [[ -n "${DEVHOST_CONFIG}" ]] || fail "mini-app local OTP actors require --devhost-config"
+  parse_target_host_cluster "${DEVHOST_CONFIG}"
+  product_args+=(--local-otp-actors-file "${MINI_APP_LOCAL_ACTORS}" --local-otp-target "${TARGET_BOOTSTRAP_HOST}")
+fi
 APPLIANCE_ACCESS_TOKEN="${TOKEN}" APPLIANCE_OPERATOR_TOKEN="${OPERATOR_TOKEN}" \
+  APPLIANCE_MINI_APP_SESSIONS_FILE="${MINI_APP_SESSIONS_FILE}" \
   python3 "${SCRIPT_DIR}/installed-api-checks.py" "${product_args[@]}"
 
 python3 - "${RUN_DIR}/metadata/client-verify.json" "${RUN_DIR}/metadata/artifact-client-verify.json" "${RUN_DIR}/metadata/installed-api.json" "${BASE_URL}" "${TOKEN:+authenticated}" <<'PY'

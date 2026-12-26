@@ -183,6 +183,7 @@ verify-release-artifacts:
 	@python3 "$(RELEASE_SKILL_SCRIPT_DIR)/test_verification_boundary.py"
 	@python3 "$(RELEASE_SKILL_SCRIPT_DIR)/test_release_helpers.py"
 	@python3 "$(RELEASE_SKILL_SCRIPT_DIR)/test_installed_api_checks.py"
+	@python3 "$(RELEASE_SKILL_SCRIPT_DIR)/test_mini_app_sessions.py"
 	@python3 "$(RELEASE_SKILL_SCRIPT_DIR)/test_verify_client_access.py"
 	@python3 "$(RELEASE_SKILL_SCRIPT_DIR)/test_live_release_repo_preflight.py"
 	@python3 "$(RELEASE_SKILL_SCRIPT_DIR)/test_build_and_publish_config.py"

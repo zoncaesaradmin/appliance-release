@@ -168,6 +168,10 @@ def write_markdown(path: Path, report: dict) -> None:
     ]
     for name, step in (report.get("steps") or {}).items():
         lines.append(f"- `{name}`: `{step.get('status')}`")
+        if name == "installedAPI" and step.get("miniAppAuthentication"):
+            auth = step["miniAppAuthentication"]
+            policy = "required" if auth.get("required") else "optional"
+            lines.append(f"  - Mini-app authentication: `{auth.get('status')}` ({auth.get('passedChecks')}/{auth.get('expectedChecks')} checks, {policy}, {auth.get('source')})")
         unrun = step.get("unrunChecks") or step.get("unrunAuthenticatedChecks")
         if unrun:
             lines.append(f"  - Authenticated checks not run (credentials not supplied): {', '.join(unrun)}")
@@ -299,6 +303,7 @@ def main() -> int:
         "resolvedOperatorOrigin": (installed or {}).get("resolvedOperatorOrigin"),
         "checks": (installed or {}).get("checks", []),
         "unrunChecks": (installed or {}).get("unrunChecks", []),
+        "miniAppAuthentication": (installed or {}).get("miniAppAuthentication"),
     }
     statuses = [step.get("status") for step in report["steps"].values()]
     wrapper_failed = report.get("wrapperExitCode") not in (None, 0) or report.get("wrapperStatus") == "failed"
