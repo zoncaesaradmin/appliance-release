@@ -39,7 +39,7 @@ def test_one_and_three_servers_are_implicit() -> None:
             '"${TARGET_SERVER_COUNT}" "${TARGET_CLUSTER_KIND}"',
         )
         assert result.returncode == 0, result.stderr + result.stdout
-        assert result.stdout.strip() == "zonsys@192.168.1.151|zonsys@192.168.1.151|3|three-server-etcd"
+        assert result.stdout.strip() == "zonsys@192.168.1.151|zonsys@192.168.1.151|3|multi-server-etcd"
         result = _parse(
             Path(tmp),
             "target_host:\n  alias: zonsys@192.168.1.151\n",
@@ -260,7 +260,7 @@ def test_three_server_join_plan() -> None:
         )
         assert result.returncode == 0, result.stderr + result.stdout
         out = result.stdout
-        assert "kind=three-server-etcd" in out
+        assert "kind=multi-server-etcd" in out
         assert "server-stage node=10-0-0-2 host=a@10.0.0.2" in out
         assert "server-stage node=10-0-0-3 host=a@10.0.0.3" in out
         assert "cluster-finalize host=a@10.0.0.1" in out

@@ -44,6 +44,7 @@ Optional:
   TLS_TERMINATION              Public edge for channel integrations: traefik
                                or cloudflare (cloudflare uses Traefik HTTP).
   AUTH_SERVICE_OTP_DELIVERY_MODE
+  DEPLOYMENT_CONFIG_JSON      Optional non-secret deployment configuration object.
                                Optional Auth Service OTP delivery mode:
                                event (production default) or local
                                (development/test only).
@@ -110,6 +111,7 @@ IMAGE_PULL_TLS_VERIFY_ENV="${IMAGE_PULL_TLS_VERIFY_ENV:-}"
 CHANNEL_INTEGRATION_RUNTIME_FILE="${CHANNEL_INTEGRATION_RUNTIME_FILE:-}"
 CHANNEL_INTEGRATION_ORIGIN="${CHANNEL_INTEGRATION_ORIGIN:-}"
 AUTH_SERVICE_OTP_DELIVERY_MODE="${AUTH_SERVICE_OTP_DELIVERY_MODE:-}"
+DEPLOYMENT_CONFIG_JSON="${DEPLOYMENT_CONFIG_JSON:-}"
 CLOUDFLARE_TUNNEL_TOKEN_FILE="${CLOUDFLARE_TUNNEL_TOKEN_FILE:-}"
 PUBLIC_ORIGIN="${PUBLIC_ORIGIN:-}"
 PROVIDER_ORIGIN="${PROVIDER_ORIGIN:-}"
@@ -848,6 +850,9 @@ if [[ -n "${IMAGE_PULL_REGISTRY}" ]]; then
 fi
 if [[ -n "${CHANNEL_INTEGRATION_RUNTIME_FILE}" ]]; then
   lifecycle_args+=(--channel-integration-runtime-file "${CHANNEL_INTEGRATION_RUNTIME_FILE}")
+fi
+if [[ -n "${DEPLOYMENT_CONFIG_JSON}" ]]; then
+  lifecycle_args+=(--deployment-config "${DEPLOYMENT_CONFIG_JSON}")
 fi
 if [[ -n "${AUTH_SERVICE_OTP_DELIVERY_MODE}" ]]; then
   lifecycle_args+=(--auth-service-otp-delivery-mode "${AUTH_SERVICE_OTP_DELIVERY_MODE}")

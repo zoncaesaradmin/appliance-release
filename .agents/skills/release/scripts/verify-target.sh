@@ -529,7 +529,7 @@ fi
 # inventory/etcd gate. It proves all direct API endpoints and the expected voting
 # members; ordinary application smoke tests remain anchored to the configured
 # product endpoint until application HA is qualified.
-if [[ "${TARGET_CLUSTER_KIND}" == "single-server-etcd" || "${TARGET_CLUSTER_KIND}" == "three-server-etcd" ]]; then
+if ((TARGET_SERVER_COUNT > 0)); then
   if [[ "${BUNDLE_TRANSPORT}" == "devhost_scp" ]]; then
     # The cloud coordinator has already completed the signed finalization
     # gate before it removes the temporary bundle export. Do not rerun

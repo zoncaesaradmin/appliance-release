@@ -56,6 +56,25 @@ install:
   # verification (+ client_verification) instead of flipping only the profile.
   appliance_profile: storage-landns
 
+  # Optional per-installation workload policy. Omitting it preserves chart
+  # defaults (including the current singleton PostgreSQL and application pods).
+  # The initial policy supports resource overrides for enabled foundation/app
+  # Deployments; replica values remain 1 until per-service HA qualification.
+  # Use nested YAML mappings (the runner's small config reader also accepts JSON).
+  # deployment:
+  #   profile: single-node-postgres-v1
+  #   environment: lan
+  #   workloads:
+  #     ui-server:
+  #       replicas: 1
+  #       resources:
+  #         requests:
+  #           cpu: 50m
+  #           memory: 64Mi
+  #         limits:
+  #           cpu: 250m
+  #           memory: 128Mi
+
   # application-core includes provider workflows and Geo zone editing. Publish
   # build_flow.appliance_packs: foundation,app-stack,provider-stack,geo-stack.
   # Providers open /provider/login on the provider host; employees open

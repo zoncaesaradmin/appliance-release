@@ -66,17 +66,21 @@ def test_real_target_patcher_preserves_audience_origins_and_metadata() -> None:
     names = re.findall(r'os.environ\["(PATCH_[A-Z_]+)"\]', patcher)
     with tempfile.TemporaryDirectory() as raw:
         helper = Path(raw) / "helper.sh"
-        helper.write_text('PUBLIC_ORIGIN=""\nPROVIDER_ORIGIN=""\nOPERATOR_ORIGIN=""\n')
+        helper.write_text('PUBLIC_ORIGIN=""\nPROVIDER_ORIGIN=""\nOPERATOR_ORIGIN=""\nDEPLOYMENT_CONFIG_JSON=""\n')
         env = {**os.environ, **dict.fromkeys(names, "")}
         env.update(PATCH_PUBLIC_ORIGIN="https://app.fixture.test:7443",
                    PATCH_PROVIDER_ORIGIN="https://partners.fixture.test:8443",
-                   PATCH_OPERATOR_ORIGIN="https://staff.fixture.test:9443")
+                   PATCH_OPERATOR_ORIGIN="https://staff.fixture.test:9443",
+                   PATCH_DEPLOYMENT_CONFIG_JSON='{"workloads":{"ui-server":{"replicas":1}}}')
         result = subprocess.run(["python3", "-", str(helper), *([""] * 21)],
                                 input=patcher, env=env, capture_output=True, text=True)
         assert result.returncode == 0, result.stderr
         body = helper.read_text()
         for name in ("PUBLIC_ORIGIN", "PROVIDER_ORIGIN", "OPERATOR_ORIGIN"):
             assert f'{name}="{env["PATCH_" + name]}"' in body
+        decoded = _bash('source "$HELPER"; printf "%s" "$DEPLOYMENT_CONFIG_JSON"', {"HELPER": str(helper)})
+        assert decoded.returncode == 0, decoded.stderr
+        assert json.loads(decoded.stdout) == json.loads(env["PATCH_DEPLOYMENT_CONFIG_JSON"])
     join = (SCRIPT_DIR / "join-cluster-nodes-from-devhost.sh").read_text()
     for name in ("PROVIDER_ORIGIN", "OPERATOR_ORIGIN"):
         assert f'{name} "${{{name}}}"' in join
@@ -601,7 +605,23 @@ def test_helper_patch_assign_roundtrip() -> None:
         assert 'IMAGE_PULL_TLS_VERIFY_ENV="DEV_REGISTRY_TLS_VERIFY"' in body
 
 
+def test_deployment_config_json() -> None:
+    with tempfile.TemporaryDirectory() as raw:
+        config = Path(raw) / "install.yaml"
+        config.write_text("install:\n  appliance_profile: application-core\n  deployment:\n    environment: lan\n    workloads:\n      ui-server:\n        replicas: 1\n")
+        result = _bash(f'source "{COMMON_SH}"; deployment_config_json "$CONFIG"', {"CONFIG": str(config)})
+        assert result.returncode == 0, result.stderr
+        assert json.loads(result.stdout) == {"environment": "lan", "workloads": {"ui-server": {"replicas": 1}}}
+        config.write_text("install:\n  appliance_profile: core\n")
+        result = _bash(f'source "{COMMON_SH}"; deployment_config_json "$CONFIG"', {"CONFIG": str(config)})
+        assert result.returncode == 0 and not result.stdout, result.stderr
+        config.write_text("install:\n  deployment: invalid\n")
+        result = _bash(f'source "{COMMON_SH}"; deployment_config_json "$CONFIG"', {"CONFIG": str(config)})
+        assert result.returncode != 0
+
+
 def main() -> None:
+    test_deployment_config_json()
     test_origin_config_validation_and_lifecycle_arguments()
     test_real_target_patcher_preserves_audience_origins_and_metadata()
     test_architecture_preflight_and_scp_layout()

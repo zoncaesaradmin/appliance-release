@@ -108,6 +108,7 @@ DNS_ZONE="$(printf '%s' "${DNS_ZONE}" | tr -d '[:space:]')"
 read_install_origins "${INSTALL_CONFIG}"
 TLS_TERMINATION="$(config_get_optional "${INSTALL_CONFIG}" "install.tls_termination" || true)"
 TLS_TERMINATION="$(printf '%s' "${TLS_TERMINATION}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+DEPLOYMENT_CONFIG_JSON="$(deployment_config_json "${INSTALL_CONFIG}")" || fail "invalid install.deployment config"
 AUTH_SERVICE_OTP_DELIVERY_MODE="$(config_get_optional "${INSTALL_CONFIG}" "install.auth_service_otp_delivery_mode" || true)"
 AUTH_SERVICE_OTP_DELIVERY_MODE="$(printf '%s' "${AUTH_SERVICE_OTP_DELIVERY_MODE}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
 if [[ -n "${AUTH_SERVICE_OTP_DELIVERY_MODE}" && "${AUTH_SERVICE_OTP_DELIVERY_MODE}" != local && "${AUTH_SERVICE_OTP_DELIVERY_MODE}" != event ]]; then
@@ -284,9 +285,9 @@ run_embedded_etcd_flow() {
   bootstrap_zonctl="${OUT_DIR}/appliance-${RELEASE_VERSION}-foundation/zonctl"
   if [[ -n "${TARGET_PEER_SERVER_ALIASES:-}" ]]; then
     snapshot_newline_list "${TARGET_PEER_SERVER_ALIASES}" peers
-    if ((${#peers[@]} != 2)); then
-      fail "embedded-etcd topology requires zero peers (single server) or two peers (three servers)"
-    fi
+  fi
+  if ((${#peers[@]} + 1 != TARGET_SERVER_COUNT)); then
+    fail "embedded-etcd peer count does not match configured inventory"
   fi
   scp -q "${inventory_local}" "${TARGET_BOOTSTRAP_HOST}:${inventory_remote}"
 
@@ -302,7 +303,7 @@ run_embedded_etcd_flow() {
   fi
 
   helper_env=""
-	helper_env="$(append_env_assignments "${helper_env}" BASE_URL "${BASE_URL}" BEARER_TOKEN "${BEARER_TOKEN}" TLS_INSECURE "${TLS_INSECURE}" PRODUCT_VERSION "${RELEASE_VERSION}" PATH_PREFIX "${PATH_PREFIX}" DNS_ZONE "${DNS_ZONE}" PUBLIC_ORIGIN "${PUBLIC_ORIGIN}" PROVIDER_ORIGIN "${PROVIDER_ORIGIN}" OPERATOR_ORIGIN "${OPERATOR_ORIGIN}" CHANNEL_INTEGRATION_ORIGIN "${CHANNEL_INTEGRATION_ORIGIN}" TLS_TERMINATION "${TLS_TERMINATION}" TLS_SECRET_NAME "${TLS_SECRET_NAME}" AUTH_SERVICE_OTP_DELIVERY_MODE "${AUTH_SERVICE_OTP_DELIVERY_MODE}" EXTRA_TLS_SANS "${EXTRA_TLS_SANS}" OUT_DIR "${OUT_DIR}" IMAGE_PULL_REGISTRY "${IMAGE_PULL_REGISTRY}" IMAGE_PULL_USERNAME_ENV "${IMAGE_PULL_USERNAME_ENV}" IMAGE_PULL_TOKEN_ENV "${IMAGE_PULL_TOKEN_ENV}" IMAGE_PULL_TLS_VERIFY_ENV "${IMAGE_PULL_TLS_VERIFY_ENV}")"
+	helper_env="$(append_env_assignments "${helper_env}" BASE_URL "${BASE_URL}" BEARER_TOKEN "${BEARER_TOKEN}" TLS_INSECURE "${TLS_INSECURE}" PRODUCT_VERSION "${RELEASE_VERSION}" PATH_PREFIX "${PATH_PREFIX}" DNS_ZONE "${DNS_ZONE}" PUBLIC_ORIGIN "${PUBLIC_ORIGIN}" PROVIDER_ORIGIN "${PROVIDER_ORIGIN}" OPERATOR_ORIGIN "${OPERATOR_ORIGIN}" CHANNEL_INTEGRATION_ORIGIN "${CHANNEL_INTEGRATION_ORIGIN}" TLS_TERMINATION "${TLS_TERMINATION}" TLS_SECRET_NAME "${TLS_SECRET_NAME}" AUTH_SERVICE_OTP_DELIVERY_MODE "${AUTH_SERVICE_OTP_DELIVERY_MODE}" DEPLOYMENT_CONFIG_JSON "${DEPLOYMENT_CONFIG_JSON}" EXTRA_TLS_SANS "${EXTRA_TLS_SANS}" OUT_DIR "${OUT_DIR}" IMAGE_PULL_REGISTRY "${IMAGE_PULL_REGISTRY}" IMAGE_PULL_USERNAME_ENV "${IMAGE_PULL_USERNAME_ENV}" IMAGE_PULL_TOKEN_ENV "${IMAGE_PULL_TOKEN_ENV}" IMAGE_PULL_TLS_VERIFY_ENV "${IMAGE_PULL_TLS_VERIFY_ENV}")"
   if [[ -n "${IMAGE_PULL_REGISTRY}" ]]; then
     helper_env="$(append_env_assignments "${helper_env}" "${IMAGE_PULL_USERNAME_ENV}" "${IMAGE_PULL_USERNAME}" "${IMAGE_PULL_TOKEN_ENV}" "${IMAGE_PULL_TOKEN}" "${IMAGE_PULL_TLS_VERIFY_ENV}" "${IMAGE_PULL_TLS_VERIFY}")"
   fi

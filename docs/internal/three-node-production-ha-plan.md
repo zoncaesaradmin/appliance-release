@@ -10,6 +10,27 @@ For the next topology contract, the inventory-driven design below supersedes
 the earlier fixed one-/three-server design; existing signed v1 releases retain
 their original contract.
 
+## Initial implementation status
+
+The first compatibility-preserving slice introduces an optional `install.deployment`
+configuration with `single-node-postgres-v1` (implicit default) and `lan`/`aws`
+environment descriptors. It supports complete CPU/memory request and limit
+adjustments for enabled application Deployments using the canonical chart's
+`workloads` values schema. The installer validates the workload and signed
+chart support, records supplied settings in the installed receipt, carries them
+forward on ordinary refresh/upgrade, and reports the deployment policy in
+`zonctl status`. The chart retains existing one-replica defaults and rejects
+unqualified replica counts. Deployment readiness checks the requested count of
+available replicas. Omitted settings retain the previous behavior. The shared
+peer iteration is count-driven; `embedded-etcd-v1` retains the qualified one/
+three server limit pending the generalized signed topology qualification.
+
+The remaining sections describe the future qualification stages. The
+`multi-node-ha-v1` profile and multi-replica application settings are rejected
+by the initial implementation until the CNPG/JetStream and service-specific
+contracts are qualified. The soaked K3s pin is retained for the existing
+application refresh regression.
+
 ## 1. Intended deployment contract
 
 Use the same signed, architecture-specific product release, application charts,

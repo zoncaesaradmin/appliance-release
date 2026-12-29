@@ -329,6 +329,10 @@ config_get_optional() {
   fi
 }
 
+deployment_config_json() {
+  python3 "${CONFIG_QUERY}" --optional-json "$1" install.deployment
+}
+
 resolve_config_path() {
   local explicit_path="${1:-}"
 
@@ -673,8 +677,15 @@ target_node_name_for_alias() {
   target_node_name_from_alias "${alias}"
 }
 
+# The signed embedded-etcd-v1 product currently qualifies odd inventories up
+# to three servers. Keep that boundary separate from the peer-list machinery.
+qualified_embedded_etcd_server_count() {
+  local count="$1"
+  [[ "${count}" =~ ^[0-9]+$ ]] && (( count >= 1 && count <= 3 && count % 2 == 1 ))
+}
+
 # Parse the product's embedded-etcd target inventory. The first alias is the
-# bootstrap server; a three-server inventory adds two peer servers. Roles are
+# bootstrap server; subsequent entries are peers. Roles are
 # not an operator input because every target is an active K3s server and etcd
 # member.
 #
@@ -701,13 +712,15 @@ parse_target_host_cluster() {
     aliases+=("${item}")
   done < <(csv_items_trimmed "${alias_csv}")
   TARGET_HOST_COUNT="${#aliases[@]}"
-  if ((TARGET_HOST_COUNT != 1 && TARGET_HOST_COUNT != 3)); then
+  if ! qualified_embedded_etcd_server_count "${TARGET_HOST_COUNT}"; then
     fail "this product release requires exactly one or three active server targets in target_host.alias (got ${TARGET_HOST_COUNT})"
   fi
   TARGET_BOOTSTRAP_HOST="${aliases[0]}"
-  if ((TARGET_HOST_COUNT == 3)); then
-    TARGET_PEER_SERVER_ALIASES="${aliases[1]}"$'\n'"${aliases[2]}"$'\n'
-    TARGET_CLUSTER_KIND="three-server-etcd"
+  if ((TARGET_HOST_COUNT > 1)); then
+    TARGET_CLUSTER_KIND="multi-server-etcd"
+    for item in "${aliases[@]:1}"; do
+      TARGET_PEER_SERVER_ALIASES+="${item}"$'\n'
+    done
   else
     TARGET_CLUSTER_KIND="single-server-etcd"
   fi
@@ -722,9 +735,8 @@ parse_target_host_cluster() {
 # parse_target_host_cluster already establishes the one- or three-server
 # inventory invariant from target_host.alias.
 require_embedded_etcd_product_targets() {
-  [[ "${TARGET_CLUSTER_KIND:-}" == "single-server-etcd" || "${TARGET_CLUSTER_KIND:-}" == "three-server-etcd" ]] || \
-    fail "this product release requires exactly one or three active server targets"
-  [[ ("${TARGET_HOST_COUNT:-0}" == "1" || "${TARGET_HOST_COUNT:-0}" == "3") && "${TARGET_SERVER_COUNT:-0}" == "${TARGET_HOST_COUNT:-0}" ]] || \
+  qualified_embedded_etcd_server_count "${TARGET_HOST_COUNT:-0}" && \
+    [[ "${TARGET_SERVER_COUNT:-0}" == "${TARGET_HOST_COUNT:-0}" ]] || \
     fail "this product release requires exactly one or three active server targets"
 }
 
@@ -777,15 +789,16 @@ write_embedded_etcd_inventory() {
     address="$(target_cluster_address "${alias}")" || fail "embedded-etcd inventory requires a reachable IPv4 target alias (${alias})"
     pairs+=("${node_name}" "${address}")
   done <<<"${TARGET_HOST_ALIASES}"
-  python3 - "${destination}" "${pairs[@]}" <<'PY'
+  python3 - "${destination}" "${TARGET_SERVER_COUNT}" "${pairs[@]}" <<'PY'
 import json
 import sys
 from pathlib import Path
 
 out = Path(sys.argv[1])
-pairs = sys.argv[2:]
-if len(pairs) not in (2, 6):
-    raise SystemExit("expected exactly one or three node/address pairs")
+expected = int(sys.argv[2])
+pairs = sys.argv[3:]
+if len(pairs) != 2 * expected:
+    raise SystemExit(f"expected {expected} node/address pairs")
 nodes = [{"name": pairs[i], "address": pairs[i + 1]} for i in range(0, len(pairs), 2)]
 out.parent.mkdir(parents=True, exist_ok=True)
 out.write_text(json.dumps({"topology": "embedded-etcd-v1", "bootstrapNode": nodes[0]["name"], "nodes": nodes}, indent=2) + "\n", encoding="utf-8")

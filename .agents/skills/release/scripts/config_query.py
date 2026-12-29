@@ -91,11 +91,21 @@ def lookup(data, query: str):
 def main():
     parser = argparse.ArgumentParser(description="Read a nested value from a YAML or JSON config.")
     parser.add_argument("--keys", action="store_true", help="Print child keys of the selected mapping.")
+    parser.add_argument("--optional-json", action="store_true", help="Print a mapping as compact JSON, or nothing if absent.")
     parser.add_argument("config_path")
     parser.add_argument("query")
     args = parser.parse_args()
 
     config = load_config(Path(args.config_path))
+    if args.optional_json:
+        try:
+            value = lookup(config, args.query)
+        except KeyError:
+            return
+        if not isinstance(value, dict):
+            raise ValueError(f"{args.query} must be a mapping")
+        print(json.dumps(value, separators=(",", ":"), sort_keys=True))
+        return
     value = lookup(config, args.query)
 
     if args.keys:

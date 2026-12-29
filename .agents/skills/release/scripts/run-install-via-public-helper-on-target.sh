@@ -187,6 +187,7 @@ DNS_ZONE="$(printf '%s' "${DNS_ZONE}" | tr -d '[:space:]')"
 read_install_origins "${INSTALL_CONFIG}"
 TLS_TERMINATION="$(config_get_optional "${INSTALL_CONFIG}" "install.tls_termination" || true)"
 TLS_TERMINATION="$(printf '%s' "${TLS_TERMINATION}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+DEPLOYMENT_CONFIG_JSON="$(deployment_config_json "${INSTALL_CONFIG}")" || fail "invalid install.deployment config"
 AUTH_SERVICE_OTP_DELIVERY_MODE="$(config_get_optional "${INSTALL_CONFIG}" "install.auth_service_otp_delivery_mode" || true)"
 AUTH_SERVICE_OTP_DELIVERY_MODE="$(printf '%s' "${AUTH_SERVICE_OTP_DELIVERY_MODE}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
 if [[ -n "${AUTH_SERVICE_OTP_DELIVERY_MODE}" && "${AUTH_SERVICE_OTP_DELIVERY_MODE}" != "local" && "${AUTH_SERVICE_OTP_DELIVERY_MODE}" != "event" ]]; then
@@ -899,6 +900,7 @@ image_pull_username_env=$(shell_quote "${IMAGE_PULL_USERNAME_ENV}")
 image_pull_token_env=$(shell_quote "${IMAGE_PULL_TOKEN_ENV}")
 image_pull_tls_verify_env=$(shell_quote "${IMAGE_PULL_TLS_VERIFY_ENV}")
 auth_service_otp_delivery_mode=$(shell_quote "${AUTH_SERVICE_OTP_DELIVERY_MODE}")
+deployment_config_json=$(shell_quote "${DEPLOYMENT_CONFIG_JSON}")
 public_origin=$(shell_quote "${PUBLIC_ORIGIN}")
 provider_origin=$(shell_quote "${PROVIDER_ORIGIN}")
 operator_origin=$(shell_quote "${OPERATOR_ORIGIN}")
@@ -938,6 +940,7 @@ elif command -v zonctl >/dev/null 2>&1 || [[ -x /usr/local/bin/zonctl ]]; then
 fi
 
 chmod +x \"\${script_path}\"
+export PATCH_DEPLOYMENT_CONFIG_JSON=\"\${deployment_config_json}\"
 export PATCH_PUBLIC_ORIGIN=\"\${public_origin}\"
 export PATCH_PROVIDER_ORIGIN=\"\${provider_origin}\"
 export PATCH_OPERATOR_ORIGIN=\"\${operator_origin}\"
@@ -997,6 +1000,7 @@ channel_integration_runtime_file = os.environ[\"PATCH_CHANNEL_INTEGRATION_RUNTIM
 cloudflare_tunnel_token_file = os.environ[\"PATCH_CLOUDFLARE_TUNNEL_TOKEN_FILE\"]
 tls_cert_file = os.environ[\"PATCH_TLS_CERT_FILE\"]
 tls_key_file = os.environ[\"PATCH_TLS_KEY_FILE\"]
+deployment_config_json = os.environ[\"PATCH_DEPLOYMENT_CONFIG_JSON\"]
 geo_snapshot_enabled = os.environ[\"PATCH_GEO_SNAPSHOT_ENABLED\"]
 geo_snapshot_endpoint = os.environ[\"PATCH_GEO_SNAPSHOT_ENDPOINT\"]
 geo_snapshot_bucket = os.environ[\"PATCH_GEO_SNAPSHOT_BUCKET\"]
@@ -1032,6 +1036,13 @@ text = set_assign(text, \"NODE_NAME\", node_name)
 text = set_assign(text, \"CLUSTER_INIT\", cluster_init)
 text = set_assign(text, \"FORCE_ADOPT\", force_adopt)
 text = set_assign(text, \"AUTH_SERVICE_OTP_DELIVERY_MODE\", auth_service_otp_delivery_mode)
+import shlex
+deployment_pat = re.compile(r\"^DEPLOYMENT_CONFIG_JSON=.*$\", re.M)
+deployment_assignment = \"DEPLOYMENT_CONFIG_JSON=\" + shlex.quote(deployment_config_json)
+if deployment_pat.search(text):
+    text = deployment_pat.sub(lambda _: deployment_assignment, text, count=1)
+elif deployment_config_json:
+    raise SystemExit(\"published install helper does not support deployment configuration\")
 text = set_assign(text, \"PUBLIC_ORIGIN\", public_origin)
 text = set_assign(text, \"PROVIDER_ORIGIN\", provider_origin)
 text = set_assign(text, \"OPERATOR_ORIGIN\", operator_origin)

@@ -162,6 +162,7 @@ if [[ -n "${INSTALL_CONFIG}" ]]; then
   reject_removed_install_control_plane_identity_keys "${INSTALL_CONFIG}"
   reject_removed_install_image_pull_literal_registry "${INSTALL_CONFIG}"
   read_install_origins "${INSTALL_CONFIG}"
+  deployment_config_json "${INSTALL_CONFIG}" >/dev/null || fail "invalid install.deployment config"
 
   # An install request is always the signed embedded-etcd product. Do this
   # before a potentially expensive build/publish so an invalid target
