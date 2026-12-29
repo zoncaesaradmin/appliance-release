@@ -75,6 +75,16 @@ install:
   #           cpu: 250m
   #           memory: 128Mi
 
+  # CNPG database candidate (fresh LAN inventory only; signed K3s candidate
+  # and operator artifacts required). The database instance count follows the
+  # odd server inventory, while application replicas retain their defaults.
+  # deployment:
+  #   profile: cnpg-postgres-v1
+  #   environment: lan
+  #   database:
+  #     storage_class: zon-local-ha
+  #     storage_size: 8Gi
+
   # application-core includes provider workflows and Geo zone editing. Publish
   # build_flow.appliance_packs: foundation,app-stack,provider-stack,geo-stack.
   # Providers open /provider/login on the provider host; employees open

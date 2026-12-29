@@ -1179,6 +1179,31 @@ def main() -> int:
                 ),
             }
         )
+        cnpg_repositories = ("registry.local/cnpg-operator", "registry.local/cnpg-postgis")
+        cnpg_chart = artifacts.get("cnpgOperatorChart")
+        cnpg_images = [
+            image for image in (artifacts.get("extraOCIImages") or [])
+            if image_ref_repository(str(image.get("imageReference", ""))) in cnpg_repositories
+        ]
+        if cnpg_chart or cnpg_images:
+            if not isinstance(cnpg_chart, dict):
+                raise ValueError("CNPG requires the signed operator chart and both images")
+            chart_path = require_existing_release_path(
+                release_input_path.parent, cnpg_chart.get("path"), "cnpgOperatorChart"
+            )
+            bundle_path = f"chart/{chart_path.name}"
+            entry = require_bundle_entry(entries_by_path, bundle_path, "cnpgOperatorChart")
+            if entry.get("component") != "chart":
+                raise ValueError("CNPG operator must be a chart entry")
+            require_matching_bundle_digest(entry, cnpg_chart, bundle_path, "cnpgOperatorChart")
+            payload = bundle_manifest_path.parent / bundle_path
+            if not payload.is_file() or payload.stat().st_size != entry["sizeBytes"]:
+                raise ValueError(f"bundle payload is missing or has the wrong size: {bundle_path}")
+            checked["cnpg"] = validate_extra_oci_images(
+                artifacts, release_input_path.parent, entries_by_path, [],
+                bundle_dir=bundle_manifest_path.parent,
+                required_repositories=cnpg_repositories,
+            )
         if require_inference:
             checked["inference"] = validate_inference(
                 release_input,

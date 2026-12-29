@@ -355,6 +355,57 @@ def test_foundation_pack_allows_catalog_optional_artifacts_absent_from_release_i
             raise AssertionError(result.stderr)
 
 
+def test_cnpg_foundation_artifact_pairing() -> None:
+    with tempfile.TemporaryDirectory(prefix="release-artifact-cnpg-") as tmp_dir:
+        tmp = Path(tmp_dir)
+        populate_positive_case(tmp)
+        input_root = tmp / "release-input"
+        bundle_root = tmp / "bundle"
+        input_path = input_root / "release-input.json"
+        manifest_path = bundle_root / "release-manifest.json"
+        release_input = json.loads(input_path.read_text())
+        manifest = json.loads(manifest_path.read_text())
+        artifacts = release_input["artifacts"]
+        chart = "cloudnative-pg-0.30.0.tgz"
+        write(input_root / chart, "operator chart")
+        write(bundle_root / "chart" / chart, "operator chart")
+        artifacts["cnpgOperatorChart"] = {
+            "path": chart, "digest": "sha256:" + "c" * 64, "sizeBytes": 14,
+        }
+        manifest["entries"].append({
+            "targetPath": f"chart/{chart}", "component": "chart",
+            "digest": artifacts["cnpgOperatorChart"]["digest"], "sizeBytes": 14,
+        })
+        for name, digit in (("cnpg-operator", "a"), ("cnpg-postgis", "b")):
+            archive = f"{name}-image.tar"
+            content_digest = "sha256:" + digit * 64
+            reference = f"registry.local/{name}@{content_digest}"
+            path = input_root / archive
+            write_mismatched_oci_archive(path, f"registry.local/{name}:bundled", content_digest)
+            artifact = {
+                "path": archive, "digest": "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest(),
+                "sizeBytes": path.stat().st_size, "imageReference": reference,
+            }
+            artifacts["extraOCIImages"].append(artifact)
+            target = f"oci-images/{archive}"
+            (bundle_root / target).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, bundle_root / target)
+            manifest["entries"].append({
+                **{key: value for key, value in artifact.items() if key != "path"},
+                "targetPath": target, "component": "oci-images",
+            })
+        write(input_path, json.dumps(release_input))
+        write(manifest_path, json.dumps(manifest))
+        result = run_validator(tmp, "--pack", "foundation")
+        if result.returncode != 0:
+            raise AssertionError(result.stderr)
+        manifest["entries"].pop()
+        write(manifest_path, json.dumps(manifest))
+        result = run_validator(tmp, "--pack", "foundation")
+        if result.returncode == 0 or "cnpg-postgis" not in result.stderr:
+            raise AssertionError(result.stderr or "CNPG operand was missing from the signed bundle")
+
+
 def test_positive_case_with_nested_bundle_root() -> None:
     with tempfile.TemporaryDirectory(prefix="release-artifact-validator-") as tmp_dir:
         tmp = Path(tmp_dir)
@@ -847,6 +898,7 @@ def main() -> None:
     test_stack_packs_require_their_own_service_images()
     test_storage_network_pack_is_independent_of_optional_packs()
     test_positive_case()
+    test_cnpg_foundation_artifact_pairing()
     test_rejects_deployment_topology_mismatch()
     test_upgrade_sources_must_match_the_signed_manifest_and_compatibility_artifact()
     test_rejects_missing_host_packages_when_flags_false()

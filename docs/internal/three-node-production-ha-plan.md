@@ -819,3 +819,51 @@ and application outage durations and disaster-recovery RPO/RTO before the
 qualification runs, then record measured results separately from the database
 synchronous-commit durability target. Preserve single-node supported defaults
 and qualify the initial three-node installation and later five-node installation separately.
+
+## LAN CNPG candidate integration
+
+The database-only candidate is selected independently of the appliance profile.
+The default deployment profile remains `single-node-postgres-v1` and the
+default build retains the soaked K3s pin. Build the candidate with
+`K3S_VERSION_OVERRIDE=v1.36.8+k3s1`. It includes the pinned CNPG operator
+chart and both digest-pinned OCI images in the signed foundation pack. See
+[offline dependency seeding](../offline-build-deps.md) for the matching
+candidate inputs.
+
+Select the candidate on a fresh LAN inventory using the install configuration:
+
+```yaml
+install:
+  deployment:
+    profile: cnpg-postgres-v1
+    environment: lan
+    database:
+      storage_class: zon-local-ha
+      storage_size: 24Gi
+```
+
+The database instance count and static retained local PVs are derived from the
+validated server inventory. The current embedded-etcd topology supports one
+or three nodes. The CNPG chart supports larger odd counts for future topology
+qualification. Each server requires a dedicated, appropriately sized local
+filesystem at `/data/zon/cnpg-postgres`; the PVC size is a scheduling capacity
+declaration and is not a filesystem quota.
+
+The installer deploys the operator and waits for its CRDs before applying the
+database cluster. Readiness requires all database instances ready on distinct
+inventory nodes and a current primary. Existing application workload defaults
+and per-workload resource override semantics continue to apply.
+
+Coordinated recovery exports logical PostgreSQL artifacts from the observed
+writable primary and verifies them using the bundled PostgreSQL verifier.
+Fresh same-provider recovery restores into the reconciled databases before
+application startup. The retained data directory and staged storage policy
+prevent implicit reuse of a previously populated volume. Changes to the
+database provider, operand/operator image pins or volume size require
+separate migration or upgrade qualification.
+
+Qualification still requires online/offline candidate export digest parity,
+a disposable single-server regression and CNPG install, a three-server LAN
+install with failover and backup/restore drills, and subsequent AWS storage
+and cross-AZ qualification. Continuous WAL/PITR and automatic provider
+conversion remain separate workstreams.

@@ -2086,8 +2086,36 @@ fi
 # application-owned service images selected by the metadata catalog.
 BUNDLED_IMAGE_ARCHIVES=()
 BUNDLED_IMAGE_REFS=()
+CNPG_CHART_ARG=""
 
 ensure_lan_build_cache_login
+source "${RELEASE_REPO_DIR}/deps/cloudnative-pg/pins.env"
+if [[ "${K3S_VERSION}" == "${CNPG_K3S_VERSION}" ]]; then
+  cnpg_operator_source="${CNPG_OPERATOR_IMAGE}"
+  cnpg_postgis_source="${CNPG_POSTGIS_IMAGE}"
+  cnpg_chart_name="cloudnative-pg-${CNPG_CHART_VERSION}.tgz"
+  cnpg_chart_path="${CODE_REPO_DIR}/.run/${cnpg_chart_name}"
+  if offline_build_enabled; then
+    require_seed_package cloudnative-pg
+    cnpg_operator_source="$(lan_cache_ref cnpg-operator "${CNPG_VERSION}-${TARGET_ARCH}")"
+    cnpg_postgis_source="$(lan_cache_ref cnpg-postgis "${CNPG_POSTGIS_TAG}-${TARGET_ARCH}")"
+    files_api_download "cloudnative-pg/${CNPG_CHART_VERSION}/${cnpg_chart_name}" "${cnpg_chart_path}" || {
+      echo "build-full-bundle: missing seeded CNPG operator chart" >&2
+      exit 1
+    }
+  else
+    curl -fsSL "${CNPG_CHART_URL}" -o "${cnpg_chart_path}"
+  fi
+  printf '%s  %s\n' "${CNPG_CHART_SHA256}" "${cnpg_chart_path}" | sha256sum -c -
+  for cnpg_component in operator postgis; do
+    cnpg_source_var="cnpg_${cnpg_component}_source"
+    cnpg_archive="${CODE_REPO_DIR}/.run/cnpg-${cnpg_component}-image.tar"
+    cnpg_ref="$(export_bundled_oci_archive "${!cnpg_source_var}" "registry.local/cnpg-${cnpg_component}" "${cnpg_archive}")"
+    BUNDLED_IMAGE_ARCHIVES+=("/workspace/.run/cnpg-${cnpg_component}-image.tar")
+    BUNDLED_IMAGE_REFS+=("${cnpg_ref}")
+  done
+  CNPG_CHART_ARG="--cnpg-operator-chart /workspace/.run/${cnpg_chart_name}"
+fi
 
 ARTIFACT_SERVER_IMAGE_ARCHIVE_FOR_DEV=""
 ARTIFACT_SERVER_IMAGE_REF=""
@@ -2729,7 +2757,7 @@ ${PROVIDER_SVC_ARCHIVE_ARG_LINES}
 ${APPLICATION_IDENTITY_ARCHIVE_ARG_LINES}
 ${AUTH_SERVICE_ARCHIVE_ARG_LINES}
 
-RELEASE_INPUT_ARGS=(--out-file "/workspace/.run/release-input-${PRODUCT_VERSION}.tar.gz" ${ARCHIVE_RELEASE_INPUT_SKIP_ARG} ${MINI_APP_ARCHIVE_ARGS}${SUPPORTED_UPGRADE_ARGS})
+RELEASE_INPUT_ARGS=(--out-file "/workspace/.run/release-input-${PRODUCT_VERSION}.tar.gz" ${ARCHIVE_RELEASE_INPUT_SKIP_ARG} ${MINI_APP_ARCHIVE_ARGS}${SUPPORTED_UPGRADE_ARGS} ${CNPG_CHART_ARG})
 bash ./scripts/package/archive-release-input.sh \\
   "\${RELEASE_INPUT_ARGS[@]}" \\
   --code-version "\${CODE_VERSION}" \\
@@ -2956,6 +2984,12 @@ if [[ "${NEED_ARTIFACT_SERVER_IMAGE:-0}" == "1" ]]; then
 fi
 
 fetch_k3s_inputs "${INPUTS_DIR}"
+if [[ "${K3S_VERSION}" == "${CNPG_K3S_VERSION}" ]]; then
+  cnpg_binary_sha_var="CNPG_K3S_BINARY_SHA256_${TARGET_ARCH}"
+  cnpg_airgap_sha_var="CNPG_K3S_AIRGAP_SHA256_${TARGET_ARCH}"
+  printf '%s  %s\n' "${!cnpg_binary_sha_var}" "${INPUTS_DIR}/k3s" | sha256sum -c -
+  printf '%s  %s\n' "${!cnpg_airgap_sha_var}" "${INPUTS_DIR}/k3s-airgap-images-${TARGET_ARCH}.tar.zst" | sha256sum -c -
+fi
 if [[ -n "${VALUES_FILE_SOURCE}" ]]; then
   stage_file "${VALUES_FILE_SOURCE}" "${INPUTS_DIR}/values-minimal.yaml" "values file"
 fi

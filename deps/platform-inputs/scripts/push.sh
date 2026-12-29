@@ -5,9 +5,11 @@ REPO_ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 source "${REPO_ROOT}/scripts/deps-common.sh"
 source "${REPO_ROOT}/scripts/lib/target-arch.sh"
 source "${ROOT}/pins.env"
+K3S_VERSION="${K3S_VERSION_OVERRIDE:-${K3S_VERSION}}"
 target_arch_resolve
 
 STAGE="${ROOT}/.staging"
+[[ "$(cat "${STAGE}/k3s/version")" == "${K3S_VERSION} ${TARGET_ARCH}" ]] || { echo "platform-inputs: build the selected K3s version and architecture first" >&2; exit 1; }
 HELM_ARCHIVE="helm-${HELM_VERSION}-linux-${TARGET_ARCH}.tar.gz"
 K3S_AIRGAP="k3s-airgap-images-${TARGET_ARCH}.tar.zst"
 test -f "${STAGE}/k3s/k3s" || { echo "run make build first" >&2; exit 1; }

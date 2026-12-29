@@ -263,6 +263,7 @@ export CTL_REPO_SOURCE=$(shell_quote "${REMOTE_BUILD_ROOT}/sources/appliance-ctl
 export USE_LOCAL_CHECKOUTS=1
 export ZON_RELEASE_REPO_SOURCE=$(shell_quote "${REMOTE_REPO_SOURCE}")
 export PRODUCT_VERSION=$(shell_quote "${PRODUCT_VERSION:-}")
+export K3S_VERSION_OVERRIDE=$(shell_quote "${K3S_VERSION_OVERRIDE:-}")
 export DEV_REGISTRY_AUTH_FILE=$(shell_quote "${REMOTE_BUILD_ROOT}/.config/registry-auth.json")
 if [[ ! -f $(shell_quote "${remote_worker}") ]]; then
   echo \"build-and-publish.sh not found at ${remote_worker}; pull remote_repo_ref on the build host\" >&2
