@@ -140,10 +140,12 @@ bash "$ZON_WS/appliance-release/.agents/skills/release/scripts/run-release-loop.
   --install-config "$HOME/ec2-install.yaml"
 ```
 
-The loop commits pending changes in `appliance-code`, `appliance-ctl`,
-`appliance-ui`, and `appliance-release`. It publishes the selected platform,
-installer, and release Git branches and transfers the pinned internal UI
-source to the build host over SSH. Review pending files in all four checkouts
+Both `run-release-loop.sh` and `run-release-from-devhost.sh` prepare the
+four repositories before a fresh build. They commit pending changes in
+`appliance-code`, `appliance-ctl`, `appliance-ui`, and `appliance-release`.
+The UI contract is synchronized with the committed platform, both signed
+source pins advance and the selected branches are pushed. The build host
+receives the exact pinned sources over SSH. Review pending files in all four checkouts
 before starting the loop. The loop then builds, publishes and verifies the
 signed bundle on the configured target. To try the rebuilt apps on an appliance already running the same
 bundle version, append `--force-application-refresh` to refresh workloads in
@@ -204,10 +206,16 @@ option. Use the release revision paired with the original pins to rebuild an
 older signed release.
 
 The devhost runner stages the reviewed commits under
-`$RELEASE_WORK_ROOT/sources` before packaging. To promote the committed UI HEAD
-as part of the automation, set `release.update_ui_pin: true` in the
-build/publish config. The loop checks the UI's platform revision and contract,
-then commits the new UI pin with the release changes. To use another pair of synchronized checkouts, set
+`$RELEASE_WORK_ROOT/sources` before packaging. Automatic promotion of the
+platform and UI pair is enabled by default for both devhost entrypoints.
+If the generated contracts differ, the runner uses the UI contract importer.
+If the contracts already match, it only advances the UI's recorded platform
+revision. The runner commits the matching pins with the release changes.
+Set `release.update_source_pins: false` in the build/publish config to replay
+a committed signed release without automatic source preparation.
+The earlier `release.update_ui_pin` field is accepted as a compatibility alias
+when the new field is absent. The mini-app lock is maintained by the separate
+Zonapp publication workflow. To use another pair of synchronized checkouts, set
 `build_flow.platform_source_dir` and `build_flow.ui_source_dir` to their
 absolute build-host paths. Offline builders also use the LAN-seeded npm
 dependency image for the UI lockfile.

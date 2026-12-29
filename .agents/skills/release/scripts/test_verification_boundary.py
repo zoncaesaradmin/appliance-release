@@ -15,8 +15,13 @@ class VerificationBoundaryTest(unittest.TestCase):
     def test_real_entrypoints_default_forwarding_and_fail_before_remote(self):
         scripts = Path(__file__).parent
         for entry in ("run-release-from-devhost.sh", "run-release-loop.sh"):
-            for enabled, fails in ((False, True), (True, False), (True, True)):
-                with self.subTest(entry=entry, enabled=enabled, fails=fails), tempfile.TemporaryDirectory() as tmp:
+            for enabled, fails, promote, preparation_fails in (
+                (False, True, True, False), (True, False, True, False),
+                (True, True, True, False), (False, True, False, False),
+                (False, True, True, True),
+            ):
+                with self.subTest(entry=entry, enabled=enabled, fails=fails, promote=promote,
+                                  preparation_fails=preparation_fails), tempfile.TemporaryDirectory() as tmp:
                     root = Path(tmp)
                     release = root / "ws/appliance-release"
                     copied = release / ".agents/skills/release/scripts"
@@ -34,7 +39,8 @@ class VerificationBoundaryTest(unittest.TestCase):
                         "verify-api:\n\t@echo suite >> \"$$EVENTS\"\n" + ("\t@false\n" if fails else ""))
                     home = root / "home"
                     commit = copied / "commit-release-repositories.sh"
-                    commit.write_text('#!/bin/bash\necho commit >> "$EVENTS"\n')
+                    commit.write_text('#!/bin/bash\necho commit >> "$EVENTS"\n' +
+                                      ('echo authentication required >&2; exit 19\n' if preparation_fails else ''))
                     commit.chmod(0o755)
                     # Exercise the real child parser/helper, retaining its argv.
                     runner = copied / "run-release-from-devhost.sh"
@@ -58,7 +64,8 @@ exec bash "$(dirname "$0")/real-runner.sh" "$@"
                     build = root / "build.json"
                     build.write_text(json.dumps({"release_workspace": {"remote_build_root": str(root / "remote")},
                                                  "build_flow": {"mode": "online", "target_arch": "amd64"},
-                                                 "bundle_store": {"mode": "static_http"}}))
+                                                 "bundle_store": {"mode": "static_http"},
+                                                 **({"release": {"update_source_pins": False}} if not promote else {})}))
                     install = root / "install.json"
                     install.write_text('{"install": {}}')
                     args = ["bash", str(copied / entry), "--config", str(devhost),
@@ -88,8 +95,12 @@ exec bash "$(dirname "$0")/real-runner.sh" "$@"
                         self.assertNotIn("commit", seen)
                         self.assertNotIn("remote-build", seen)
                         self.assertIn("local verification failed", result.stdout + result.stderr)
+                    elif preparation_fails:
+                        self.assertEqual(seen, ["commit"])
+                        self.assertNotIn("remote-build", seen)
                     else:
                         self.assertEqual(seen[-1], "remote-build", result.stdout + result.stderr)
+                        self.assertEqual(seen.count("commit"), int(promote))
                         if enabled:
                             self.assertEqual(seen[0], "suite")
                     self.assertNotEqual(result.returncode, 0)  # deliberate boundary failure
@@ -99,7 +110,8 @@ exec bash "$(dirname "$0")/real-runner.sh" "$@"
                         report = json.loads((run / "metadata/release-report.json").read_text())
                         self.assertEqual(report["overallStatus"], "failed")
                         timings = {stage["name"]: stage for stage in report["stageTimings"]}
-                        failed_stage = "localVerification" if enabled and fails else "buildPublish"
+                        failed_stage = ("localVerification" if enabled and fails else
+                                        "prepareSources" if preparation_fails else "buildPublish")
                         self.assertEqual(timings[failed_stage]["status"], "failed")
                         self.assertGreaterEqual(timings[failed_stage]["elapsedSeconds"], 0)
                         if not enabled:

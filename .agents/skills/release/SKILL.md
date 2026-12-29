@@ -86,9 +86,13 @@ TARGET_ARCH=amd64 make seed-build-deps
 Skill config: see `references/config.build-publish.example.yaml`
 (`mode: online` + `online_image_pull` / `mode: offline` + `offline_image_pull`).
 
-The devhost runner transfers committed Git checkouts to the build host over
-SSH. The platform and standalone UI are selected by the signed source pins.
-Packaging uses the synchronized sources in both build modes.
+The devhost runner prepares committed Git checkouts before transferring them
+to the build host over SSH. It synchronizes the UI contract with the committed
+platform, advances both signed source pins and commits/pushes the selected
+branches by default. Set `release.update_source_pins: false` for a replay of the
+already committed signed inputs. Zonapp publishing and the mini-app lock
+remain in their separate workflow. Packaging uses the synchronized sources
+in both build modes.
 
 See [docs/offline-build-deps.md](../../../docs/offline-build-deps.md).
 
@@ -129,8 +133,7 @@ receipt. A configured mismatched version fails before build/publish.
 For offline app-stack builds, the devhost mirrors missing locked Zonapp
 assets first; the build host continues to use only the offline sources.
 
-For a bounded agent-assisted loop that also commits and pushes the four
-repositories and can seed offline dependencies, use the separate
+For a bounded agent-assisted loop that can seed offline dependencies, use the separate
 `appliance-release-loop` skill and its tracked wrapper:
 
 ```bash

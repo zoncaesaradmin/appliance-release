@@ -32,6 +32,8 @@ Use this index to find the one canonical document for your task.
 
 ## Specialized / Internal
 
+- Three-node production deployment, PostgreSQL HA and LAN qualification plan:
+  [internal/three-node-production-ha-plan.md](internal/three-node-production-ha-plan.md)
 - PostgreSQL control-plane migration and deployment-profile implementation:
   [internal/postgresql-deployment-profile-plan.md](internal/postgresql-deployment-profile-plan.md)
 - Configuration archive, PostgreSQL recovery, and install bootstrap plan:

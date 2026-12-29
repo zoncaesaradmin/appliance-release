@@ -2,8 +2,7 @@
 # Run the complete repository commit -> build/publish -> install loop.
 #
 # This is an orchestration wrapper.  The product release path remains
-# run-release-from-devhost.sh; this script only adds repeatable commit,
-# automatic dependency seeding and retry handling around it.
+# run-release-from-devhost.sh; this script adds automatic dependency seeding and retry handling around it.
 set -Eeuo pipefail
 set +H
 
@@ -21,14 +20,13 @@ usage: run-release-loop.sh \
   [--force-application-refresh | --clean-reinstall-preserve-data | --clean-reinstall-discard-data]
 
 Run the configured workflow on the current devhost:
-  1. commit and push appliance-code, appliance-ctl, appliance-ui and appliance-release
+  1. run run-release-from-devhost.sh (prepare sources, build/publish/install/verify)
   2. repair known deterministic packaging failures or seed dependencies
-  3. run run-release-from-devhost.sh (build/publish/install/verify)
-  4. retry the release after verified recovery
+  3. retry the release after verified recovery
 
 Set ZON_WS to the absolute workstation directory containing the four repositories.
 The three paths are the existing role configs. The wrapper derives the commit
-helper, commit message, build host, remote checkout path,
+preparation, build host, remote checkout path,
 architecture, and dependency seed command itself. In offline mode, a failed
 build that looks like a missing build input automatically seeds dependencies on
 the build host before retrying. A known archive-release-input
@@ -86,12 +84,6 @@ run_logged() {
   return "$status"
 }
 
-run_commit() {
-  local log_path=$1
-  run_logged "$log_path" env TARGET_ARCH="$TARGET_ARCH" bash "$COMMIT_SCRIPT" \
-    "$REPO_ROOT" "$RELEASE_BRANCH" "$COMMIT_MESSAGE" "$UPDATE_UI_PIN"
-}
-
 run_release() {
   local log_path=$1
   local args=(
@@ -111,9 +103,9 @@ run_release() {
   if bool_true "$CLEAN_REINSTALL_DISCARD_DATA"; then
     args+=(--clean-reinstall-discard-data)
   fi
-  # Keep the complete release run outside all four repositories. The commit
-  # helper runs `make clean` in every checkout before each retry, and those
-  # clean targets intentionally remove repository-local .run directories.
+  # Keep the complete release run outside all four repositories. The source
+  # preparation helper runs `make clean` in the product checkouts before
+  # each fresh build.
   local attempt_run_dir="${RUN_DIR}/attempt-${ATTEMPT}/release-run"
   local verified_local_run_dir=""
   if bool_true "$VERIFY_LOCAL"; then
@@ -248,15 +240,6 @@ code_repo_dir="$(zon_workspace_repo appliance-code)"
 zon_workspace_repo appliance-ctl >/dev/null
 zon_workspace_repo appliance-ui >/dev/null
 
-COMMIT_SCRIPT="$SCRIPT_DIR/commit-release-repositories.sh"
-RELEASE_BRANCH="$(config_get_optional "$BUILD_PUBLISH_CONFIG" release_workspace.remote_repo_ref || true)"
-RELEASE_BRANCH="${RELEASE_BRANCH:-main}"
-UPDATE_UI_PIN=false
-if [[ -n "$(config_get_optional "$BUILD_PUBLISH_CONFIG" release.update_ui_pin || true)" ]]; then
-  UPDATE_UI_PIN="$(config_require_bool "$BUILD_PUBLISH_CONFIG" release.update_ui_pin)"
-fi
-
-COMMIT_MESSAGE="chore: automated appliance release"
 RELEASE_RUNNER="$RELEASE_ROOT/.agents/skills/release/scripts/run-release-from-devhost.sh"
 [[ -f "$RELEASE_RUNNER" ]] || die "release runner not found: $RELEASE_RUNNER"
 REPAIR_SCRIPT="$RELEASE_ROOT/.agents/skills/release/scripts/repair-release-failure.sh"
@@ -280,7 +263,7 @@ RUN_ROOT="$HOME/.run/appliance-release-loop"
 [[ -d "$RELEASE_ROOT" ]] || die "release_root does not exist: $RELEASE_ROOT"
 case "$RUN_ROOT/" in
   "$RELEASE_ROOT/.run/"*)
-    die "run_root must not be under release_root/.run because the release commit helper cleans that directory"
+    die "run_root must not be under release_root/.run because release cleanup may remove that directory"
     ;;
 esac
 RUN_ID=$(date -u +%Y%m%dT%H%M%SZ)
@@ -321,13 +304,7 @@ for ((ATTEMPT=1; ATTEMPT<=MAX_ATTEMPTS; ATTEMPT++)); do
       die "local verification failed before commit/push; inspect $ATTEMPT_DIR/logs/local-verification.log"
     fi
   fi
-  log "attempt $ATTEMPT/$MAX_ATTEMPTS: commit and push"
-  if ! run_commit "$ATTEMPT_DIR/commit.log"; then
-    echo "attempt=$ATTEMPT stage=commit status=failed" >"$ATTEMPT_DIR/status"
-    die "commit/push failed; see $ATTEMPT_DIR/commit.log"
-  fi
-
-  log "attempt $ATTEMPT: build, publish, install, verify"
+  log "attempt $ATTEMPT/$MAX_ATTEMPTS: prepare sources, build, publish, install, verify"
   RELEASE_LOG="$ATTEMPT_DIR/release.log"
   if run_release "$RELEASE_LOG"; then
     echo "attempt=$ATTEMPT stage=release status=success" >"$ATTEMPT_DIR/status"
@@ -337,6 +314,10 @@ for ((ATTEMPT=1; ATTEMPT<=MAX_ATTEMPTS; ATTEMPT++)); do
 
   echo "attempt=$ATTEMPT stage=release status=failed" >"$ATTEMPT_DIR/status"
   log "attempt $ATTEMPT failed; release log=$RELEASE_LOG"
+  if grep -Fq '── prepareSources' "$RELEASE_LOG" && ! grep -Fq '── buildPublish' "$RELEASE_LOG"; then
+    echo "attempt=$ATTEMPT stage=prepareSources status=failed" >"$ATTEMPT_DIR/status"
+    die "source preparation failed; inspect $RELEASE_LOG"
+  fi
   # Installation has completed by this boundary. Repeating it cannot repair
   # a verification assertion and may repeat an explicitly destructive reset.
   if grep -Eq '── (targetVerify|clientVerify)' "$RELEASE_LOG"; then

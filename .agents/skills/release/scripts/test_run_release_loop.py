@@ -58,6 +58,7 @@ def run_case(failure_stage="dependency", verify_local=False, target_arch="amd64"
             runner,
             "#!/usr/bin/env bash\n"
             "set -eu\n"
+            'TARGET_ARCH="$FIXTURE_TARGET_ARCH" bash "$(dirname "$0")/commit-release-repositories.sh" "$ZON_WS" main "Automated release" true\n'
             "n=0; [[ -f \"$RELEASE_COUNT\" ]] && n=$(cat \"$RELEASE_COUNT\")\n"
             "n=$((n + 1)); printf '%s' \"$n\" > \"$RELEASE_COUNT\"\n"
             "printf '%s\\n' \"$*\" >> \"$RUNNER_ARGS\"\n"
@@ -67,6 +68,9 @@ def run_case(failure_stage="dependency", verify_local=False, target_arch="amd64"
         if failure_stage != "dependency":
             write_executable(runner, '''#!/usr/bin/env bash
 set -eu
+if [[ -z "${RELEASE_REUSE_BUILD_RUN_DIR:-}" ]]; then
+    TARGET_ARCH="$FIXTURE_TARGET_ARCH" bash "$(dirname "$0")/commit-release-repositories.sh" "$ZON_WS" main "Automated release" true
+fi
 n=0; [[ -f "$RELEASE_COUNT" ]] && n=$(cat "$RELEASE_COUNT")
 n=$((n + 1)); printf '%s' "$n" > "$RELEASE_COUNT"
 printf '%s\\n' "$*" >> "$RUNNER_ARGS"
@@ -128,6 +132,7 @@ echo release-success
             "HOME": str(home),
             "ZON_WS": str(repos),
             "FIXTURE_BUILD_ROOT": str(root / "remote-build"),
+            "FIXTURE_TARGET_ARCH": target_arch,
             "PATH": f"{fake_bin}:{os.environ['PATH']}",
             "FAILURE_STAGE": failure_stage,
             "SUITE_CALLS": str(state / "suite.calls"),
@@ -161,7 +166,7 @@ echo release-success
         )
         assert all(("--verify-local" in line) == verify_local for line in runner_args.read_text().splitlines())
         commits = commit_log.read_text(encoding="utf-8").splitlines()
-        assert len(commits) == int(attempts)
+        assert len(commits) == (1 if failure_stage == "install" else int(attempts))
         assert all(line.startswith(f"{target_arch} ") for line in commits), commits
         suite_calls = state / "suite.calls"
         assert (len(suite_calls.read_text().splitlines()) if suite_calls.exists() else 0) == (int(attempts) if verify_local else 0)
@@ -219,15 +224,43 @@ def test_four_repo_commits_and_pinned_source_transfer() -> None:
                 contract = repo / "docs/openapi/public/api-contract-v1.json"
                 contract.parent.mkdir(parents=True)
                 contract.write_text("{}\n")
+                (repo / "docs/openapi/control-plane-v1.yaml").write_text("openapi: 3.0.3\n")
+                (repo / "docs/openapi/provider-settings-schema.generated.mjs").write_text("export default {}\n")
+                catalog = repo / "docs/openapi/public/api-contracts/v1"
+                catalog.mkdir(parents=True)
+                (catalog / "operator.json").write_text("{}\n")
             elif name == "appliance-ui":
                 (repo / "openapi").mkdir()
                 (repo / "openapi/PLATFORM_REVISION").write_text(platform + "\n")
                 (repo / "public").mkdir()
                 (repo / "public/api-contract-v1.json").write_text("{}\n")
+                (repo / "openapi/control-plane-v1.yaml").write_text("openapi: 3.0.3\n")
+                catalog = repo / "public/api-contracts/v1"
+                catalog.mkdir(parents=True)
+                (catalog / "operator.json").write_text("{}\n")
+                schema = repo / "src/workspaces/provider/api"
+                schema.mkdir(parents=True)
+                (schema / "provider-settings-schema.generated.mjs").write_text("export default {}\n")
+                (repo / "scripts").mkdir()
+                (repo / "scripts/import-platform-contract.sh").write_text("""#!/bin/bash
+set -eu
+git -C "$1" show "$2:docs/openapi/control-plane-v1.yaml" > openapi/control-plane-v1.yaml
+git -C "$1" show "$2:docs/openapi/public/api-contract-v1.json" > public/api-contract-v1.json
+git -C "$1" show "$2:docs/openapi/public/api-contracts/v1/operator.json" > public/api-contracts/v1/operator.json
+git -C "$1" show "$2:docs/openapi/provider-settings-schema.generated.mjs" > src/workspaces/provider/api/provider-settings-schema.generated.mjs
+printf '%s\\n' "$2" > openapi/PLATFORM_REVISION
+""")
+                (repo / ".gitignore").write_text("node_modules/\n")
+                binary = repo / "node_modules/.bin/openapi-typescript"
+                binary.parent.mkdir(parents=True)
+                write_executable(binary, "#!/bin/bash\nexit 0\n")
             elif name == "appliance-release":
                 (repo / "configs").mkdir()
                 (repo / "configs/signed-sources.env").write_text(
                     f"PLATFORM_GIT_REVISION={platform}\nUI_GIT_REVISION={original_ui}\n")
+                (repo / "configs/zonapps.lock.json").write_text('{"fixture":true}\n')
+                (repo / ".gitignore").write_text(".run/\n")
+                (repo / "Makefile").write_text("clean:\n\trm -rf .run\n")
             git(repo, "add", "-A")
             git(repo, "commit", "-m", "Initial")
             git(repo, "push", "origin", "main")
@@ -269,7 +302,17 @@ def test_four_repo_commits_and_pinned_source_transfer() -> None:
         git(ui, "merge", "--ff-only", "origin/main")
 
         original_pins = git(release, "show", "HEAD:configs/signed-sources.env")
-        result = subprocess.run(cmd, capture_output=True, text=True)
+        unignored_run = release / "custom-report"
+        unignored_run.mkdir()
+        (unignored_run / "log.txt").write_text("fixture evidence\n")
+        denied = subprocess.run(cmd, capture_output=True, text=True, env={
+            **os.environ, "RELEASE_SOURCE_RUN_DIR": str(unignored_run)
+        })
+        assert denied.returncode != 0 and "Git-ignored" in denied.stderr, denied.stdout + denied.stderr
+        assert git(release, "show", "HEAD:configs/signed-sources.env") == original_pins
+        shutil.rmtree(unignored_run)
+        # Explicit hold preserves the original signed pair.
+        result = subprocess.run(cmd + ["false"], capture_output=True, text=True)
         assert result.returncode == 0, result.stdout + result.stderr
         for name in names:
             repo = workspace / name
@@ -278,12 +321,42 @@ def test_four_repo_commits_and_pinned_source_transfer() -> None:
         ui_commit = git(ui, "rev-parse", "HEAD")
         assert git(release, "show", "HEAD:configs/signed-sources.env") == original_pins
 
-        result = subprocess.run(cmd + ["true"], capture_output=True, text=True)
+        active_report = release / ".run/current"
+        active_report.mkdir(parents=True)
+        evidence = active_report / "log.txt"
+        evidence.write_text("keep report\n")
+        result = subprocess.run(cmd, capture_output=True, text=True, env={
+            **os.environ, "RELEASE_SOURCE_RUN_DIR": str(active_report),
+        })
         assert result.returncode == 0, result.stdout + result.stderr
+        assert evidence.read_text() == "keep report\n"
+        assert "importing UI contract" not in result.stdout
+        platform = git(workspace / "appliance-code", "rev-parse", "HEAD")
+        ui_commit = git(ui, "rev-parse", "HEAD")
+        assert git(ui, "show", "HEAD:openapi/PLATFORM_REVISION") == platform
         assert git(release, "show", "HEAD:configs/signed-sources.env") == (
             f"PLATFORM_GIT_REVISION={platform}\nUI_GIT_REVISION={ui_commit}")
         assert git(root / "appliance-release.git", "rev-parse", "main") == git(release, "rev-parse", "HEAD")
         assert git(root / "appliance-ui.git", "rev-parse", "main") == ui_commit
+
+        # A changed generated API is imported from the actual committed platform
+        # and the resulting UI commit is used in the release pin.
+        code = workspace / "appliance-code"
+        (code / "docs/openapi/public/api-contract-v1.json").write_text('{"changed":true}\n')
+        (code / "docs/openapi/public/api-contracts/v1/operator.json").write_text('{"changed":true}\n')
+        (ui / "tracked").write_text("reviewed UI improvement\n")
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "importing UI contract" in result.stdout
+        platform = git(code, "rev-parse", "HEAD")
+        ui_commit = git(ui, "rev-parse", "HEAD")
+        assert git(ui, "show", "HEAD:openapi/PLATFORM_REVISION") == platform
+        assert git(ui, "show", "HEAD:public/api-contract-v1.json") == '{"changed":true}'
+        assert git(ui, "show", "HEAD:public/api-contracts/v1/operator.json") == '{"changed":true}'
+        assert git(release, "show", "HEAD:configs/signed-sources.env") == (
+            f"PLATFORM_GIT_REVISION={platform}\nUI_GIT_REVISION={ui_commit}")
+        assert git(release, "show", "HEAD:configs/zonapps.lock.json") == '{"fixture":true}'
+        assert git(ui, "show", "HEAD:tracked") == "reviewed UI improvement"
         for name in names:
             git(workspace / name, "remote", "set-url", "origin", str(root / "unavailable"))
         result = subprocess.run(cmd, capture_output=True, text=True)
@@ -302,7 +375,7 @@ def test_four_repo_commits_and_pinned_source_transfer() -> None:
         result = subprocess.run(cmd, env=env, capture_output=True, text=True)
         assert result.returncode == 0, result.stdout + result.stderr
         assert git(dest, "rev-parse", "HEAD") == ui_commit
-        assert (dest / "tracked").read_text() == "reviewed\n"
+        assert (dest / "tracked").read_text() == "reviewed UI improvement\n"
         assert not (dest / "untracked").exists()
         assert not git(dest, "remote")
         assert git(dest, "rev-parse", "--is-shallow-repository") == "true"

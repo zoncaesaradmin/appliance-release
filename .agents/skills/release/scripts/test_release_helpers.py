@@ -221,6 +221,8 @@ exit "$FAIL_STATUS"
             shutil.copy2(ROOT / "scripts/lib/zon-workspace.sh", library)
             (root / "appliance-code").mkdir()
             (root / "appliance-ctl").mkdir()
+            (root / "appliance-ui").mkdir()
+            (scripts / "commit-release-repositories.sh").write_text('#!/bin/bash\necho prepare >> "$EVENTS"\n')
             for name in ("run-release-from-devhost.sh", "common.sh", "config_query.py",
                          "release-reporting.sh", "release_stage.py", "summarize-release-run.py"):
                 shutil.copy2(SCRIPTS / name, scripts / name)
@@ -280,7 +282,7 @@ echo '{"status":"passed"}' > "$FIXTURE_RUN/metadata/installed-api.json"
                                     capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual((root / "events").read_text().splitlines(),
-                             ["build", "install", "install", "targetVerify", "clientVerify", "cleanup"])
+                             ["prepare", "build", "install", "install", "targetVerify", "clientVerify", "cleanup"])
             report = json.loads((run / "metadata/release-report.json").read_text())
             self.assertEqual(report["overallStatus"], "passed")
             timings = {stage["name"]: stage for stage in report["stageTimings"]}

@@ -13,14 +13,16 @@ the Hermes host, or another machine with the four repositories and SSH access.
 
 The script does not replace the product release path. It calls
 `run-release-from-devhost.sh` with the three existing role configs, and only
-adds the surrounding commit/push, automatic offline dependency seeding, and
-bounded retry behavior.
+adds automatic offline dependency seeding and bounded retry behavior.
 
-The tracked commit helper commits pending changes in the four checkouts and
-pushes each selected branch to its configured `origin`, including the
-checked-out `appliance-ui` branch. The build runner transfers the signed source
-pins over SSH. Set `release.update_ui_pin` to `true` to include the committed
-UI checkout after checking its contract against the pinned platform.
+The shared devhost runner prepares the four source checkouts before a fresh
+build. It commits platform changes, imports the matching UI contract if
+needed, commits UI changes, advances both signed source pins and pushes the
+selected branches. Both entrypoints use that same preparation. A build with
+`release.update_source_pins: false` replays the committed source pins. The
+legacy `release.update_ui_pin` setting is accepted when the new setting is
+absent. Zonapp publication and the mini-app lock use the existing separate
+workflow.
 
 ## Run it
 
@@ -42,7 +44,7 @@ and target host remain the `build_host` and `target_host` values in the
 existing devhost config, so they may be entirely different machines from the
 caller.
 
-The wrapper derives the repository root, commit helper, commit message, build
+The wrapper derives the repository root, build
 host, remote checkout path, target architecture, and retry policy itself.
 Local tests and coverage are off by default. Append `--verify-local` to run the
 full product suite once per attempt before commit/push or any other remote work,
@@ -73,8 +75,7 @@ cannot cause another reset/reinstall or dependency seed automatically.
 
 The loop stores its attempt directories under
 `$HOME/.run/appliance-release-loop/<run-id>`, outside all four repositories.
-This also keeps the collected signed bundle available when the commit helper
-runs each repository's `make clean` before a retry.
+This also keeps the collected signed bundle available when preparation cleans the product checkouts before a fresh build.
 
 Retries are bounded by three attempts in the tracked wrapper. A repair hook
 must not push. The tracked `commit-release-repositories.sh` helper handles

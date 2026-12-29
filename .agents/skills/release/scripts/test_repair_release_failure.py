@@ -87,6 +87,7 @@ def test_loop_repairs_before_retry() -> None:
             runner,
             "#!/usr/bin/env bash\n"
             "set -eu\n"
+            'bash "$(dirname "$0")/commit-release-repositories.sh" "$ZON_WS" main "Automated release" true\n'
             "n=0; [[ -f \"$RELEASE_COUNT\" ]] && n=$(cat \"$RELEASE_COUNT\")\n"
             "n=$((n + 1)); printf '%s' \"$n\" > \"$RELEASE_COUNT\"\n"
             "if [[ \"$n\" == 1 ]]; then echo 'archive-release-input: unknown argument:  ' >&2; exit 7; fi\n"

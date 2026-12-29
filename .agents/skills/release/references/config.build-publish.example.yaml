@@ -101,9 +101,10 @@ release:
   # release-signing.pub from an absolute build-host directory outside the work root.
   # Requires supported_upgrade_sources above.
   # signing_key_dir: /home/zonsys/disposable-signing
-  # Release loop only. Commit the UI checkout and advance its signed pin after
-  # checking its OpenAPI contract against the pinned platform.
-  # update_ui_pin: true
+  # Both devhost entrypoints commit/push the reviewed checkouts, synchronize
+  # the UI contract and advance both signed source pins by default.
+  # Set false to replay an already committed signed source pair.
+  # update_source_pins: true
   publish_latest_alias: false
 
 # ============================================================================

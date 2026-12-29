@@ -36,7 +36,7 @@ Export on this Mac as needed:
   APPLIANCE_FIRST_ADMIN_PASSWORD optional installed administrator checks; required for admin bootstrap
   APPLIANCE_FIRST_OPERATOR_PASSWORD optional operator checks; required for operator bootstrap
 
-  --build-publish-config  → run build/publish
+  --build-publish-config  → prepare platform/UI source pins, commit/push, then build/publish
   --install-config        → public install, optional bootstrap, then
                             targetVerify, clientVerify, report, then clean
                             build-host .run / workspace intermediates.
@@ -80,9 +80,8 @@ run_release_from_devhost() {
 DEVHOST_CONFIG=""
 BUILD_PUBLISH_CONFIG=""
 INSTALL_CONFIG=""
-# Internal orchestration override.  The release loop keeps its run artifacts
-# outside the repositories because the release commit helper runs `make
-# clean` in each checkout between attempts.
+# Internal orchestration override. The release loop keeps its run artifacts
+# outside the repositories for retry and build reuse.
 RELEASE_RUN_DIR="${RELEASE_RUN_DIR:-}"
 REUSE_BUILD_RUN_DIR="${RELEASE_REUSE_BUILD_RUN_DIR:-}"
 FORCE_APPLICATION_REFRESH="false"
@@ -246,6 +245,25 @@ if bool_true "${FORCE_APPLICATION_REFRESH}"; then
 fi
 
 if [[ -n "${BUILD_PUBLISH_CONFIG}" && -z "${REUSE_BUILD_RUN_DIR}" ]]; then
+  release_branch="$(config_get_optional "${BUILD_PUBLISH_CONFIG}" release_workspace.remote_repo_ref || true)"
+  release_branch="${release_branch:-main}"
+  update_source_pins=true
+  if [[ -n "$(config_get_optional "${BUILD_PUBLISH_CONFIG}" release.update_source_pins || true)" ]]; then
+    update_source_pins="$(config_require_bool "${BUILD_PUBLISH_CONFIG}" release.update_source_pins)"
+  elif [[ -n "$(config_get_optional "${BUILD_PUBLISH_CONFIG}" release.update_ui_pin || true)" ]]; then
+    update_source_pins="$(config_require_bool "${BUILD_PUBLISH_CONFIG}" release.update_ui_pin)"
+  fi
+  if bool_true "${update_source_pins}"; then
+    release_stage_begin prepareSources 'commit reviewed source changes and synchronize platform/UI pins'
+    log "── prepareSources"
+    RELEASE_SOURCE_RUN_DIR="${RUN_DIR}" TARGET_ARCH="$(resolve_target_arch_from_config "${BUILD_PUBLISH_CONFIG}")" \
+      bash "${SCRIPT_DIR}/commit-release-repositories.sh" "$(zon_workspace_root)" \
+        "${release_branch}" "chore: automated appliance release" true \
+        2>&1 | tee "${RUN_DIR}/logs/prepare-sources.log"
+    release_stage_finish 0
+  else
+    release_stage_skip prepareSources 'explicit pinned release replay; existing committed source pins'
+  fi
   release_stage_begin buildPublish 'fresh build/publish; existing source policy and caches unchanged'
   log "── buildPublish"
   build_publish_args=( \
@@ -258,6 +276,7 @@ if [[ -n "${BUILD_PUBLISH_CONFIG}" && -z "${REUSE_BUILD_RUN_DIR}" ]]; then
   fi
   bash "${SCRIPT_DIR}/run-build-and-publish-on-build-host.sh" "${build_publish_args[@]}"
 elif [[ -n "${REUSE_BUILD_RUN_DIR}" ]]; then
+  release_stage_skip prepareSources 'install retry reuses previously verified signed bundle and source pins'
   release_stage_skip buildPublish 'install retry reuses previously verified signed bundle; no rebuild'
   log "── buildPublish: skipped (reusing existing build/publish artifacts)"
 fi

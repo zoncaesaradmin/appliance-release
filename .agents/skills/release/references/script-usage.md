@@ -451,8 +451,11 @@ repo-local skill path: `.agents/skills/release/scripts`.
 
 ## 7. Live Release Local Repo Preflight
 
-`run-build-and-publish-on-build-host.sh` (and thus `run-release-from-devhost.sh`)
-uses `ZON_WS` to locate the four checkouts. It transfers the committed release
+Both devhost entrypoints prepare the four checkouts: commit changes, synchronize
+the UI contract, advance both signed pins and push the selected branches.
+`release.update_source_pins: false` uses the existing committed source pair.
+
+`run-build-and-publish-on-build-host.sh` uses `ZON_WS` to locate the four checkouts. It transfers the committed release
 and installer checkouts and the pinned platform and UI revisions over SSH.
 The build host receives shallow Git checkouts with the exact selected commits.
 The preflight rejects uncommitted build-affecting changes in the release and
@@ -463,6 +466,7 @@ does not block. To force-continue with build-affecting dirty files (knowing the
 remote will still ignore them):
 
 ```bash
+# Use release.update_source_pins: false for a pinned replay.
 APPLIANCE_RELEASE_ALLOW_DIRTY=1 \
   .agents/skills/release/scripts/run-release-from-devhost.sh \
   --config /abs/path/to/devhost.yaml \
