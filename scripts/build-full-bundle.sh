@@ -2678,9 +2678,18 @@ if ! bool_true "${FREEZE_THIRD_PARTY_ONLY}"; then
   if [[ -n "${ZON_UI_CANDIDATE_ARCHIVE:-}" ]]; then
     UI_PACKAGE_LINES='cp -- /workspace/.run/appliance-ui-candidate.tar "${UI_IMAGE_OUT}"'
   else
+    # Online base pulls always verify TLS. Offline bases use the configured
+    # LAN registry policy, including a cold nested Buildah image cache.
+    UI_BUILD_TLS_VERIFY=true
+    if offline_build_enabled; then
+      case "$(printf '%s' "${DEV_REGISTRY_TLS_VERIFY:-true}" | tr '[:upper:]' '[:lower:]')" in
+        0|false|no|off) UI_BUILD_TLS_VERIFY=false ;;
+      esac
+    fi
     UI_PACKAGE_LINES=$(cat <<UI_EOF
 UI_BUILD_TIME="\$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 make -C /workspace/.run/standalone-ui image CONTAINER_RUNTIME=buildah \\
+  UI_BUILD_TLS_VERIFY=$(shell_quote "${UI_BUILD_TLS_VERIFY}") \\
   TARGET_ARCH="\${TARGET_ARCH}" BUILDPLATFORM=linux/$(shell_quote "${HOST_ARCH}") \\
   UI_IMAGE="localhost/appliance-ui:\${CODE_VERSION}" VERSION="\${CODE_VERSION}" \\
   COMMIT=$(shell_quote "${UI_GIT_REVISION}") BUILD_TIME="\${UI_BUILD_TIME}" \\
