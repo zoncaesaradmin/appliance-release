@@ -1,17 +1,23 @@
-# Three-node production deployment and PostgreSQL HA
+# Production multi-node deployment and PostgreSQL HA
 
 Status: repository assessment and proposed implementation sequence. The existing
-one-/three-server installer is implemented; this plan does not claim that
-PostgreSQL or the full application is already highly available. It extends
-[the embedded-etcd transition plan](../three-server-etcd-transition-plan.md)
+one-/three-server installer is implemented. The initial qualification target
+is three nodes; the future deployment contract is inventory-driven, including
+five-node deployments. PostgreSQL and application HA remain to be qualified.
+This extends [the embedded-etcd transition plan](../three-server-etcd-transition-plan.md)
 and [the PostgreSQL deployment-profile plan](postgresql-deployment-profile-plan.md).
+For the next topology contract, the inventory-driven design below supersedes
+the earlier fixed one-/three-server design; existing signed v1 releases retain
+their original contract.
 
 ## 1. Intended deployment contract
 
 Use the same signed, architecture-specific product release, application charts,
 capability metadata and `zonctl` install lifecycle for one-node appliances,
-three-node LAN installations, and three-AZ AWS installations. Select independent
-infrastructure settings at installation time. Publishing a complete set of packs
+multi-node LAN installations, and multi-AZ AWS installations. Select independent
+infrastructure settings at installation time. The first AWS qualification uses
+three nodes across three AZs. Five-node deployments use the same architecture
+and workflow after their topology is qualified. Publishing a complete set of packs
 must remain possible irrespective of the target topology.
 
 The first production target is `application-core`, including auth, identity,
@@ -40,6 +46,49 @@ installer validates their availability before starting the services. External
 mode deploys no embedded PostgreSQL cluster or CNPG operator. Database provider,
 product capabilities, node count, and object store are independent selections.
 
+### Inventory-driven topology and availability policy
+
+The configured node list is the source of truth for desired K3s server count.
+Every listed host is an active schedulable K3s server and embedded-etcd member.
+The topology implementation must iterate the inventory for staging, enrollment,
+artifact preload, TLS SANs, membership checks, receipts, ingress endpoints,
+verification and coordinated lifecycle. Derive the etcd majority as
+`floor(serverCount/2) + 1`. The initial product qualification remains one and
+three nodes; include five-node fixtures and qualify five physical/virtual nodes
+before advertising production support for that size.
+
+| Inventory size | etcd voting majority | etcd member failures tolerated | CNPG instances / synchronous standbys for equivalent durability | Critical NATS stream copies for equivalent durability |
+| --- | --- | --- | --- | --- |
+| 1 | 1 | 0 | Existing singleton / 0 | 1 |
+| 3 | 2 | 1 | 3 / 1 | 3 |
+| 5 | 3 | 2 | 5 / 2 | 5 |
+
+These are desired durability defaults where the corresponding mode is enabled,
+not automatic guarantees of product availability. Five K3s servers may run a
+three-instance database or RF=3 streams if selected policy only requires one
+failure to be tolerated. Independent workload replica counts allow resource
+sizing without changing topology. Enforce compatible placement and capacity;
+critical streams and their durable consumers need RF=5 to tolerate two broker
+losses. Add a signed, versioned topology policy declaring allowed odd server
+counts (or an equivalent qualified upper bound) and defaults based on count,
+with one shared validation rule. Keep `embedded-etcd-v1` one/three semantics and
+old receipts; an additive signed successor carries the generalized policy.
+Unqualified sizes remain rejected by release policy. Even counts can occur
+transiently during staged installation or deliberate membership change, but
+are unsuitable as the completed all-voting HA topology. No separate installer
+for each cluster size is required.
+
+Keep desired and observed membership separate. A fresh five-host inventory is
+a different operation from expanding a running three-host cluster. Existing
+inventory fingerprints, signed enrollment, node identities and TLS SANs must
+change only through an explicit, qualified membership-reconfiguration workflow
+that preserves quorum, checks each member after adding or removing it, and
+recovers from interrupted operations. Ordinary install reruns/refresh retain
+the existing desired inventory. See the [K3s HA topology requirements](https://docs.k3s.io/datastore/ha-embedded),
+[etcd membership reconfiguration](https://etcd.io/docs/v3.6/op-guide/runtime-configuration/),
+[CNPG failover quorum](https://cloudnative-pg.io/docs/1.31/failover/) and
+[JetStream stream replication](https://docs.nats.io/learn/clustering/replication-and-r3).
+
 ## 2. Current code and operational gaps
 
 Assessment of the local `appliance-release`, `appliance-ctl`, and `appliance-code`
@@ -47,8 +96,8 @@ checkouts, using the current tracked implementation as the source of truth.
 
 | Area | Present implementation and required change |
 | --- | --- |
-| Topology | `appliance-ctl/internal/clustertopology/inventory.go` accepts exactly one or three named IPv4 servers; `internal/install/three_server.go` matches signed enrollments to inventory fingerprints. `cluster-finalize` waits for all planned servers and deploys the product once. Extend inventory with explicit failure-domain and private-address information. Preserve old inventory parsing and enrollment identity. |
-| Release orchestration | `appliance-release/.agents/skills/release/scripts/common.sh` derives the inventory from `target_host.alias` and remote address discovery; `join-cluster-nodes-from-devhost.sh` stages peers and finalizes. Existing config supports EC2 SCP transport, public origins, direct TLS or Cloudflare, local OTP and Geo snapshot destinations. There is no unified runtime infrastructure provider selection. Retain these existing options. |
+| Topology | `appliance-ctl/internal/clustertopology/inventory.go` accepts exactly one or three named IPv4 servers; `internal/install/three_server.go` matches signed enrollments to inventory fingerprints. `cluster-finalize` waits for the planned servers and deploys the product once, but `cmd/zonctl/cluster_stage_commands.go` uses `len(endpoints) == 3` to report HA. `internal/cluster/three_server.go` already validates the planned count and iterates endpoints. Generalize the signed policy and evidence, extend inventory with failure-domain/private-address information, preserve old inventory and enrollment identity. |
+| Release orchestration | `appliance-release/.agents/skills/release/scripts/common.sh` derives the inventory from `target_host.alias` and remote address discovery; it rejects other counts, slices fixed peer indices and checks exactly one or three node/address pairs. `join-cluster-nodes-from-devhost.sh` checks exactly two peers, then loops over them; `verify-target.sh` gates on the fixed topology name. Replace these checks with inventory/policy-derived count and a generic peer loop. Existing config supports EC2 SCP transport, public origins, direct TLS or Cloudflare, local OTP and Geo snapshot destinations. There is no unified runtime infrastructure provider selection. Retain these existing options. |
 | Versions | `deps/platform-inputs/pins.env` and product bundle sample/CI configs pin `v1.30.4+k3s1`. A CNPG version with stable failover quorum needs a currently supported Kubernetes version. This is a substrate qualification dependency. |
 | PostgreSQL | `appliance-code/deploy/charts/appliance-control-plane/templates/postgres.yaml` renders one `platform-postgres` StatefulSet and a static `controlplane-database-data` hostPath PV on `/data/zon/controlplane-database`; the pinned `postgis/postgis:16-3.7` image runs as UID/GID 999. The chart builds DSNs with `sslmode=disable`. `appliance-ctl/internal/productconfig/values.go` sets `database.postgres.local.enabled=true` whenever the signed PostGIS image is present. Separate available artifact from selected implementation. |
 | Databases | Control plane, application identity and auth use the existing `controlplane-database-connection` contract; geodata, provider and offering use distinct credentials/databases. `files/postgres-geodata-bootstrap.sh` creates roles, sets access restrictions and installs PostGIS/pgcrypto. All four logical databases must migrate together. The Geo init container waits for both extensions before applying the schema. |
@@ -61,21 +110,108 @@ checkouts, using the current tracked implementation as the source of truth.
 
 ## 3. Compatibility gate before component selection
 
-CloudNativePG 1.28 introduced the stable `spec.postgresql.synchronous.failoverQuorum`
-API. Its release notes list Kubernetes 1.32–1.34 at introduction. The 1.30
-release notes list 1.34–1.36. Neither covers the current signed K3s 1.30 pin as
-an officially supported production pairing. Select a maintained compatible
-K3s/CNPG/Barman/CSI/chart version set and prove it against the repository's K3s
-configuration, bundled Traefik and image preload, supported Ubuntu versions,
-and both `amd64` and `arm64`. Do not pin a new release until that matrix is
-established. Treat this as an explicit release compatibility change, with a
-fresh-install regression and a separate rolling substrate upgrade gate for
-existing deployments. The current workload-upgrade flow cannot perform that
-K3s upgrade.
+### Read-only version research (29 December 2026)
 
-References: [CNPG 1.28 release notes](https://cloudnative-pg.io/docs/1.28/release_notes/v1.28/),
-[CNPG 1.30 release notes](https://cloudnative-pg.io/docs/1.30/release_notes/v1.30/),
-[CNPG supported releases](https://cloudnative-pg.io/documentation/current/supported_releases/).
+**Recommended first qualification candidate: K3s `v1.36.8+k3s1` + CloudNativePG
+`1.31.0`**, with CNPG `1.30.3` also compatible as a short-lived comparison
+candidate. Both releases support PostgreSQL major 16. This is a published
+compatibility and lifecycle assessment, not a tested appliance pairing.
+The current soaked K3s pin remains `v1.30.4+k3s1`.
+
+| K3s release | CNPG 1.30.3 (Kubernetes 1.34–1.36) | CNPG 1.31.0 (Kubernetes 1.35–1.37) | Existing Helm 3.21.1 (Kubernetes 1.33–1.36) | Upstream Kubernetes EOL | Decision |
+| --- | --- | --- | --- | --- | --- |
+| `v1.30.4+k3s1` | Outside support | Outside support | Outside current documented range | EOL | Retain soaked product baseline until candidate qualification |
+| `v1.35.12+k3s1` | Supported | Supported | Supported | 2027-02-28 | Short support runway |
+| `v1.36.8+k3s1` | Supported | Supported | Supported | 2027-06-28 | Recommended candidate |
+| `v1.37.4+k3s1` | Tested but outside support | Supported | Outside range | 2027-10-28 | Later candidate, also needs Helm compatibility change |
+
+K3s 1.36.8 is the latest non-RC patch of the 1.36 line as of the research date
+(released 16 December 2026; the minor line began 6 May 2026). K3s stable channel currently points to 1.37.4;
+1.36 provides a more mature minor line, avoids the further embedded-etcd 3.7
+transition, and supports the existing standalone Helm pin. There is no upstream
+CNPG guarantee for K3s specifically; CNPG states its official Kubernetes
+support is for standard Kubernetes. CNPG 1.30 support ends 10 March 2027;
+1.31 is expected to be supported until approximately June 2027 and improves
+quorum failover and switchover. Re-check patch levels and support windows
+before final version freeze. The current Barman Cloud plugin documentation
+(version 0.16.0) requires CNPG 1.30 or later and recommends cert-manager or
+explicit TLS certificate bundles; this is a candidate dependency, not a selected
+pin. Stable `spec.postgresql.synchronous.failoverQuorum` exists since CNPG 1.28;
+old CNPG versions supporting Kubernetes 1.30 are now out of support.
+
+Sources: [CNPG stable quorum API release notes](https://cloudnative-pg.io/docs/1.28/release_notes/v1.28/),
+[CNPG supported releases](https://cloudnative-pg.io/docs/1.31/supported_releases/),
+[CNPG 1.31.0 and 1.30.3 release announcement](https://cloudnative-pg.io/releases/cloudnative-pg-1-31.0-released/),
+[Helm v3 compatibility](https://helm.sh/docs/v3/topics/version_skew/),
+[Kubernetes release lifecycle](https://kubernetes.io/releases/),
+[K3s channel definitions](https://github.com/k3s-io/k3s/blob/main/channel.yaml),
+[Barman Cloud plugin compatibility](https://cloudnative-pg.io/plugin-barman-cloud/docs/installation/).
+
+### Packaged component changes to qualify
+
+K3s is a bundled platform upgrade. Keep the application stack and current
+single-instance PostgreSQL in the first candidate qualification so that
+substrate regressions can be diagnosed independently of CNPG.
+
+| Component | Soaked `v1.30.4+k3s1` | Candidate `v1.36.8+k3s1` | Product compatibility review |
+| --- | --- | --- | --- |
+| Kubernetes | 1.30.4 | 1.36.8 | API/CRD/RBAC, K3s flags, lifecycle and application clients, including inference-manager client-go 0.31.6 |
+| etcd | 3.5.13-k3s1 | 3.6.17-k3s1 | Membership, quorum, snapshots/restore, rolling upgrade |
+| containerd | 1.7.20-k3s1 | 2.3.8-k3s1.36 | OCI preload/import/tag, registry configuration and GPU runtime; `internal/nvidia/k3s.go` explicitly seeds config version 2 |
+| Traefik | 2.10.7 | 3.8.1 (chart 40.1.10) | Product IngressRoute/ForwardAuth middleware, TLS, entrypoint values, large transfers, webhook/public routes, registry routes and ServiceLB |
+| Flannel | 0.25.4 | 0.28.11 | Inter-node and cross-AZ networking and policy |
+| CoreDNS | 1.10.1 | 1.15.0 | Service DNS and offline name resolution |
+| Local path provisioner | 0.0.28 | 0.0.38 | Existing PVCs, volume affinity, ownership, provisioning, retained state |
+| Helm controller | 0.16.1 | 0.17.11 | Bundled chart reconciliation independently of `HELM_VERSION=v3.21.1` |
+
+The product routes already use `traefik.io/v1alpha1`. Re-render/check the
+installer's existing `HelmChartConfig` against chart 40 values. K3s 1.32
+introduced Traefik v3; chart 40 moved the Service type to `service.spec.type`.
+Containerd 2 prefers config version 3; the legacy version-2 template is supported
+as documented for 2.0, but runtime/NVIDIA integration needs qualification against
+2.3. These are review items, not confirmed regressions.
+Sources: [current K3s component versions](https://github.com/k3s-io/k3s/releases/tag/v1.30.4%2Bk3s1),
+[candidate K3s component versions](https://docs.k3s.io/release-notes/v1.36.X),
+[K3s Traefik upgrade caveats](https://docs.k3s.io/upgrades),
+[K3s networking services](https://docs.k3s.io/networking/networking-services),
+[K3s containerd configuration](https://docs.k3s.io/advanced#configuring-containerd).
+
+The candidate's public release metadata lists all required assets in the same
+layout used by `deps/platform-inputs/scripts/build.sh` and
+`scripts/build-full-bundle.sh`:
+
+| Architecture | Binary | Air-gap archive |
+| --- | --- | --- |
+| amd64 | `k3s` | `k3s-airgap-images-amd64.tar.zst` |
+| arm64 | `k3s-arm64` | `k3s-airgap-images-arm64.tar.zst` |
+
+Architecture-specific SHA-256 checksum files are published as well. See the
+[exact candidate release asset list](https://github.com/k3s-io/k3s/releases/expanded_assets/v1.36.8%2Bk3s1).
+No binaries or images were downloaded, imported or tested during this research.
+
+When qualification is authorized, use the existing release-candidate assembly
+path (`K3S_VERSION_OVERRIDE`), preserving the current default pin, and match
+candidate binary and air-gap archive from the same version/architecture in
+both online and LAN-seeded build modes. Verify upstream checksums, signed
+manifest and preload on every node. The permanent version change must update
+`deps/platform-inputs/pins.env`, `configs/product-bundle.ci.env`,
+`configs/product-bundle.sample.env`, release/config examples and dependent
+compatibility checks in the same change after evidence. Keep the existing
+Helm pin for candidate qualification, subject to verification.
+
+The K3s manual upgrade policy requires sequential intermediate minor upgrades.
+A fresh candidate install may start at 1.36.8. Existing clusters require a
+separate coordinated, signed lifecycle workflow through 1.31, 1.32, 1.33, 1.34,
+1.35 and 1.36, with exact intermediate patches and recovery steps qualified.
+Alternatively evaluate an explicit data-preserving export and fresh install
+migration. Existing `appliance-ctl/internal/upgrade/upgrade.go` rejects a K3s
+version change in the coordinated workload upgrade. Rollback across Kubernetes
+minor versions needs the prior-version etcd snapshot/token and restoration;
+replacing a binary alone cannot establish rollback. Keep normal one-node and
+three-node installations on the soaked pin until isolated candidate regression,
+soak, upgrade and restore acceptance. After acceptance publish one release pin
+for the supported appliance profiles. [K3s upgrade policy](https://docs.k3s.io/upgrades/manual),
+[K3s rollback](https://docs.k3s.io/upgrades/roll-back).
 
 Stay on PostgreSQL major 16 for the first HA implementation and qualify the
 required PostGIS and pgcrypto extension versions. The current upstream image
@@ -83,7 +219,11 @@ was selected for a Docker entrypoint/bootstrap contract. CNPG replaces the
 entrypoint with its instance manager and requires compatible PostgreSQL tools
 and image layout. Evaluate a CNPG-compatible PostGIS operand or a purpose-built
 product derivative, both architectures, explicit major version, UID/GID,
-locale, extension versions, probes and read-only root filesystem. Keep the
+locale, extension versions, probes and read-only root filesystem. The project
+maintains the `ghcr.io/cloudnative-pg/postgis` operand image family for supported
+PostgreSQL majors, including 16, as a candidate to review. Its exact PostGIS
+version, manifests and architecture digests must be checked before selection.
+[CNPG PostGIS operand source](https://github.com/cloudnative-pg/postgis-containers). Keep the
 existing local-singleton image contract unless selected compatibility evidence
 requires a change. [CNPG image requirements](https://cloudnative-pg.io/docs/devel/container_images/).
 
@@ -117,7 +257,7 @@ install:
   auth_service_otp_delivery_mode: local
   deployment:
     environment: lan
-    profile: three-node-ha-v1
+    profile: multi-node-ha-v1
     database:
       mode: embedded
       implementation: cloudnativepg
@@ -144,7 +284,7 @@ install:
   bundle_transport: devhost_scp
   deployment:
     environment: aws
-    profile: three-node-ha-v1
+    profile: multi-node-ha-v1
     database:
       mode: embedded
       implementation: cloudnativepg
@@ -167,11 +307,14 @@ Endpoint/credential/TLS fields for external PostgreSQL and external LAN object
 storage belong in this same install-time contract, with secret material passed
 by protected descriptor or target workload identity. Exact field names and
 allowed combinations must be finalized before adding the schema. The signed
-release declares selectable deployment profiles and their complete defaults and
-required artifacts; `zonctl` resolves and validates the selected configuration
-against them. Three-node HA derives three PostgreSQL instances, three broker
-members and three-copy critical streams from the signed profile; operators
-need not configure those correlated counts independently. A production
+release declares selectable deployment profiles, shared infrastructure and
+workload policies, and required artifacts; `zonctl` resolves and validates the
+selected configuration with canonical chart defaults for enabled workloads. Multi-node HA derives its default PostgreSQL instance and sync
+standby counts, broker membership and critical stream replication from the
+validated inventory and signed durability policy. The same profile can select
+three or five nodes. Qualified per-component overrides may specify a lower
+failure tolerance, which must be reflected in health evidence. Operators need
+not configure the correlated counts independently. A production
 installation in either environment must use event OTP and the qualified
 durability policy. LAN and AWS test installations may explicitly
 select local OTP. The environment describes infrastructure choices; the
@@ -179,15 +322,20 @@ qualification evidence determines readiness for production.
 
 Backwards compatibility and validation:
 
-- Continue accepting current `target_host.alias` as the one-/three-server
-  shorthand. Preserve its inventory numbering/fingerprint for existing receipts.
-  Structured nodes are necessary for explicit failure domains and private IPs.
-  Reject mixed forms, duplicate node names/addresses, two-node inventories,
-  and three-node HA with missing or repeated failure domains. In AWS verify
-  actual infrastructure labels against inventory and storage topology.
+- Continue accepting `target_host.alias` as shorthand for the validated
+  inventory. Preserve its existing one-/three-server fingerprints. Extract
+  all peers from the list; structured nodes supply explicit failure domains
+  and private IPs. A five-address LAN shorthand selects five planned servers
+  under a release policy that supports five; the same `multi-node-ha-v1`
+  profile applies. Use explicit or verified failure domains where required.
+  Reject mixed forms, duplicate node names/addresses, empty,
+  even-sized or unqualified inventories, and missing required failure domains.
+  In AWS verify actual labels against inventory/storage topology. Five nodes
+  across three AZs may use 2/2/1 placement; verify that a single lost AZ leaves
+  a voting majority and meets each selected stateful service policy.
 - Omitted deployment profile retains the existing local PostGIS selection for
-  both one- and three-server inventories. Reject `three-node-ha-v1` on one
-  server. Preserve existing installed values/schema for same-release reruns;
+  currently supported inventories. Reject `multi-node-ha-v1` on one server.
+  Preserve existing installed values/schema for same-release reruns;
   reject backend/topology/storage changes during ordinary refresh/upgrade until
   a migration workflow has passed its acceptance tests.
 - Persist selected/resolved deployment profile, non-secret values and
@@ -196,6 +344,252 @@ Backwards compatibility and validation:
 - Maintain profile capabilities and package selection independently. Target
   addresses, domains, zones, buckets, credentials and cloud infrastructure
   identifiers remain outside portable signed bundle contents.
+
+### Workload replica, resource and placement policy
+
+Cluster size defines the set of schedulable hosts. Individual workloads have
+independent availability, scaling and storage requirements. A three-node
+installation may run one replica of a background service, two replicas of a
+critical stateless API, and three PostgreSQL instances. A five-node installation
+can use the same application replica settings while increasing the capacity or
+failure tolerance of selected infrastructure. Two replicas in distinct failure
+domains can maintain one available copy after one node fails; three replicas
+on three distinct hosts can maintain one after two node failures, subject to
+service and dependency capacity. Zone availability claims require distinct or
+appropriately balanced failure domains as well.
+
+Use the proposed signed deployment policy within the existing install config,
+with a shared fallback for all appliance profiles. The appliance profile (`application-core`,
+`core`, `storage-landns`, etc.) resolves the enabled product capabilities,
+modules, charts and workloads. The deployment profile selects infrastructure
+implementations, durability and a shared placement/availability policy for the
+resolved workload set. The installer composes these two inputs. There is no
+matrix of deployment settings for every pairing of profiles.
+
+Resolve workload settings in this order:
+
+1. Start with the enabled workload's canonical Helm values. Ordinary
+   application Deployments default to one replica and existing resource,
+   storage and placement settings. Infrastructure controllers, host-bound
+   functions and DaemonSets retain their respective ownership models.
+2. If a multi-node HA deployment policy is selected, apply its shared HA
+   default (initially two replicas and qualified cross-node/zone spread) to
+   workloads explicitly qualified and opted into that policy by the product.
+   An absent opt-in inherits the chart defaults. Stateful infrastructure uses
+   its own provider and quorum policy as specified in the deployment profile.
+3. Apply only explicit, validated site overrides for enabled workloads. For
+   finer sizing, override replica count, resources or applicable placement
+   fields within the workload's supported contract.
+
+The opt-in is a workload-level product declaration made once when it is safe
+and useful to replicate that service; it applies to any appliance profile that
+includes the workload. Reuse the canonical chart and existing module/mini-app
+metadata where possible. Add only the metadata or chart setting needed to
+express an exception to the shared defaults. A new capability profile needs
+only its capability definition, and a newly added ordinary workload defaults
+to one replica automatically. The product can qualify a new workload for the
+HA default separately. A required workload that is still singleton or unsafe
+to relocate must be visible in availability evidence and prevents an
+unsupported end-to-end HA claim.
+
+Use `zonctl`'s existing values resolver and Helm lifecycle to apply the policy,
+with explicit validation of unknown IDs, disabled capabilities, replica bounds,
+resource requests/limits, placement and storage constraints. Keep the resolved
+values, profile and digest in installed receipts and verification evidence so
+subsequent refresh/upgrade consistently consumes the same settings. A day-two
+change uses this same validated configuration/reconciliation path and retains
+PVC identity. Capacity tiers can be introduced later when recurring measured
+sizing patterns justify them. The initial schema needs only the existing default
+behavior, a multi-node HA policy and optional workload overrides.
+
+An existing installation can continue to use just its appliance profile:
+
+```yaml
+install:
+  appliance_profile: storage-landns
+```
+
+Omitting `deployment` preserves the current operational defaults for the
+selected capabilities and a single-server installation continues as before.
+On a supported multi-server inventory, omission also preserves the current
+singleton infrastructure and application defaults.
+
+For the proposed multi-node HA profile, the installer resolves each enabled
+workload using the shared policy. A site-specific resource/scale adjustment can
+be added sparsely, for example after the UI service has been qualified:
+
+```yaml
+install:
+  appliance_profile: application-core
+  deployment:
+    profile: multi-node-ha-v1
+    workloads:
+      ui-server:
+        replicas: 3
+        resources:
+          requests: {cpu: 50m, memory: 64Mi}
+          limits: {cpu: 250m, memory: 128Mi}
+```
+
+The override map is optional. This example adjusts one workload; every other
+enabled service receives its chart default or shared HA default as applicable.
+The same deployment profile can be used with `core`, `training` or another
+appliance profile without generating a new settings file. All example fields
+remain proposed, subject to the signed schema and qualification.
+
+### Service-by-service rollout candidates
+
+The local chart currently hardcodes `replicas: 1` for most application
+Deployments. Several templates use `_helpers.tpl`'s `podNodeName` helper,
+which the installer feeds through `placement.nodeName`, and several use
+`Recreate` strategy. The top-level `replicaCount: 1` in chart values is not used
+by the control-plane Deployment. The existing `appliance-ctl/internal/helm/readiness.go`
+`WaitDeploymentAvailable` considers any positive available count sufficient.
+Generalize chart schema, values, rendering, and install/upgrade checks together.
+
+| Workload | Initial desired direction on an HA appliance | Prerequisites and constraints |
+| --- | --- | --- |
+| UI server | Two replicas | Verify session continuity, shared backend/keys, host log ownership on eligible nodes and rolling update. |
+| Auth and application identity | Two each | Shared database/keys, schema initialization serialized, request/OTP/session handling and pool recovery. Local OTP socket mode is a single-pod test workflow; qualify event delivery for production. |
+| Provider and offering services | Two each where required | Validate concurrent migrations, authorization, transactions, locks and business retries; prepare service log directories per eligible node. |
+| Geo data API | One while local/bootstrap contract exists; two after qualification | Current Geo init container applies schema and the Deployment mounts node-local logs and snapshots unless external snapshot storage is selected. Move shared snapshot state to the qualified provider; serialize schema initialization before multiple pods start. |
+| Control plane | One initially; two for HA-dependent routes | Current Deployment mounts an RWO data PVC, node-local metadata and logs. Audit all durable state, one-time bootstrap, scheduled/reconciliation work, login/session behavior and shared keys. Split singleton responsibilities from request-serving replicas where needed. |
+| Channel integration | One initially; qualify two for HA OTP/webhooks | `services/channel-integration/internal/otpdelivery/consumer.go` has process-local duplicate suppression and explicitly assumes one replica. Qualify durable idempotency and safe event processing before scaling. |
+| Automation runtime and job workers | One coordinator; independently sized worker capacity where supported | Existing automation runtime has local data/metadata and a Recreate Deployment. Qualify ownership, leader election or idempotency and independent workflow execution placement. |
+| Mini-apps | Per app, initially one | `mini-apps.yaml` renders one replica and a bootstrap-node local PV per app. Scale only apps with a compatible durable storage and concurrency contract. |
+| Host agent and LAN DNS | Per applicable node or qualified service endpoint | Current host-agent socket and DNS listener are host-specific. A host daemon or DaemonSet is appropriate for per-node work; a Deployment replica count represents shared service endpoints. Preserve local network management behavior. |
+| Artifact registry and embedded blob storage | One while backed by current local RWO storage | Select a qualified shared object/storage backend and service-specific HA design. External S3 removes the embedded blob workload. |
+| Inference and model serving | Per model/server capacity and hardware | Reuse the inference manager's existing CPU/memory/GPU scheduling and runtime catalog; model instances have their own configuration. |
+| Traefik and CoreDNS | Two or more distributed instances as qualified | Maintain service availability and node/LB target health; assess actual DNS/ingress traffic and maintenance requirements. |
+| CNPG and JetStream | Three for initial one-failure tolerance | Resolve replica/quorum durability independently from ordinary Deployments; five-instance/stream-copy policy separately qualified. |
+
+### Placement on heterogeneous servers
+
+The Kubernetes scheduler already compares each incoming Pod's CPU, memory and
+extended resource **requests** with each eligible node's allocatable resources
+and other assigned requests. Nodes may have different CPU, RAM, disk and GPU
+capacity. Use observed `status.allocatable` and storage topology; the node
+inventory need not specify nominal CPU/RAM or a fixed service-to-node map.
+
+- Ordinary relocatable workloads should be schedulable on any suitable node.
+  Use resource requests to express their needs. Resource limits bound runtime
+  usage (memory limit can cause OOM kills; CPU limit can cause throttling).
+  Initial resource requests should be measured and reserve enough headroom for
+  expected peaks. Scheduler feasibility is based on resource requests and
+  remaining allocatable capacity.
+- Require hostname anti-affinity or hard topology spread for critical replicas
+  that must survive a node outage, adding zone spread for AWS. Use preferred
+  spread for lower-criticality or burst workloads where flexible packing is
+  acceptable. The `spread` setting in the proposed config resolves into the
+  chart's qualified Kubernetes affinity or `topologySpreadConstraints`; hard
+  constraints can leave a pod Pending when only ineligible nodes have capacity.
+  Avoid tying a normal service to a particular server name.
+- Use node labels/selectors and required node affinity for real constraints
+  (GPU, attached storage, a particular host socket or network interface).
+  Use taints/tolerations only for deliberately reserved nodes. Keep local PV
+  node affinity, per-node directory ownership and host paths explicit. A local
+  PV remains bound to its storage node. Separate ordinary app scheduling from
+  storage/host placement. Prepare required service log directories on every
+  eligible node and verify safe concurrent logging during replicas/surge,
+  preserving the operator-facing service log interface. A singleton relocatable
+  workload can restart on another node, with an outage during detection and
+  startup; that is a different availability objective from an active replica.
+- For qualified replicated Deployments, configure rolling updates, sensible
+  readiness/startup probes, graceful shutdown and PDBs based on the service's
+  minimum available replicas. Example two-replica stateless service with
+  `minAvailable: 1`, and rollout `maxUnavailable: 0`, `maxSurge: 1` if the
+  third-pod request fits. PDBs protect voluntary evictions; failure tolerance
+  must still be proven with node/AZ loss. Use PriorityClasses only where they
+  help keep critical services schedulable under resource pressure.
+- Kubernetes will place new/replacement pods onto feasible hosts; ordinary
+  scheduling does not continuously move existing healthy pods to the currently
+  least-used machine. Start with fixed configured counts, profile-driven
+  resource sizing and evidence. Consider an opt-in bounded HPA for proven
+  stateless services only when resource/load measurements justify it; give
+  autoscaling a minimum that meets the selected availability objective and a
+  maximum that the surviving cluster can actually sustain. Do not apply
+  generic autoscaling to CNPG, JetStream quorum or single-writer workloads.
+
+References: [resource requests and limits](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/),
+[pod topology spread](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/),
+[pod disruptions and budgets](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/),
+[horizontal pod autoscaling](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale-walkthrough/).
+
+### Resource measurement and readiness evidence
+
+The existing chart declares the following requests/limits per main application
+container. These are configured defaults from `appliance-control-plane/values.yaml`.
+Observed consumption and production sizing require workload measurements.
+
+| Application workload | CPU request / limit | Memory request / limit |
+| --- | --- | --- |
+| Control plane | 250m / 1 | 256Mi / 512Mi |
+| UI | 50m / 250m | 64Mi / 128Mi |
+| Auth | 10m / 100m | 16Mi / 64Mi |
+| Identity | 25m / 250m | 32Mi / 128Mi |
+| Offering | 25m / 250m | 32Mi / 128Mi |
+| Provider | 25m / 250m | 32Mi / 128Mi |
+| Geo API | 50m / 500m | 64Mi / 256Mi |
+| Channel integration | 25m / 250m | 32Mi / 128Mi |
+| **Subtotal, one replica each** | **460m / 2.85** | **528Mi / 1472Mi** |
+
+The subtotal omits K3s/system services, CNPG, NATS, object storage, ingress,
+mini-apps, init containers, logs, other profile workloads, and runtime overhead.
+For example, the current blob-storage container and Geo schema init container
+have no explicit CPU/memory requests. Establish explicit measured requests for
+such components before relying on preflight capacity estimates. Re-size the
+CNPG operand and backup sidecars from representative database load, rather
+than transferring the existing single-PostGIS resource allocation mechanically.
+Account for the DB pool budget across every replica and rolling-surge pod;
+current max open connections include control-plane 12, identity 10, provider 8,
+offering 8 and Geo 8 per process.
+
+For future authorized LAN qualification, start with the existing K3s Metrics
+Server and Kubernetes scheduling/health evidence. The following are examples
+of read-only inspection commands for a running test cluster:
+
+```bash
+sudo kubectl get nodes -o wide
+sudo kubectl describe nodes
+sudo kubectl top nodes
+sudo kubectl top pods -A --containers
+sudo kubectl get pods -A -o wide
+sudo kubectl get deployments,statefulsets -A
+sudo kubectl get events -A --sort-by=.metadata.creationTimestamp
+```
+
+Collect a time series during idle, startup/migrations, representative normal
+and peak traffic, backup and a rolling update, then repeat after each possible
+node outage. Metrics Server gives short-term CPU/memory samples; retain history
+using a lightweight local collector or monitored load-test run. Include CPU
+usage/throttling, memory working set/high-water marks, OOM kills, restart and
+Pending reasons, disk I/O/capacity, DB connections and latency, NATS lag,
+application throughput/error rate and p95/p99 latency, and AWS CPU credits if
+applicable. Select requests/limits and replicas with measured headroom and
+capacity to sustain the chosen service objective. Distinguish temporary start,
+failover and steady-state resource use.
+
+Capacity evidence has to cover each individual node and every allowed failure
+scenario, especially loss of the largest node in a heterogeneous cluster.
+Calculate allocatable capacity of surviving eligible nodes minus system,
+DaemonSet and other workload requests, then verify actual per-pod scheduling
+fit (including affinity, PVC topology and rollout surge). Account for all
+containers, pod overhead and init-container peaks. A sum of cluster-wide RAM
+is insufficient when a pod exceeds the capacity of every eligible node.
+Require every declared critical service to retain its minimum useful capacity
+and verify expected recovery of desired replicas. Flag a lower replicated or
+pinned service as degraded/unavailable according to its measured objective.
+
+Extend existing `zonctl` status/verify and release evidence to report desired,
+updated, ready and available replicas, actual nodes/zones, requested CPU/RAM
+versus allocatable capacity and pending/constraint reasons for every enabled
+workload. Installation and upgrade gates should wait for the resolved intended
+replicas, readiness and placement, rather than a single available pod. A
+running cluster may report healthy, degraded or unavailable by workload while
+still retaining etcd quorum; product claims follow the minimum required
+service chain. Treat first-day profile selection and subsequent measured
+configuration revisions as part of the same operator workflow.
+[Resource metrics pipeline](https://kubernetes.io/docs/tasks/debug/debug-cluster/resource-metrics-pipeline/).
 
 ## 5. PostgreSQL first implementation
 
@@ -210,8 +604,8 @@ pod name. Use server-side TLS and a trusted CA for application DSNs; verify
 network policies for application clients, the operator, replication, backup
 and DNS. Do not carry over the local `sslmode=disable` default into HA.
 
-The target CNPG CR shape includes the following durability fields (verify the
-selected CRD/API at version freeze):
+For the initial three-node configuration, the target CNPG CR shape includes
+the following durability fields (verify the selected CRD/API at version freeze):
 
 ```yaml
 spec:
@@ -236,8 +630,13 @@ blindly; reconnect pools and use operation-specific idempotency/transaction
 retry behavior. [Replication](https://cloudnative-pg.io/docs/current/replication/),
 [failover quorum and partition examples](https://cloudnative-pg.io/docs/current/failover/).
 
-Spread replicas using hard anti-affinity across hostnames and require distinct
-zone labels in the three-node profile. Use independent PVCs with
+For the five-instance durability policy, resolve `instances: 5` and synchronous
+`number: 2` with the same `required` durability and failover quorum settings.
+Verify two-failure and 2/3 partition behavior before claiming that policy. All
+replicas require distinct hostnames; spread across available AZs using balanced
+zone placement (three nodes: 1/1/1; five across three AZs: 2/2/1) and confirm
+that losing an AZ leaves the required synchronous/failover quorum. Do not
+require five distinct AZs for five servers. Use independent PVCs with
 `WaitForFirstConsumer` binding. For LAN, qualify node-local persistent volume
 provisioning and stable node ownership/permissions (a local disk cannot move
 when the node is lost; CNPG rebuilds a replica on an eligible replacement).
@@ -261,17 +660,19 @@ Test recovery onto fresh hosts, not just dump creation.
 
 ## 6. Remaining production dependencies
 
-- **K3s and ingress:** retain the staged one-/three-server workflow. Add stable
+- **K3s and ingress:** generalize the current staged server workflow to the
+  signed inventory size. Add stable
   optional API DNS/L4 front end and TLS SAN while preserving direct-address
   checks. Replicate Traefik and configure independently healthy node targets;
   LAN can use an operator-provided front end or qualified LAN VIP, AWS a
   provisioned multi-AZ load balancer. Preserve product/audience hostnames and
   certificate behavior. Keep peer/API access on private authorized networks.
 - **NATS:** configure cluster route discovery/headless Service, peer ports and
-  policies, three persistent members across failure domains, and readiness
-  that verifies membership and JetStream health. Extend the messaging SDK
-  stream contract so all critical producers/consumers reconcile desired RF=3
-  and detect existing RF=1 streams. Prove migration without deleting messages.
+  policies, inventory/policy-derived persistent members across failure domains,
+  and readiness that verifies membership and JetStream health. Extend the
+  messaging SDK stream contract so all critical producers/consumers reconcile
+  the resolved desired replication factor (RF=3 initially, RF=5 for the
+  later two-failure policy) and detect mismatched streams. Prove migration without deleting messages.
   Move OTP/webhook deduplication to durable/shared handling before multi-replica
   operation; account for an externally accepted send with a lost local ACK.
 - **Object data:** external S3 mode must suppress embedded blob deployment and
@@ -293,7 +694,8 @@ Test recovery onto fresh hosts, not just dump creation.
   advertise their node dependencies. Full appliance HA requires an explicit
   decision for each durable capability, including registry and workflows.
 - **AWS provisioning:** add a separate Terraform module after the LAN contract
-  works. Provision VPC, three private subnets/AZs, three ARM64 Ubuntu servers,
+  works. Provision VPC, three private subnets/AZs and an inventory-driven number
+  of ARM64 Ubuntu servers (three for initial production),
   appropriate peer/security-group rules, optional stable API front end, public
   HTTPS front end, CSI identity and separate application/backup buckets. Output
   the ordinary install inventory and provider inputs. Keep the signed artifact
@@ -310,11 +712,11 @@ Test recovery onto fresh hosts, not just dump creation.
 
 | Slice | Work and ownership | Exit evidence |
 | --- | --- | --- |
-| 0. Compatibility | `appliance-release` pins and `appliance-code`/`appliance-ctl` compatibility inputs; inventory actual K3s, Traefik, CNPG, PostGIS, Barman and CSI version candidates and image architecture coverage. | Signed-version compatibility matrix; single-/three-server substrate smoke tests on the candidate; defined fresh and upgrade scope. |
-| 1. Deployment contract | Product-owned signed profile/schema/defaults (`appliance-code`); typed selection, inventory, receipt, validation and lifecycle (`appliance-ctl`); existing config parsing, example and orchestration wiring (`appliance-release`). | Existing config and receipt compatibility; valid one-/three-node fixtures; fail-closed invalid mode, missing pack, conflicting inventory and provider inputs before host mutation. |
+| 0. Compatibility | `appliance-release` pins and `appliance-code`/`appliance-ctl` compatibility inputs; inventory actual K3s, Traefik, CNPG, PostGIS, Barman and CSI version candidates and image architecture coverage. | Published compatibility evidence recorded; later signed-version matrix and single-/three-server substrate qualification on the candidate; defined fresh and upgrade scope. |
+| 1. Deployment contract | Product-owned signed profile/schema/defaults (`appliance-code`); typed selection, inventory, per-workload replica/resource/placement policy, receipt, validation and lifecycle (`appliance-ctl`); existing config parsing, example and orchestration wiring (`appliance-release`). | Existing config and receipt compatibility; one-/three-/five-node fixtures with shared loops/quorum policy; heterogeneous resource and workload override fixtures; a new appliance profile resolves without deployment entries and a new ordinary workload inherits one replica; fail-closed invalid mode, missing pack, conflicting inventory and provider inputs before host mutation. |
 | 2. Database provider and bundle | Canonical chart/role/extension/DSN integration in `appliance-code`; shared packaging and `deps/` seeds in `appliance-release`; verified selection/preload, CRD/operator installation, readiness and credential replication in `appliance-ctl`. Retain singleton path and add external-provider validation. | Helm render/schema/policy test, architecture checks, both online and seeded offline exports with matched platform digests, install in a disposable LAN cluster with public egress denied. Optional one-instance CNPG test harness before three-instance qualification. |
 | 3. PostgreSQL availability and recovery | CNPG cluster config, backup plugin, provider-aware recovery, migration and diagnostics across product and ctl; runner health and fault evidence. | Three distinct healthy instances, synchronous WAL policy, acknowledged transaction survival, blocked unsafe writes/promotion, stable endpoint reconnect, verified backup/PITR and restore. |
-| 4. Production application | Messaging, external blob and ingress, service concurrency and storage audits; preserve single-node settings. | NATS quorum/redelivery, application functional checks through one stable endpoint after any node fails, application data and authorization intact. |
+| 4. Production application | Messaging, external blob and ingress, service concurrency and storage audits; preserve single-node settings. | NATS quorum/redelivery, qualified per-service replica and placement policy, application functional checks through one stable endpoint after any node fails, application data and authorization intact. |
 | 5. AWS and operations | Terraform provisioning and config output, EBS CSI integration, scoped identity/egress, resource budgets; member replacement, lifecycle fences, substrate rolling upgrade and complete recovery. | Three-AZ fault tests and clean-cluster recovery, two-node capacity, version upgrade/rollback, controlled replacement. |
 | 6. Release qualification | Existing release runner and installed/client verification extended with explicit HA evidence; additional current profiles and full pack publication. | Profile matrix, both architectures and source policies, single-node regression, no known producer/consumer mismatch, operator runbooks and measured RPO/RTO. |
 
@@ -343,11 +745,11 @@ ordinary release flows; run disruptive fault tests as a separate qualification.
 | Test | Required result/evidence |
 | --- | --- |
 | Single node | Current profiles with the legacy config, fresh install, resume, workload upgrade and supported recovery; same credentials, routes and feature behavior. |
-| LAN three-node | Cold install, interrupted stage/finalize and rerun, one live schedulable server per inventory slot, etcd voting membership, direct API endpoints, no public upstream access. |
-| PostgreSQL | Three PVCs on three nodes/zones, exactly one primary, healthy streaming standbys, sync quorum, correct roles/extensions and TLS; fail primary pod, power off each node in turn, isolate primary, disable second standby; prove acknowledged data survives and unsafe operations stop. |
+| LAN multi-node | Initial three-node and future five-node qualification: cold install, interrupted stage/finalize and rerun, one live schedulable server per inventory slot, etcd voting membership, direct API endpoints, no public upstream access. Verify membership and majority dynamically, including two losses for five nodes. |
+| PostgreSQL | Policy-derived PVC/instance count across nodes/zones, exactly one primary, healthy streaming standbys, sync quorum, correct roles/extensions and TLS; fail primary pod, power off nodes up to the selected tolerance, isolate primary, and exceed the required standby loss; prove acknowledged data survives and unsafe operations stop. |
 | Recovery | Base backup and WAL continuity, PITR before/after a sentinel transaction, restore all logical databases and app credentials into a clean cluster, object and etcd state recovery; record RPO/RTO. |
 | External database | Complete installation with compatible external DB resources, no embedded DB/operator workload, valid credentials and TLS, correct role isolation and app traffic. |
-| NATS | Three peers, critical RF=3 streams, publish and consume through one-node loss, redelivery and deduplication checks, recovery of stream replicas. |
+| NATS | Policy-derived peers and stream/consumer RF, publish and consume through the selected member-loss tolerance, redelivery and deduplication checks, recovery of stream replicas. |
 | Application | Login for all configured audiences, provider and offering workflows, Geo reads/writes, mini-apps, OTP/event delivery and webhook integrity, data persistence during failover; no authorization drift. For other profiles exercise their enabled files, artifacts/builds, DNS, video and inference paths. |
 | AWS | ARM64 image closure, private peer traffic, actual AZ labels and volumes, load-balancer health/endpoint continuity, application S3 and independent backup bucket, AZ loss, node replacement and restored quorum. |
 | Lifecycle/sizing | Rolling maintenance/upgrade and documented rollback, storage ownership including service logs, capacity with any one node absent, latency and CPU credits under representative load. |
@@ -359,4 +761,4 @@ acknowledged-write survival and independent recovery. Agree acceptable database
 and application outage durations and disaster-recovery RPO/RTO before the
 qualification runs, then record measured results separately from the database
 synchronous-commit durability target. Preserve single-node supported defaults
-and qualify the three-node installation separately.
+and qualify the initial three-node installation and later five-node installation separately.
