@@ -31,6 +31,42 @@ by the initial implementation until the CNPG/JetStream and service-specific
 contracts are qualified. The soaked K3s pin is retained for the existing
 application refresh regression.
 
+### CloudNativePG product-chart implementation
+
+The product chart now contains an explicit candidate CNPG implementation of
+the shared database contract. It requires the CNPG APIs already installed and
+Kubernetes 1.35 through 1.37, renders one, three or five database instances
+from the supplied odd count, uses one provisioned PVC per instance, requires
+distinct hosts, and configures strict synchronous durability and failover
+quorum for multi-instance deployments. Connection Secret names and the
+controlplane, geodata, provider and offering database contract are shared with
+the legacy provider. The chart rejects mixed providers and attempts to change
+an existing provider without a data migration. The signed installer continues
+to select the old implementation until the operator and operand packaging,
+readiness, recovery and provider-selection contracts are integrated.
+
+The local 155 target reports PostgreSQL 16.16 on Debian trixie with PostGIS
+3.7.0. The following published candidate artifacts match the chosen CNPG
+version and database versions (manifest metadata checked 29 December 2026;
+no runtime import or deployment was performed).
+
+| Input | Candidate source | Published digest |
+| --- | --- | --- |
+| Operator Helm chart | `cloudnative-pg-0.30.0.tgz` (appVersion 1.31.0) | sha256:993da831f6ef8dd38b8d22da88a4c21fc4d5a520c02a1ceee4cde4f593e77c3c |
+| Operator OCI index | `ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0` | sha256:6ed63fb1eabc68487e1abdc5ca70973ccb8caced885f887a8953f0260ca9293e |
+| Operator linux/amd64 | Same index | sha256:4bdeaa816d16a2f762505ed08420ce4d91c63cf1f8713c487661d7be58c757b6 |
+| Operator linux/arm64 | Same index | sha256:483c599484a450ea8a57e61e22caca90e9beff603c5d944c15c3358192b57e60 |
+| Operand OCI index | `ghcr.io/cloudnative-pg/postgis:16.16-3.7.0-202612211009-standard-trixie` | sha256:48b2b0dff5ff14e258facaa672862702cb910abcbc4890a0c8f60816dcb2f238 |
+| Operand linux/amd64 | Same index | sha256:af6e2a5c8174b24bb48af3d2fdfb51fa48623cdd10fc281ae2783f8f623018a1 |
+| Operand linux/arm64 | Same index | sha256:cef256b0ec6f5708385887f361b9e11674e4da1c6584651ec419207df1149e8c |
+
+The operand image configuration declares user 26 for both architectures. The
+matching extension and PostgreSQL versions are a candidate starting point for
+migration, not a substitute for logical restore, extensions, ownership and
+failover tests. See the [CNPG chart index](https://raw.githubusercontent.com/cloudnative-pg/charts/gh-pages/index.yaml),
+[operator container registry](https://github.com/cloudnative-pg/cloudnative-pg/pkgs/container/cloudnative-pg)
+and [PostGIS image source](https://github.com/cloudnative-pg/postgis-containers).
+
 ## 1. Intended deployment contract
 
 Use the same signed, architecture-specific product release, application charts,
