@@ -1281,3 +1281,70 @@ A planned appliance reset can now preflight a portable set on every enrolled
 server and retire only its verified provider storage, retaining the filesystem
 mountpoints for fresh recovery. Perform that reset only after the independently
 stored recovery set has been verified and source writers are stopped.
+
+### Physical LAN recovery qualification, 30 December 2026
+
+The `application-core` profile on the three enrolled AMD64 LAN servers was
+qualified with encrypted recovery sets stored independently of the appliance.
+The original appliance identity, database tables, appliance keys and mini-app
+content were compared across the restores. The verified backup before each
+reset included the data acknowledged before application writers were fenced.
+
+The original CNPG deployment was recovered onto a fresh singleton, and that
+singleton survived a physical reboot. The full HA candidate subsequently
+restored onto three fresh servers with clustered NATS, distributed MinIO and
+CNPG. The trial uncovered retry defects in recovery prerequisites, PVC root
+metadata, Geo migration readiness and namespace ownership, and stale ServiceLB
+pod addresses after server enrolment. These defects were corrected in the
+installer and product sources. The original signed release's build receipt is
+also retained with its archive so recovery verification can use the matching
+platform revision after the source pins have advanced.
+
+The physical node-loss drill used `0.1.12-ha-recovery.20261230`. Each server
+was rebooted with K3s temporarily disabled and then re-enabled after the outage
+checks. Two etcd servers remained Ready, the surviving SQL primary accepted
+new writes, and both object and message providers acknowledged writes and
+returned every earlier fixture. Public authentication returned the expected
+anonymous HTTP 401 and the public UI returned HTTP 200 during each outage.
+
+| Server temporarily unavailable | Time to verified reads and writes from drill start | Time to verified three-member convergence |
+| --- | ---: | ---: |
+| `192.168.1.155` (bootstrap and initial PostgreSQL primary) | 157.6 s | 197.8 s |
+| `192.168.1.153` | 138.0 s | 196.4 s |
+| `192.168.1.152` | 142.8 s | 183.8 s |
+
+The timings include the scheduled reboot, node-loss detection, fixture
+verification and, for convergence, re-enrolment and storage healing. They
+measure this test procedure and are useful for qualification of the same host
+class. The drill confirmed physical object shards on all three servers after
+healing, current JetStream replicas, the preserved durable acknowledgement and
+the four PostgreSQL fixture tables. The signed installed HA gate and public
+client verification passed again after the servers returned.
+
+The corrected `0.1.14-ha-recovery.20261230` release upgraded the live HA
+appliance through the coordinated release workflow, and a fresh singleton
+recovered its full HA recovery set without manual intervention. Recovery
+converted JetStream replication from three to one and retained the original
+appliance identity, managed Geo snapshot location, keys and mini-app content.
+All seven acknowledged test records survived, and the recovered singleton
+accepted an additional write to every data provider.
+
+The eight-record singleton recovery set was then restored onto the three fresh
+servers through the normal release workflow with the same corrected signed
+release. The installer automatically replaced the third server's stale
+ServiceLB pod with one in its current PodCIDR. Installed health, signed HA and
+public client checks passed. The audit found no missing tables or reduced row
+counts, and verified every fixture, appliance key and mini-app file. A separate
+run of the corrected signed Geo migration on this cluster reproduced the
+connection refusal and recovered on its next attempt. This migration exercised
+the managed bucket against the restored appliance's empty local snapshot
+history.
+
+The two bundled mini-apps remained pinned to the bootstrap server's local
+volume. Their endpoints were unavailable during that server's outage, and
+their data was present after it rejoined. Continuous mini-app availability
+requires each mini-app to adopt an appropriate replicated persistence and
+concurrency model. The trial used an independent file-backed XFS volume on
+each physical host. Dedicated storage hardware and other appliance profiles
+require separate qualification. Authenticated customer and provider mini-app
+checks require their corresponding test sessions.
