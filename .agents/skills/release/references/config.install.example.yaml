@@ -43,6 +43,14 @@ install:
   # The clean-reinstall-preserve-data option requires no extra install
   # settings. It creates a verified PostgreSQL/blob recovery set internally
   # before the destructive reset and restores it during finalization.
+  # Fresh disaster recovery only: copy the encrypted recovery set and its
+  # separately stored 32-byte key to protected absolute paths on the bootstrap
+  # target. Select the original signed release and the desired node inventory.
+  # Do not combine these with refresh, upgrade or clean-reinstall flags.
+  # recovery_set_path: /secure/recovery-set
+  # recovery_key_file: /secure/recovery.key
+  # For devhost_scp, use the independently archived original export on the devhost.
+  # recovery_bundle_export_dir: /secure/signed-release/export
   bootstrap_admin: true
   enable_default_license: true
 
@@ -59,12 +67,16 @@ install:
   # Optional per-installation workload policy. Omitting it preserves chart
   # defaults (including the current singleton PostgreSQL and application pods).
   # Resource overrides apply to enabled foundation/app Deployments. For the
-  # CNPG three-server profile, the five application services shown below also
+  # CNPG three-server profile, the qualified application services shown below also
   # support one to three replicas spread across the verified inventory.
+  # Include only workloads enabled by install.appliance_profile. The full
+  # application workload example below assumes the application-core profile.
   # Use nested YAML mappings (the runner's small config reader also accepts JSON).
   # deployment:
   #   profile: single-node-postgres-v1
   #   environment: lan
+  #   ingress:
+  #     replicas: 1 # use 3 on a three-server ingress-only rollout
   #   workloads:
   #     ui-server:
   #       replicas: 1
@@ -76,20 +88,31 @@ install:
   #           cpu: 250m
   #           memory: 128Mi
 
-  # CNPG database candidate (fresh LAN inventory only; signed K3s candidate
+  # CNPG database candidate (one or three LAN servers; signed K3s candidate
   # and operator artifacts required). The database instance count follows the
   # odd server inventory. Optional workload overrides use the same configuration
-  # for a fresh install or coordinated application refresh. Auth replicas > 1
+  # for a fresh install or coordinated upgrade. Stateful limits follow the
+  # installed provider policy; a one-server inventory uses singleton counts.
+  # Auth replicas > 1
   # require auth_service_otp_delivery_mode: event (local OTP is pod-local).
   # deployment:
   #   profile: cnpg-postgres-v1
   #   environment: lan
+  #   # Optional qualified HA defaults (requires all three HA provider modes below):
+  #   availability: ha
+  #   # Optional ingress-only override (one to the number of enrolled servers).
+  #   # On a replicated Cloudflare ingress, all servers use the same protected token.
+  #   ingress:
+  #     replicas: 3
+  #     # Optional LAN-only floating address, reserved outside DHCP on the server subnet.
+  #     # lan_vip: <reserved-ipv4>
+  #     # lan_interface: <interface-name> # optional if the default-route interface is suitable
   #   database:
   #     storage_class: zon-local-ha
   #     storage_size: 8Gi
-  #   # Optional stateful HA for a fresh three-node installation. Each node
+  #   # Optional stateful HA for a fresh or migrated CNPG three-node installation. Each node
   #   # needs a dedicated XFS mount at /data/zon/blob-storage-ha for MinIO.
-  #   # Existing singleton data requires a separately qualified migration.
+  #   # Existing singleton data is migrated by the coordinated release upgrade.
   #   messaging:
   #     mode: clustered
   #     storage_size: 2Gi
@@ -109,6 +132,16 @@ install:
   #       replicas: 2
   #     offering-svc:
   #       replicas: 2
+  #     # Geo and channel controls apply only when enabled by the appliance profile.
+  #     geo-data-api:
+  #       replicas: 2 # requires shared snapshots; distributed blob is selected automatically
+  #     channel-integration:
+  #       replicas: 2 # requires clustered messaging; the durable OTP consumer fails over
+  #     # For profiles with automations (for example core):
+  #     automation-runtime:
+  #       replicas: 2 # requires distributed blob and CNPG
+  #     # If host capability is enabled, each enrolled server gets one local
+  #     # host agent. Its resource override applies per server.
 
   # application-core includes provider workflows and Geo zone editing. Publish
   # build_flow.appliance_packs: foundation,app-stack,provider-stack,geo-stack.

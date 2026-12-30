@@ -427,6 +427,30 @@ if ((TARGET_HOST_COUNT > 1)); then
 fi
 
 cluster_etcd_code=""
+# Verify the effective installed ingress policy recorded by the normal
+# coordinator. Old metadata still falls back to the operator YAML.
+ingress_deployment_json="$(deployment_config_json "${INSTALL_CONFIG}")"
+if [[ -f "${INSTALL_METADATA_PATH}" ]]; then
+  ingress_deployment_json="$(python3 -c 'import json,sys; d=json.load(sys.stdin); v=d.get("deployment"); print(json.dumps(v) if v is not None else sys.argv[1])' "${ingress_deployment_json}" < "${INSTALL_METADATA_PATH}")"
+fi
+ingress_replica_count="$(deployment_ingress_replica_count "${ingress_deployment_json}" "${TARGET_SERVER_COUNT}")" || fail "invalid installed ingress policy"
+ingress_tls_mode="$(config_get_optional "${INSTALL_CONFIG}" "install.tls_termination" || true)"
+if [[ -f "${INSTALL_METADATA_PATH}" ]]; then
+  ingress_tls_mode="$(read_install_metadata_value "${INSTALL_METADATA_PATH}" "tlsTermination" || printf '%s' "${ingress_tls_mode}")"
+fi
+lan_vip="$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]) if sys.argv[1] else {}; print(((d or {}).get("ingress") or {}).get("lan_vip") or "")' "${ingress_deployment_json}")"
+lan_vip_code=""
+ingress_origin_host=""
+if ((ingress_replica_count > 1)) || [[ -n "${lan_vip}" ]]; then
+  ingress_name="$(config_get "${INSTALL_CONFIG}" "install.appliance_name")"
+  ingress_zone="$(config_get "${INSTALL_CONFIG}" "install.dns_zone")"
+  if [[ -f "${INSTALL_METADATA_PATH}" ]]; then
+    ingress_name="$(read_install_metadata_value "${INSTALL_METADATA_PATH}" "applianceName" || printf '%s' "${ingress_name}")"
+    ingress_zone="$(read_install_metadata_value "${INSTALL_METADATA_PATH}" "dnsZone" || printf '%s' "${ingress_zone}")"
+  fi
+  ingress_origin_host="${ingress_name}.${ingress_zone%.}"
+fi
+cloudflare_connector_code=""
 cluster_api_code=""
 cluster_https_code=""
 if ((TARGET_SERVER_COUNT >= 1)); then
@@ -484,6 +508,7 @@ if ((TARGET_SERVER_COUNT >= 1)); then
       fi
       if [[ -f "${RUN_DIR}/logs/cluster-nodes.log" ]] && ! grep -Eq "^${node_name}[[:space:]]+Ready[[:space:]]" "${RUN_DIR}/logs/cluster-nodes.log"; then
         echo "skip ${ip} (${node_name} not Ready)" | tee -a "${cluster_api_log}" "${cluster_https_log}" >/dev/null
+        if ((ingress_replica_count > 1)); then cluster_https_code="1"; fi
         continue
       fi
       # probe_k3s_api_ip remains the LAN path; cloud bundles use the target
@@ -501,7 +526,7 @@ if ((TARGET_SERVER_COUNT >= 1)); then
       fi
       # probe_server_https_ip remains the LAN path; cloud bundles use the
       # target loopback through probe_server_https_target.
-      if probe_server_https_target "${alias}" "${ip}"; then
+      if probe_server_https_target "${alias}" "${ip}" "${ingress_origin_host}"; then
         if bool_true "${TARGET_REMOTE_ADDRESS_DISCOVERY:-false}"; then
           echo "https ok ${alias} via https://127.0.0.1/" >>"${cluster_https_log}"
         else
@@ -537,7 +562,7 @@ if ((TARGET_SERVER_COUNT > 0)); then
     # above still verify the live API and ingress endpoints.
     cluster_etcd_code="0"
     echo "cloud embedded-etcd finalization was verified before bundle cleanup" >"${RUN_DIR}/logs/cluster-ha.log"
-    cluster_https_code=""
+    if ((ingress_replica_count == 1)); then cluster_https_code=""; fi
   else
   cluster_inventory_remote="/tmp/appliance-embedded-etcd-inventory-${RELEASE_VERSION}.json"
   bundle_root="$(dirname "${BUNDLE_DIR}")"
@@ -575,9 +600,73 @@ EOF
   # Do not let a temporary application placement be reported as an N-1
   # product HTTPS guarantee. The bootstrap smoke check above still verifies
   # the installed application normally.
-  cluster_https_code=""
-  echo "application HTTPS HA: pending (Kubernetes-only milestone)" >"${RUN_DIR}/logs/cluster-https.log"
+  if ((ingress_replica_count == 1)); then
+    cluster_https_code=""
+    echo "replicated ingress is not selected" >"${RUN_DIR}/logs/cluster-https.log"
   fi
+  fi
+fi
+
+if [[ -n "${lan_vip}" ]]; then
+  lan_vip_log="${RUN_DIR}/logs/lan-ingress-vip.log"
+  : >"${lan_vip_log}"
+  vip_aliases=()
+  snapshot_newline_list "$(printf '%s\n%s' "${TARGET_BOOTSTRAP_HOST}" "${TARGET_PEER_SERVER_ALIASES:-}")" vip_aliases
+  # Allow the controller's first election and gratuitous ARP to converge.
+  for vip_attempt in {1..12}; do
+    lan_vip_code="0"
+    vip_holders=0
+    for alias in "${vip_aliases[@]}"; do
+      address_log="${RUN_DIR}/logs/lan-ingress-addresses-$(target_node_name_for_alias "${alias}").log"
+      if run_ssh_captured "${alias}" "${address_log}" "ip -j -4 address show"; then
+        if holder_count="$(python3 -c 'import json,sys; print(sum(a.get("local")==sys.argv[1] for i in json.load(sys.stdin) for a in i.get("addr_info", [])))' "${lan_vip}" <"${address_log}")"; then
+          vip_holders=$((vip_holders + holder_count))
+        else
+          lan_vip_code="1"
+        fi
+      else
+        lan_vip_code="1"
+      fi
+    done
+    echo "VIP ${lan_vip}: ${vip_holders} address holders" >>"${lan_vip_log}"
+    if ((vip_holders != 1)); then lan_vip_code="1"; fi
+    if [[ "${lan_vip_code}" == "0" ]]; then
+      if bool_true "${TARGET_REMOTE_ADDRESS_DISCOVERY:-false}"; then
+        if ! probe_server_https_target "${TARGET_BOOTSTRAP_HOST}" "${lan_vip}" "${ingress_origin_host}"; then lan_vip_code="1"; fi
+      else
+        vip_http_code="$(curl -ksS -o /dev/null -w '%{http_code}' --connect-timeout 8 --max-time 15 --resolve "${ingress_origin_host}:443:${lan_vip}" "https://${ingress_origin_host}/" || true)"
+        echo "HTTPS status: ${vip_http_code}" >>"${lan_vip_log}"
+        if [[ ! "${vip_http_code}" =~ ^(200|301|302|401|403)$ ]]; then lan_vip_code="1"; fi
+      fi
+    fi
+    [[ "${lan_vip_code}" != "0" ]] || break
+    sleep 5
+  done
+  log "LAN ingress VIP: see ${lan_vip_log}"
+fi
+
+if [[ "${ingress_tls_mode}" == "cloudflare" ]]; then
+  cloudflare_connector_code="0"
+  connector_aliases=("${TARGET_BOOTSTRAP_HOST}")
+  if ((ingress_replica_count > 1)); then
+    snapshot_newline_list "$(printf '%s\n%s' "${TARGET_BOOTSTRAP_HOST}" "${TARGET_PEER_SERVER_ALIASES:-}")" connector_aliases
+  fi
+  connector_log="${RUN_DIR}/logs/cloudflare-connectors.log"
+  : >"${connector_log}"
+  for alias in "${connector_aliases[@]}"; do
+    node_name="$(target_node_name_for_alias "${alias}")"
+    node_log="${RUN_DIR}/logs/cloudflare-connector-${node_name}.log"
+    # /ready requires an active Cloudflare connection. The local-origin
+    # service independently withdraws a connector whose route is unhealthy.
+    connector_cmd='for attempt in $(seq 1 12); do if systemctl is-active --quiet zon-cloudflared.service && systemctl is-active --quiet zon-traefik-local-origin.service && curl --fail --silent --output /dev/null --connect-timeout 2 --max-time 4 http://127.0.0.1:49312/ready; then echo "connector ready"; exit 0; fi; sleep 5; done; echo "connector not ready"; exit 1'
+    if run_ssh_captured "${alias}" "${node_log}" "${connector_cmd}"; then
+      echo "${node_name}: ready" >>"${connector_log}"
+    else
+      echo "${node_name}: unavailable" >>"${connector_log}"
+      cloudflare_connector_code="1"
+    fi
+  done
+  log "Cloudflare connectors: see ${connector_log}"
 fi
 
 overall_failed="false"
@@ -601,6 +690,12 @@ if [[ -n "${cluster_api_code}" && "${cluster_api_code}" != "0" ]]; then
   overall_failed="true"
 fi
 if [[ -n "${cluster_https_code}" && "${cluster_https_code}" != "0" ]]; then
+  overall_failed="true"
+fi
+if [[ -n "${lan_vip_code}" && "${lan_vip_code}" != "0" ]]; then
+  overall_failed="true"
+fi
+if [[ -n "${cloudflare_connector_code}" && "${cloudflare_connector_code}" != "0" ]]; then
   overall_failed="true"
 fi
 if [[ -n "${ui_home_code}" && "${ui_home_code}" != "0" ]]; then
@@ -765,12 +860,12 @@ payload.setdefault("checks", {})["dns"] = dns
 Path(out_path).write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 PY
 
-python3 - "${RUN_DIR}/metadata/verify.json" "${RUN_DIR}" "${cluster_etcd_code:-}" "${cluster_api_code:-}" "${cluster_https_code:-}" "${TARGET_SERVER_COUNT}" <<'PY'
+python3 - "${RUN_DIR}/metadata/verify.json" "${RUN_DIR}" "${cluster_etcd_code:-}" "${cluster_api_code:-}" "${cluster_https_code:-}" "${TARGET_SERVER_COUNT}" "${ingress_replica_count}" "${cloudflare_connector_code}" "${lan_vip}" "${lan_vip_code}" <<'PY'
 import json
 from pathlib import Path
 import sys
 
-out_path, run_dir, etcd_code, api_code, https_code, server_count = sys.argv[1:7]
+out_path, run_dir, etcd_code, api_code, https_code, server_count, ingress_replicas, connector_code, lan_vip, vip_code = sys.argv[1:11]
 payload = json.loads(Path(out_path).read_text(encoding="utf-8"))
 payload.setdefault("checks", {})["cluster"] = {
     "serverCount": int(server_count or 0),
@@ -781,6 +876,16 @@ payload.setdefault("checks", {})["cluster"] = {
     "api": {
         "exitCode": int(api_code) if api_code != "" else None,
         "log": str(Path(run_dir) / "logs" / "cluster-api.log"),
+    },
+    "ingressReplicas": int(ingress_replicas),
+    "lanVIP": {
+        "address": lan_vip or None,
+        "exitCode": int(vip_code) if vip_code else None,
+        "log": str(Path(run_dir) / "logs" / "lan-ingress-vip.log"),
+    },
+    "cloudflare": {
+        "exitCode": int(connector_code) if connector_code else None,
+        "log": str(Path(run_dir) / "logs" / "cloudflare-connectors.log"),
     },
     "https": {
         "exitCode": int(https_code) if https_code != "" else None,

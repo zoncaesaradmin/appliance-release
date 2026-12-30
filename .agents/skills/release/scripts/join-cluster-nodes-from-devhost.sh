@@ -109,6 +109,12 @@ read_install_origins "${INSTALL_CONFIG}"
 TLS_TERMINATION="$(config_get_optional "${INSTALL_CONFIG}" "install.tls_termination" || true)"
 TLS_TERMINATION="$(printf '%s' "${TLS_TERMINATION}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
 DEPLOYMENT_CONFIG_JSON="$(deployment_config_json "${INSTALL_CONFIG}")" || fail "invalid install.deployment config"
+PORTABLE_RECOVERY_PATH="$(config_get_optional "${INSTALL_CONFIG}" "install.recovery_set_path" || true)"
+PORTABLE_RECOVERY_KEY_FILE="$(config_get_optional "${INSTALL_CONFIG}" "install.recovery_key_file" || true)"
+if [[ -n "${PORTABLE_RECOVERY_PATH}" || -n "${PORTABLE_RECOVERY_KEY_FILE}" ]]; then
+  [[ "${PORTABLE_RECOVERY_PATH}" == /* && "${PORTABLE_RECOVERY_KEY_FILE}" == /* ]] || fail "portable recovery requires absolute recovery set and key paths on the bootstrap target"
+  ! bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}" || fail "portable recovery cannot be combined with clean reinstall"
+fi
 AUTH_SERVICE_OTP_DELIVERY_MODE="$(config_get_optional "${INSTALL_CONFIG}" "install.auth_service_otp_delivery_mode" || true)"
 AUTH_SERVICE_OTP_DELIVERY_MODE="$(printf '%s' "${AUTH_SERVICE_OTP_DELIVERY_MODE}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
 if [[ -n "${AUTH_SERVICE_OTP_DELIVERY_MODE}" && "${AUTH_SERVICE_OTP_DELIVERY_MODE}" != local && "${AUTH_SERVICE_OTP_DELIVERY_MODE}" != event ]]; then
@@ -182,7 +188,13 @@ embedded_etcd_log="${RUN_DIR}/logs/target-embedded-etcd-coordinator.log"
 BUNDLE_EXPORT_DIR=""
 REMOTE_BUNDLE_ROOT=""
 if [[ "${BUNDLE_TRANSPORT}" == "devhost_scp" ]]; then
-  BUNDLE_EXPORT_DIR="$(resolve_target_bundle_export_dir "${RUN_DIR}")"
+  if [[ -n "${PORTABLE_RECOVERY_PATH}" ]]; then
+    recovery_export="$(config_get_optional "${INSTALL_CONFIG}" "install.recovery_bundle_export_dir" || true)"
+    [[ "${recovery_export}" == /* ]] || fail "portable recovery with devhost_scp requires install.recovery_bundle_export_dir"
+    BUNDLE_EXPORT_DIR="$(resolve_target_bundle_export_dir "${RUN_DIR}" "${recovery_export}")"
+  else
+    BUNDLE_EXPORT_DIR="$(resolve_target_bundle_export_dir "${RUN_DIR}")"
+  fi
   REMOTE_BUNDLE_ROOT="$(target_bundle_remote_root "${RELEASE_VERSION}" "${RUN_DIR}")"
   # Match the bootstrap helper: all downloaded/extracted files live under the
   # run-scoped root and are removed with the copied export after finalize.
@@ -251,6 +263,9 @@ PY
   fi
 fi
 
+if [[ -z "${DEPLOYMENT_CONFIG_JSON}" && -f "${RUN_DIR}/metadata/install.json" ]]; then
+  DEPLOYMENT_CONFIG_JSON="$(python3 -c 'import json,sys; d=json.load(sys.stdin).get("deployment"); print(json.dumps(d) if d is not None else "")' < "${RUN_DIR}/metadata/install.json")"
+fi
 target_sudo_password="$(resolve_secret "APPLIANCE_TARGET_SUDO_PASSWORD" "Target host sudo password")"
 quoted_sudo_password="$(shell_quote "${target_sudo_password}")"
 if [[ -n "${resumed_recovery_path}" ]]; then
@@ -277,7 +292,7 @@ run_embedded_etcd_flow() {
 	local inventory_remote="/tmp/appliance-embedded-etcd-inventory-${RELEASE_VERSION}.json"
   local bootstrap_node bootstrap_zonctl bootstrap_release_dir enrollment_remote enrollment_local fingerprint alias node_name
   local enroll_log stage_log finalize_log chmod_log remote_cmd helper_env node_helper_env enrollment_file_q
-  local runtime_remote token_remote tls_cert_remote tls_key_remote secret_cleanup peer_cleanup
+  local runtime_remote token_remote tls_cert_remote tls_key_remote secret_cleanup peer_cleanup peer_token
   local -a peers=()
 
 	write_embedded_etcd_inventory "${inventory_local}"
@@ -354,9 +369,16 @@ run_embedded_etcd_flow() {
         fail "could not copy validated bundle export to ${alias}"
       fi
     fi
+    peer_token=""
+    if [[ -n "${CLOUDFLARE_TUNNEL_TOKEN_FILE}" ]] && (( $(deployment_ingress_replica_count "${DEPLOYMENT_CONFIG_JSON}" "${TARGET_SERVER_COUNT}") > 1 )); then
+      peer_token="$(stage_cloudflare_token "${alias}" "${CLOUDFLARE_TUNNEL_TOKEN_FILE}")" || fail "could not provision protected tunnel token on ${alias}"
+      node_helper_env="$(append_env_assignments "${node_helper_env}" CLOUDFLARE_TUNNEL_TOKEN_FILE "${peer_token}")"
+      peer_cleanup="rm -f -- $(shell_quote "${peer_token}"); ${peer_cleanup}"
+    fi
     remote_cmd="set -euo pipefail; trap \"${peer_cleanup}\" EXIT; chmod +x $(shell_quote "${SCRIPT_PATH}"); printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' env ${node_helper_env} bash $(shell_quote "${SCRIPT_PATH}") --appliance-name $(shell_quote "${APPLIANCE_NAME}") --appliance-profile $(shell_quote "${APPLIANCE_PROFILE}")"
     log "staging embedded-etcd server ${alias}"
     if ! run_ssh_logged "${alias}" "${stage_log}" "${remote_cmd}"; then
+      if [[ -n "${peer_token}" ]]; then ssh -q -T "${alias}" "rm -f -- $(shell_quote "${peer_token}")" </dev/null || true; fi
       if [[ "${BUNDLE_TRANSPORT}" == "devhost_scp" ]]; then
         cleanup_target_bundle_export "${alias}" "${REMOTE_BUNDLE_ROOT}" "${target_sudo_password}" >/dev/null 2>&1 || true
       fi
@@ -380,9 +402,7 @@ run_embedded_etcd_flow() {
 	  secret_cleanup+="rm -f -- $(shell_quote "${runtime_remote}"); "
 	fi
 	if [[ -n "${CLOUDFLARE_TUNNEL_TOKEN_FILE}" ]]; then
-	  token_remote="/tmp/zon-cloudflare-tunnel-token-${RELEASE_VERSION}"
-	  scp -q "${CLOUDFLARE_TUNNEL_TOKEN_FILE}" "${TARGET_BOOTSTRAP_HOST}:${token_remote}"
-	  run_ssh_captured "${TARGET_BOOTSTRAP_HOST}" "${RUN_DIR}/logs/target-cloudflare-token-protection.log" "chmod 0600 $(shell_quote "${token_remote}")"
+	  token_remote="$(stage_cloudflare_token "${TARGET_BOOTSTRAP_HOST}" "${CLOUDFLARE_TUNNEL_TOKEN_FILE}")" || fail "could not provision protected tunnel token on ${TARGET_BOOTSTRAP_HOST}"
 	  helper_env="$(append_env_assignments "${helper_env}" CLOUDFLARE_TUNNEL_TOKEN_FILE "${token_remote}")"
 	  secret_cleanup+="rm -f -- $(shell_quote "${token_remote}"); "
 	fi
@@ -414,6 +434,9 @@ run_embedded_etcd_flow() {
 	if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then
 	  helper_env="$(append_env_assignments "${helper_env}" BOOTSTRAP_MODE restore-recovery-set RECOVERY_SET_PATH "${RECOVERY_SET_REMOTE}" CONFIRM restore-recovery-set)"
 	fi
+    if [[ -n "${PORTABLE_RECOVERY_PATH}" ]]; then
+      helper_env="$(append_env_assignments "${helper_env}" BOOTSTRAP_MODE restore-recovery-set RECOVERY_SET_PATH "${PORTABLE_RECOVERY_PATH}" CONFIGURATION_ARCHIVE_KEY_FILE "${PORTABLE_RECOVERY_KEY_FILE}" CONFIRM restore-recovery-set)"
+    fi
 	helper_env="$(append_env_assignments "${helper_env}" NODE_NAME "${bootstrap_node}" EMBEDDED_ETCD_OPERATION finalize CLUSTER_INVENTORY_FILE "${inventory_remote}")"
   remote_cmd="set -euo pipefail; trap \"${secret_cleanup}\" EXIT; chmod +x $(shell_quote "${SCRIPT_PATH}"); printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' env ${helper_env} bash $(shell_quote "${SCRIPT_PATH}") --appliance-name $(shell_quote "${APPLIANCE_NAME}") --appliance-profile $(shell_quote "${APPLIANCE_PROFILE}")"
   log "finalizing embedded-etcd Kubernetes substrate on ${TARGET_BOOTSTRAP_HOST}"
@@ -439,7 +462,7 @@ run_embedded_etcd_flow() {
     fi
     trap - EXIT
   fi
-  log "embedded-etcd staging and finalization completed; application HA remains pending"
+  log "embedded-etcd staging and finalization completed; the installed policy is verified on the product paths"
 }
 
 run_embedded_etcd_flow

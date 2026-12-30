@@ -632,20 +632,199 @@ concurrent audit writes, shared metadata, durable exports and survival of
 the remaining API listener. Helm render tests enforce placement, PVC,
 disruption-budget and replica contracts.
 
-This is a fresh-install candidate. An existing singleton NATS or MinIO
-layout cannot be converted by editing the deployment YAML; that transition
-and changing local volume capacities are explicitly rejected. The existing
-raw single-node recovery-set commands reject clustered infrastructure until
-a logical object and stream migration/backup/restore workflow is qualified.
-Do not perform a clean reinstall that discards existing data to enable HA.
-The three-host physical node-loss drill, ingress failover and the remaining
-singleton dependencies (including channel-integration, automation runtime,
-Geo and host-agent where enabled) are separate remaining qualification gates.
+### Retained-data transition and recovery
+
+An existing, qualified CNPG three-server installation can enable either
+clustered messaging or distributed blob storage through the same
+`install.deployment` YAML. The normal release coordinator selects the
+coordinated upgrade even on an unchanged signed release when the deployment
+policy changes. Enabling a storage mode promotes an application-only
+refresh to the coordinated infrastructure upgrade. No K3s reset or database
+provider replacement is involved. The dedicated XFS mount must already be
+available on all three servers before a blob migration can start.
+
+The migration stages signed images and validates the new local volumes on
+each enrolled server. The bootstrap coordinator records an independent
+migration journal and pauses the application Deployments. A non-serving
+control-plane recovery pod mounts the original PVC read-only and uploads
+local audit exports, configuration archives, and active/previous uploaded
+metadata into the internal S3 bucket. It verifies their bytes without
+modifying SQL records or signing keys. The original source storage remains
+retained. Native JetStream snapshots include durable consumer state; S3 backup
+captures object contents, keys, metadata, object and bucket tags, and bucket
+policies. Versioned buckets and buckets with lifecycle rules are refused
+until their recovery is qualified.
+
+A logical recovery set contains the verified PostgreSQL dump, S3 objects,
+JetStream snapshots, and original installation receipt. The installer
+creates the clustered providers, restores the snapshot into the new
+volumes, verifies the objects and stream/consumer state, and commits the
+cutover journal before allowing application writers to resume. An interrupted
+operation resumes the same journal and verified backup; after cutover it
+reconciles the new providers without overwriting any new payments, messages or
+objects. Previous singleton volumes and the control-plane PVC remain
+retained. Existing volume resizing and downgrade remain separate operations.
+
+The PostgreSQL backup command uses the same writer fence and portable S3 and
+JetStream formats for singleton and replicated providers. Older pre-broker
+backups retain their raw singleton blob archive reader. A confirmed in-place
+restore records the exact application replica counts and first creates a
+separate verified safety checkpoint. The recovery journal preserves the
+source selection and replica counts across retries. An interrupted export
+before provider mutation resumes the original applications. After the
+checkpoint has been committed, writers stay paused until the requested
+restore or its safety checkpoint is successfully applied. Runtime keys stay
+on the appliance. Singleton development clean reinstall remains supported
+with both verified raw and logical provider artifacts; fresh-appliance
+recovery of runtime secrets and other host-local state still needs separate
+qualification. Clustered infrastructure is fenced against factory reset.
+
+Inventory-derived placement, DNS distribution, replica verification and
+retained-volume preparation are shared by the supported one-server and
+three-server topologies. The signed capability catalog determines enabled
+application workloads. The deployment policy determines qualified providers
+and requested replica counts. Storage preparation receipts record allocated
+volumes independently of the installed provider policy, so a failed
+preflight on one server cannot require a provider cutover on retry. The three
+server limit remains an explicit qualification boundary for clustered
+providers and embedded etcd; no node names or addresses enter the bundle.
+
+The three-host physical node-loss drill, ingress failover, remaining singleton
+dependencies and complete fresh-cluster disaster recovery remain separate
+qualification gates.
+
+
+### Remaining availability work and ingress delivery sequence
+
+Use the same signed product capability catalog, deployment configuration and
+verified server inventory for the remaining HA work. The optional
+`deployment.availability: ha` preset requires the already qualified three-node
+CNPG, clustered messaging and distributed blob provider modes. It defaults the
+qualified application workloads to two replicas and Traefik to an inventory-
+sized placement. Explicit per-workload resource and replica overrides remain
+supported; workloads absent from the selected appliance profile are not added.
+The preset selects qualified defaults while remaining singleton capabilities
+continue to be visible as qualification gaps. A one-node install and an
+omitted availability policy retain the existing defaults.
+
+Ingress can also be selected independently using `deployment.ingress.replicas`
+(one to the verified server count), including on an existing three-node
+singleton-database installation. Preserve the existing TLS termination knob
+(`install.tls_termination`) and protected Cloudflare tunnel token configuration.
+The normal release loop reconciles the same policy on the bootstrap and all
+peers, with no database or application data reset.
+
+Phase 1 uses the bundled K3s Traefik chart configuration. Replicate Traefik
+across distinct enrolled servers with rolling updates, a disruption budget
+and ServiceLB on every inventory member. Preserve the singleton bootstrap
+placement, cross-namespace routing and transfer timeouts. Each requested
+Cloudflare replica uses the same signed connector binary and securely
+transferred tunnel token. Keep the existing remotely managed localhost origin
+contract. A release-owned host service tracks its local ServiceLB and withdraws
+the connector while its ingress transport is unavailable, restarting it when
+the path recovers. The connector's readiness endpoint is loopback-only.
+The release verifier checks per-server HTTPS routes, deployment placement
+and (when selected) each connector's active tunnel readiness.
+
+Direct LAN/EC2 ingress exposes the verified server address targets for an
+existing health-checked frontend. Optional `deployment.ingress.lan_vip`
+selects a reserved IPv4 address for the LAN floating frontend, using the
+signed, architecture-pinned kube-vip image from foundation. The installer
+validates the local subnet on each enrolled server and accepts
+`deployment.ingress.lan_interface` when the default route is unsuitable.
+A dedicated class-scoped Service forwards HTTP/HTTPS to Traefik and
+a controller on each enrolled server elects one address holder. This
+infrastructure DaemonSet in kube-system needs host networking and NET_ADMIN/
+NET_RAW capabilities to manage the floating address and ARP advertisements.
+The normal verification gate checks controller placement, the configured
+Service address, exactly one address holder and HTTPS against the reserved
+address. The dedicated Service explicitly configures the external IP so
+forwarding is independent of ServiceLB status reconciliation. Physical L2 failover qualification remains a separate drill. In cloud environments an external health-checked load balancer may
+use the same Traefik targets. Frontend selection belongs at installation time;
+neither a provider endpoint nor a site-specific address may enter the
+signed bundle.
+
+#### Geo data API and channel integration delivery
+
+The HA availability preset now selects two replicas of Geo and channel
+integration when the appliance profile enables them. Both use the same
+workload override and verified inventory placement policy, including
+controlled rolling updates and disruption budgets. Explicit replica counts
+remain supported. A standard one-node install keeps one replica.
+
+Geo uses the existing PostgreSQL provider and serializes schema application
+using the same transaction-scoped advisory lock in the chart initialization
+and the API process. Snapshot list, export, load and deletion coordinate via
+a shared PostgreSQL lock. A singleton with no shared target keeps its
+private bootstrap-local snapshot directory. On the distributed blob profile,
+Geo uses the appliance S3 service and the reserved `geo/zones` object prefix.
+An existing explicitly configured external S3 target is retained. Multiple Geo
+replicas require shared snapshot storage; the API never silently falls back to
+node-local snapshots. Operators can independently configure an external target
+even when the appliance-local blob provider remains a singleton.
+
+On an upgrade from local snapshots to shared storage, the installer quiesces
+the Geo deployment and copies every verified completed snapshot from enrolled
+servers in sequence using the signed Geo API image. Snapshot IDs, account
+ownership, timestamps and content digests are preserved, and the latest
+verified current pointer is retained. A retry validates previously copied
+objects and refuses conflicts. Local files are retained. The release loop
+resumes forward after shared-storage cutover begins rather than rolling back
+to node-local snapshot writers. The foundation bucket uses its configured
+credentials in the Geo namespace; operator-supplied external credentials
+remain separately scoped to their configured destination.
+
+Channel integration shares a file-backed JetStream delivery journal. The
+journal contains only hashed event identifiers, revisions, preparation leases
+and delivery states, with seven-day retention. It uses the same broker replica
+factor as the existing event transport and participates in the existing
+JetStream logical recovery set. An exclusive existing OTP durable consumer
+retains its acknowledgement position. Other replicas can serve signed
+webhooks and stand by to acquire the durable when its active subscriber exits.
+Readiness checks the journal and active subscriber. Preparation leases can
+be reclaimed before sending; compare-and-set ownership prevents an old
+worker from sending after takeover. An accepted or uncertain external send
+is suppressed on redelivery, including after a broker or pod restart.
+Explicit rate-limit/too-early responses may retry; a missing or uncertain
+provider response, a crash after initiating a send, or a partially submitted
+multi-message reply is recorded as uncertain or partial so the provider
+is not called again automatically. The user may request a new OTP when needed.
+Operator outreach remains a synchronous, deliberate send action; ambiguous
+outcomes are identified in the service response and logs. The upgrade pauses
+pre-journal channel pods before introducing the durable journal contract,
+and does not roll back to a sender that cannot read existing delivery claims.
+
+Local verification includes singleton and replicated chart renders,
+transactional schema creation and snapshot lock contention against disposable
+PostGIS, snapshot migration/retry/conflict checks, and the pinned one-node
+and three-node NATS broker workflows. Physical three-node pod/node failure,
+external provider reachability and full release-loop installation drills
+remain necessary to qualify production availability.
+
+Subsequent implementation order:
+
+1. Qualify actual ingress failover and stable LAN/remote frontends (including
+   the optional managed VIP path).
+2. Qualify Geo data API with shared snapshot storage and serialized schema
+   setup, and channel integration with durable cross-replica delivery
+   deduplication/explicit ambiguous-send handling.
+3. Qualify automation's scheduler, API and worker ownership/leases, and run
+   host-specific agents on each applicable inventory node.
+4. Qualify optional LAN DNS, artifact registry, model serving and individual
+   Zonapps with the capabilities and storage requirements of their own profiles.
+5. Perform physical one-node-loss/rejoin and recovery drills for each
+   advertised HA profile, including active sessions and acknowledged writes.
+
+No additional product profile is required for each combination of these
+components. The availability evidence must identify still-singleton critical
+dependencies. All existing platform source and signed bundle invariants,
+including preloading for both online and offline build-host modes, apply to
+each phase.
 
 ### Service-by-service rollout candidates
 
-The local chart currently hardcodes `replicas: 1` for most application
-Deployments. Several templates use `_helpers.tpl`'s `podNodeName` helper,
+The original singleton baseline used `replicas: 1` for most application
+Deployments. The qualified services now use the common workload policy. Several templates use `_helpers.tpl`'s `podNodeName` helper,
 which the installer feeds through `placement.nodeName`, and several use
 `Recreate` strategy. The top-level `replicaCount: 1` in chart values is not used
 by the control-plane Deployment. The existing `appliance-ctl/internal/helm/readiness.go`
@@ -657,9 +836,9 @@ Generalize chart schema, values, rendering, and install/upgrade checks together.
 | UI server | Two replicas | Verify session continuity, shared backend/keys, host log ownership on eligible nodes and rolling update. |
 | Auth and application identity | Two each | Shared database/keys, schema initialization serialized, request/OTP/session handling and pool recovery. Local OTP socket mode is a single-pod test workflow; qualify event delivery for production. |
 | Provider and offering services | Two each where required | Validate concurrent migrations, authorization, transactions, locks and business retries; prepare service log directories per eligible node. |
-| Geo data API | One while local/bootstrap contract exists; two after qualification | Current Geo init container applies schema and the Deployment mounts node-local logs and snapshots unless external snapshot storage is selected. Move shared snapshot state to the qualified provider; serialize schema initialization before multiple pods start. |
+| Geo data API | Two when Geo is enabled in the HA preset | Shared SQL and snapshot target, serialized migrations and snapshot operations, distributed placement, verified retained-data cutover. |
 | Control plane | One initially; two for HA-dependent routes | Current Deployment mounts an RWO data PVC, node-local metadata and logs. Audit all durable state, one-time bootstrap, scheduled/reconciliation work, login/session behavior and shared keys. Split singleton responsibilities from request-serving replicas where needed. |
-| Channel integration | One initially; qualify two for HA OTP/webhooks | `services/channel-integration/internal/otpdelivery/consumer.go` has process-local duplicate suppression and explicitly assumes one replica. Qualify durable idempotency and safe event processing before scaling. |
+| Channel integration | Two when channel integration is enabled in the HA preset | Replicated delivery journal, exclusive durable OTP consumer with standby takeover, cross-replica webhook claims and explicit ambiguous-send handling. |
 | Automation runtime and job workers | One coordinator; independently sized worker capacity where supported | Existing automation runtime has local data/metadata and a Recreate Deployment. Qualify ownership, leader election or idempotency and independent workflow execution placement. |
 | Mini-apps | Per app, initially one | `mini-apps.yaml` renders one replica and a bootstrap-node local PV per app. Scale only apps with a compatible durable storage and concurrency contract. |
 | Host agent and LAN DNS | Per applicable node or qualified service endpoint | Current host-agent socket and DNS listener are host-specific. A host daemon or DaemonSet is appropriate for per-node work; a Deployment replica count represents shared service endpoints. Preserve local network management behavior. |
@@ -1015,3 +1194,90 @@ a disposable single-server regression and CNPG install, a three-server LAN
 install with failover and backup/restore drills, and subsequent AWS storage
 and cross-AZ qualification. Continuous WAL/PITR and automatic provider
 conversion remain separate workstreams.
+
+## Automation runtime, durable workers and host agents
+
+Automation is a signed appliance capability. The existing runtime invokes
+signed automation documents, including the audit-export operation, and
+performs periodic audit checkpoint and retention work. The profile does not
+introduce additional automation capabilities or a general cron engine.
+
+- On PostgreSQL-backed appliances with automations enabled, the control plane
+  and runtime use the same audit, operation and metadata records. Export
+  results and custom metadata archives live in the appliance-internal bucket.
+  A standard single-node installation uses one runtime with the singleton
+  providers. The HA availability preset uses two distinct runtime replicas
+  with CNPG and distributed blob storage. The existing
+  `deployment.workloads.automation-runtime.replicas` accepts one to three
+  replicas subject to provider and inventory capacity.
+- Workers take a non-blocking transaction-scoped lock on an operation ID.
+  Interrupted transactions remain eligible for retry. Every export attempt
+  writes to its own object key, and the committed operation selects the
+  successful result. Periodic maintenance uses a transaction-scoped lock and
+  a database checkpoint, so concurrently starting replicas share one cadence.
+- Before converting an installed SQLite-backed automation runtime, zonctl
+  quiesces the old workload, mounts its retained claim and metadata directory
+  read-only, and runs the signed migration command. It verifies a consistent
+  SQLite backup and successful export objects in shared storage, copies active
+  and previous metadata records and operation IDs, and commits a durable
+  migration checkpoint. Completed legacy exports retain their original
+  bytes. Incomplete exports resume against the authoritative shared audit
+  chain. The old independent audit chain remains in the verified SQLite
+  snapshot and retained claim. After cutover begins, retries converge forward
+  rather than starting an old writer. No data deletion is required.
+- Host capability remains profile-selected. Each enrolled server gets one
+  native host daemon and a non-root HTTP adapter bound to its local socket.
+  Each adapter has a separate Service and is pinned to its inventory node.
+  Existing host routes default to the bootstrap server. Authorized console
+  callers may pass the enrolled Kubernetes node name in the `node` query
+  parameter to target that server. Unknown or unreachable hosts return an
+  error. The system backup endpoints retain bootstrap targeting. Existing
+  peer Wi-Fi and mDNS state survives daemon updates; initial peer setup does
+  not enable the bootstrap appliance mDNS alias.
+- Stage and application refresh prepare peer metadata, daemon packages,
+  signed binaries and host-local log directories before rollout. Installer
+  checks verify node-specific host adapters and Services as well as distinct
+  runtime replica placement. Host-agent resource overrides apply per instance.
+
+Qualification includes one-node and three-node chart rendering, shared
+operation claiming and worker interruption/recovery, legacy database and
+export migration including reruns, download from a different replica, and
+explicit host routing with a failed peer. A disposable physical multi-node
+cluster is needed to measure node-power-loss recovery and validate real
+host networking operations.
+
+
+## Portable recovery implementation
+
+The encrypted v2 recovery set is the independent appliance recovery path. It
+captures the quiesced logical PostgreSQL, object and JetStream data, appliance
+identity and required keys, supported persistent PVCs and bootstrap-owned host
+trees, plus the native etcd snapshot and server token. Artifacts are authenticated
+and checked before restore. The same install YAML accepts `recovery_set_path`
+and `recovery_key_file` for a fresh inventory; the installer uses the configured
+single-node or three-node storage providers and gates workload startup on import.
+An import journal binds retries to the same set and cluster and prevents replay
+after writers have started. Use the original signed bundle, mini-app and metadata
+inputs during recovery. Existing same-appliance logical migration remains on its
+legacy format.
+
+Qualification requires restoring an independently stored set onto fresh one-server
+and three-server installations, checking application identity, accounts, payments,
+mini-app state, object content, durable messaging, and restarting each node in
+turn. This physical exercise remains a deployment qualification step. Native
+same-cluster etcd restore, independent external Geo storage and continuous WAL/PITR
+need their own provider-aware procedures. See the operator guide for the backup
+and release configuration commands.
+
+### Sequential failover qualification
+
+Separate provider endpoint readiness from restored storage redundancy. The local
+three-member MinIO drill showed that an object acknowledged during a one-member
+outage can become unavailable if a different member is stopped before the first
+member heals. Require explicit healing completion and verify all objects before
+proceeding to the next one-member-loss scenario. The NATS drill waits for both
+stream followers to be current with zero lag before faulting another member.
+A planned appliance reset can now preflight a portable set on every enrolled
+server and retire only its verified provider storage, retaining the filesystem
+mountpoints for fresh recovery. Perform that reset only after the independently
+stored recovery set has been verified and source writers are stopped.

@@ -72,12 +72,17 @@ def test_real_target_patcher_preserves_audience_origins_and_metadata() -> None:
                    PATCH_PROVIDER_ORIGIN="https://partners.fixture.test:8443",
                    PATCH_OPERATOR_ORIGIN="https://staff.fixture.test:9443",
                    PATCH_DEPLOYMENT_CONFIG_JSON='{"workloads":{"ui-server":{"replicas":1}}}')
-        result = subprocess.run(["python3", "-", str(helper), *([""] * 21)],
+        result = subprocess.run(["python3", "-", str(helper), *([""] * 18), "restore-recovery-set", "/secure/set", "/secure/key", "restore-recovery-set"],
                                 input=patcher, env=env, capture_output=True, text=True)
         assert result.returncode == 0, result.stderr
         body = helper.read_text()
         for name in ("PUBLIC_ORIGIN", "PROVIDER_ORIGIN", "OPERATOR_ORIGIN"):
             assert f'{name}="{env["PATCH_" + name]}"' in body
+        for name, value in (("BOOTSTRAP_MODE", "restore-recovery-set"),
+                            ("RECOVERY_SET_PATH", "/secure/set"),
+                            ("CONFIGURATION_ARCHIVE_KEY_FILE", "/secure/key"),
+                            ("CONFIRM", "restore-recovery-set")):
+            assert f'{name}="{value}"' in body, (name, body)
         decoded = _bash('source "$HELPER"; printf "%s" "$DEPLOYMENT_CONFIG_JSON"', {"HELPER": str(helper)})
         assert decoded.returncode == 0, decoded.stderr
         assert json.loads(decoded.stdout) == json.loads(env["PATCH_DEPLOYMENT_CONFIG_JSON"])
@@ -638,6 +643,23 @@ def test_deployment_config_json() -> None:
 
 
 
+def test_deployment_policy_inherited_from_receipt() -> None:
+    with tempfile.TemporaryDirectory() as raw:
+        receipt = Path(raw) / "receipt.json"
+        deployment = {"profile": "cnpg-postgres-v1", "messaging": {"mode": "clustered"},
+                      "workloads": {"ui-server": {"replicas": 2}}}
+        receipt.write_text(json.dumps({"installedDeployment": deployment}))
+        for requested, want in (("", deployment), ('{"workloads":{}}', {"workloads": {}})):
+            result = _bash(f'source "{COMMON_SH}"; deployment_config_for_receipt "$REQUESTED" "$RECEIPT"',
+                           {"REQUESTED": requested, "RECEIPT": str(receipt)})
+            assert result.returncode == 0, result.stderr
+            assert json.loads(result.stdout) == want
+        receipt.write_text('{"installedDeployment":null}')
+        result = _bash(f'source "{COMMON_SH}"; deployment_config_for_receipt "" "$RECEIPT"',
+                       {"RECEIPT": str(receipt)})
+        assert result.returncode == 0 and not result.stdout
+
+
 def test_coordinated_application_preload_peer_order() -> None:
     text = RUN_INSTALL.read_text()
     start = text.index("# Every enrolled server must have")
@@ -692,8 +714,39 @@ EMBEDDED_ETCD_OPERATION=upgrade
     failed = _bash(setup + block, {"TARGET_PEER_SERVER_ALIASES": peers, "FAIL_PEER": "server-b"})
     assert failed.returncode != 0 and "cleanup:server-b" in failed.stdout and "stage:server-c" not in failed.stdout
 
+def test_ingress_replica_policy_and_protected_token() -> None:
+    for deployment, nodes, expected in (
+        ("", 1, 1), ("{}", 3, 1),
+        ('{"availability":"ha"}', 3, 3),
+        ('{"availability":"ha","ingress":{"replicas":2}}', 3, 2),
+        ('{"ingress":{"replicas":1}}', 3, 1),
+    ):
+        result = _bash(f'source "{COMMON_SH}"; deployment_ingress_replica_count "$DEPLOYMENT" "$NODES"',
+                       {"DEPLOYMENT": deployment, "NODES": str(nodes)})
+        assert result.returncode == 0 and int(result.stdout) == expected, result.stderr
+    bad = _bash(f'source "{COMMON_SH}"; deployment_ingress_replica_count "$DEPLOYMENT" 1',
+                {"DEPLOYMENT": '{"ingress":{"replicas":3}}'})
+    assert bad.returncode != 0
+    with tempfile.TemporaryDirectory() as raw:
+        token_file = Path(raw) / "token"
+        token_file.write_text("fixture-tunnel-token")
+        result = _bash(f'source "{COMMON_SH}"; ' + r"""
+ssh() {
+  [[ "$*" != *fixture-tunnel-token* ]] || return 1
+  [[ "$*" == *'umask 077'* ]] || return 1
+  [[ "$(cat)" == fixture-tunnel-token ]] || return 1
+  printf '%s\n' /tmp/zon-cloudflared-token.Abc12345
+}
+stage_cloudflare_token fixture "$TOKEN_FILE"
+""", {"TOKEN_FILE": str(token_file)})
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip() == "/tmp/zon-cloudflared-token.Abc12345"
+
+
 def main() -> None:
     test_deployment_config_json()
+    test_ingress_replica_policy_and_protected_token()
+    test_deployment_policy_inherited_from_receipt()
     test_coordinated_application_preload_peer_order()
     test_origin_config_validation_and_lifecycle_arguments()
     test_real_target_patcher_preserves_audience_origins_and_metadata()

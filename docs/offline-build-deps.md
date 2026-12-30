@@ -89,6 +89,7 @@ Host tooling: **podman** is required on PATH. No skopeo/buildah fallback paths.
 | Package | LAN artifact | Consumed by |
 |---|---|---|
 | `development-container` | `$DEV_REGISTRY/$DEV_IMAGE_REPO/dev-build:<tag>` | **Build-host tooling only** (online GHCR + offline LAN); also `appliance-code` local service builds. Not packaged into appliance packs. |
+| `kube-vip` | `files/kube-vip/v1.3.2/${TARGET_ARCH}/kube-vip-image.tar` | Optional LAN ingress virtual IP controller |
 | `message-broker` | `build-cache/nats:2.10.26-alpine-${TARGET_ARCH}` | NATS JetStream broker image |
 | `postgis` | `build-cache/postgis:16-3.7-${TARGET_ARCH}` | Platform database image for every profile. It holds the control-plane database and, on application-core, the geodata database. |
 | `cloudnative-pg` | `build-cache/cnpg-operator:1.31.0-${TARGET_ARCH}`, `build-cache/cnpg-postgis:16.16-3.7.0-202612211009-standard-trixie-${TARGET_ARCH}`, files `cloudnative-pg/0.30.0/cloudnative-pg-0.30.0.tgz` | Explicit CNPG candidate only; current default releases do not require these inputs. |
@@ -285,7 +286,7 @@ third_party_freeze:
 - `require`: restore on hit; fail closed on miss (run `make freeze-third-party`)
 
 Frozen today (final `.run/` archives / trees): inference-runtime, dns-server,
-host-packages, blob-storage, message-broker.
+host-packages, blob-storage, message-broker, kube-vip.
 On a fingerprint hit, packaging restores into `.run/` and **skips** the
 skopeo/buildah export for that artifact.
 Product-owned images (artifact-server, inference-manager, control-plane, UI,

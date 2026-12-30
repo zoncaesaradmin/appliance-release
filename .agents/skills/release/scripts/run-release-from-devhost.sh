@@ -171,6 +171,23 @@ if [[ -n "${INSTALL_CONFIG}" ]]; then
   require_embedded_etcd_product_targets
 fi
 
+PORTABLE_RECOVERY_INSTALL=false
+if [[ -n "${INSTALL_CONFIG}" ]]; then
+  recovery_path="$(config_get_optional "${INSTALL_CONFIG}" "install.recovery_set_path" || true)"
+  recovery_key="$(config_get_optional "${INSTALL_CONFIG}" "install.recovery_key_file" || true)"
+  if [[ -n "${recovery_path}" || -n "${recovery_key}" ]]; then
+    [[ "${recovery_path}" == /* && "${recovery_key}" == /* ]] || fail "portable recovery requires absolute bootstrap recovery set and key paths"
+    ! bool_true "${FORCE_APPLICATION_REFRESH}" && ! bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}" && ! bool_true "${CLEAN_REINSTALL_DISCARD_DATA}" || fail "portable recovery requires a fresh target"
+    [[ -n "${PRODUCT_VERSION:-$(config_get_optional "${BUILD_PUBLISH_CONFIG}" "release.version" || true)}" ]] || fail "portable recovery requires release.version for the original signed release"
+    PORTABLE_RECOVERY_INSTALL=true
+    if [[ "$(resolve_install_bundle_transport "${INSTALL_CONFIG}")" == "devhost_scp" ]]; then
+      archived_export="$(config_get_optional "${INSTALL_CONFIG}" "install.recovery_bundle_export_dir" || true)"
+      [[ "${archived_export}" == /* ]] || fail "portable recovery with devhost_scp requires install.recovery_bundle_export_dir on the devhost"
+      resolve_target_bundle_export_dir "" "${archived_export}" >/dev/null
+    fi
+  fi
+fi
+
 require_devhost_release_checkout "${SCRIPT_DIR}"
 code_repo_dir="$(zon_workspace_repo appliance-code)"
 zon_workspace_repo appliance-ctl >/dev/null
@@ -198,7 +215,7 @@ fi
 # Full build/publish leaves multi-GB OCI copies under .run/appliance-release.
 # Wipe prior runs before creating this run's directory so disk does not grow
 # across retries (build host HOME/.run is cleaned separately over SSH).
-if [[ -n "${BUILD_PUBLISH_CONFIG}" && -z "${REUSE_BUILD_RUN_DIR}" ]]; then
+if [[ -n "${BUILD_PUBLISH_CONFIG}" && -z "${REUSE_BUILD_RUN_DIR}" ]] && ! bool_true "${PORTABLE_RECOVERY_INSTALL}"; then
   if [[ -n "${RUN_DIR}" ]]; then
     _run_root="$(appliance_release_run_root_from_run_dir "${RUN_DIR}" || true)"
     if [[ -n "${_run_root}" ]]; then
@@ -245,7 +262,7 @@ if bool_true "${FORCE_APPLICATION_REFRESH}"; then
   release_stage_finish 0
 fi
 
-if [[ -n "${BUILD_PUBLISH_CONFIG}" && -z "${REUSE_BUILD_RUN_DIR}" ]]; then
+if [[ -n "${BUILD_PUBLISH_CONFIG}" && -z "${REUSE_BUILD_RUN_DIR}" ]] && ! bool_true "${PORTABLE_RECOVERY_INSTALL}"; then
   release_branch="$(config_get_optional "${BUILD_PUBLISH_CONFIG}" release_workspace.remote_repo_ref || true)"
   release_branch="${release_branch:-main}"
   update_source_pins=true
@@ -276,6 +293,10 @@ if [[ -n "${BUILD_PUBLISH_CONFIG}" && -z "${REUSE_BUILD_RUN_DIR}" ]]; then
     build_publish_args+=(--collect-bundle-export)
   fi
   bash "${SCRIPT_DIR}/run-build-and-publish-on-build-host.sh" "${build_publish_args[@]}"
+elif bool_true "${PORTABLE_RECOVERY_INSTALL}"; then
+  release_stage_skip prepareSources 'portable recovery uses the original signed release'
+  release_stage_skip buildPublish 'portable recovery uses the archived or previously published signed export'
+  log "── buildPublish: skipped (portable recovery)"
 elif [[ -n "${REUSE_BUILD_RUN_DIR}" ]]; then
   release_stage_skip prepareSources 'install retry reuses previously verified signed bundle and source pins'
   release_stage_skip buildPublish 'install retry reuses previously verified signed bundle; no rebuild'
@@ -334,6 +355,11 @@ PY
   fi
   if [[ -n "$(config_get_optional "${INSTALL_CONFIG}" "install.enable_default_license" || true)" ]]; then
     ENABLE_DEFAULT_LICENSE="$(config_require_bool "${INSTALL_CONFIG}" "install.enable_default_license")"
+  fi
+  if [[ -n "$(config_get_optional "${INSTALL_CONFIG}" "install.recovery_set_path" || true)" ]]; then
+    BOOTSTRAP_ADMIN="false"
+    BOOTSTRAP_OPERATOR="false"
+    ENABLE_DEFAULT_LICENSE="false"
   fi
   if bool_true "${BOOTSTRAP_OPERATOR}" && ! bool_true "${BOOTSTRAP_ADMIN}"; then
     fail "install.bootstrap_operator requires install.bootstrap_admin=true"

@@ -282,6 +282,33 @@ printf '%s\\n' "$2" > openapi/PLATFORM_REVISION
         assert git(ui, "rev-parse", "HEAD") == original_ui
         protected.unlink()
 
+        ctl = workspace / "appliance-ctl"
+        fixture_path = "vendor/github.com/minio/minio-go/v7/pkg/credentials/credentials.json"
+        fixture = ctl / fixture_path
+        fixture.parent.mkdir(parents=True)
+        # Exact credential-process example from minio-go/v7 v7.0.90.
+        fixture_text = '''{
+    "Version": 1,
+    "SessionToken": "token",
+    "AccessKeyId": "accessKey",
+    "SecretAccessKey": "secret",
+    "Expiration": "9999-04-27T16:02:25.000Z"
+}
+'''
+        original_ctl = git(ctl, "rev-parse", "HEAD")
+        fixture.write_text(fixture_text.replace('"secret"', '"changed-fixture-value"'))
+        denied = subprocess.run(cmd, capture_output=True, text=True)
+        assert denied.returncode != 0 and fixture_path in denied.stderr, denied.stdout + denied.stderr
+        assert git(ctl, "rev-parse", "HEAD") == original_ctl
+        fixture.write_text(fixture_text)
+
+        other_credentials = ctl / "credentials.json"
+        other_credentials.write_text(fixture_text)
+        denied = subprocess.run(cmd, capture_output=True, text=True)
+        assert denied.returncode != 0 and "pending paths: credentials.json" in denied.stderr
+        assert git(ctl, "rev-parse", "HEAD") == original_ctl
+        other_credentials.unlink()
+
         git(ui, "remote", "rename", "origin", "fixture-origin")
         denied = subprocess.run(cmd, capture_output=True, text=True)
         assert denied.returncode != 0 and "appliance-ui needs an origin remote" in denied.stderr
@@ -318,6 +345,7 @@ printf '%s\\n' "$2" > openapi/PLATFORM_REVISION
             repo = workspace / name
             assert git(repo, "log", "-1", "--format=%s") == "Automated release"
             assert git(root / f"{name}.git", "rev-parse", "main") == git(repo, "rev-parse", "HEAD")
+        assert git(ctl, "show", f"HEAD:{fixture_path}") == fixture_text.strip()
         ui_commit = git(ui, "rev-parse", "HEAD")
         assert git(release, "show", "HEAD:configs/signed-sources.env") == original_pins
 

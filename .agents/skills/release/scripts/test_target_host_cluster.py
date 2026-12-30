@@ -342,7 +342,9 @@ def test_verify_target_probes_every_server_ip() -> None:
         "/readyz",
         "cluster-ha-check",
         "--pack-dir",
-        "application HTTPS HA: pending",
+        "replicated ingress is not selected",
+        "ingress_replica_count",
+        "cloudflare-connectors.log",
     ):
         assert want in text, want
     common = COMMON_SH.read_text(encoding="utf-8")

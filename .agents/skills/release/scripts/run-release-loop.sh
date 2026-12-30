@@ -314,6 +314,10 @@ for ((ATTEMPT=1; ATTEMPT<=MAX_ATTEMPTS; ATTEMPT++)); do
 
   echo "attempt=$ATTEMPT stage=release status=failed" >"$ATTEMPT_DIR/status"
   log "attempt $ATTEMPT failed; release log=$RELEASE_LOG"
+  if [[ -n "$(config_get_optional "$INSTALL_CONFIG" "install.recovery_set_path" || true)" || -n "$(config_get_optional "$INSTALL_CONFIG" "install.recovery_key_file" || true)" ]]; then
+    die "portable recovery failed; resume the same signed release and recovery set after inspecting $RELEASE_LOG"
+  fi
+
   if grep -Fq '── prepareSources' "$RELEASE_LOG" && ! grep -Fq '── buildPublish' "$RELEASE_LOG"; then
     echo "attempt=$ATTEMPT stage=prepareSources status=failed" >"$ATTEMPT_DIR/status"
     die "source preparation failed; inspect $RELEASE_LOG"

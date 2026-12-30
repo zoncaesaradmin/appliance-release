@@ -188,6 +188,14 @@ read_install_origins "${INSTALL_CONFIG}"
 TLS_TERMINATION="$(config_get_optional "${INSTALL_CONFIG}" "install.tls_termination" || true)"
 TLS_TERMINATION="$(printf '%s' "${TLS_TERMINATION}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
 DEPLOYMENT_CONFIG_JSON="$(deployment_config_json "${INSTALL_CONFIG}")" || fail "invalid install.deployment config"
+PORTABLE_RECOVERY_PATH="$(config_get_optional "${INSTALL_CONFIG}" "install.recovery_set_path" || true)"
+PORTABLE_RECOVERY_KEY_FILE="$(config_get_optional "${INSTALL_CONFIG}" "install.recovery_key_file" || true)"
+if [[ -n "${PORTABLE_RECOVERY_PATH}" || -n "${PORTABLE_RECOVERY_KEY_FILE}" ]]; then
+  [[ "${PORTABLE_RECOVERY_PATH}" == /* && "${PORTABLE_RECOVERY_KEY_FILE}" == /* ]] || fail "install.recovery_set_path and install.recovery_key_file must be absolute paths on the bootstrap target"
+  if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}" || bool_true "${CLEAN_REINSTALL_DISCARD_DATA}" || bool_true "${FORCE_APPLICATION_REFRESH}"; then
+    fail "portable recovery requires a fresh target and cannot be combined with refresh or clean-reinstall flags"
+  fi
+fi
 AUTH_SERVICE_OTP_DELIVERY_MODE="$(config_get_optional "${INSTALL_CONFIG}" "install.auth_service_otp_delivery_mode" || true)"
 AUTH_SERVICE_OTP_DELIVERY_MODE="$(printf '%s' "${AUTH_SERVICE_OTP_DELIVERY_MODE}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
 if [[ -n "${AUTH_SERVICE_OTP_DELIVERY_MODE}" && "${AUTH_SERVICE_OTP_DELIVERY_MODE}" != "local" && "${AUTH_SERVICE_OTP_DELIVERY_MODE}" != "event" ]]; then
@@ -296,7 +304,13 @@ fi
 BUNDLE_EXPORT_DIR=""
 REMOTE_BUNDLE_ROOT=""
 if [[ "${BUNDLE_TRANSPORT}" == "devhost_scp" ]]; then
-  BUNDLE_EXPORT_DIR="$(resolve_target_bundle_export_dir "${RUN_DIR}")"
+  if [[ -n "${PORTABLE_RECOVERY_PATH}" ]]; then
+    recovery_export="$(config_get_optional "${INSTALL_CONFIG}" "install.recovery_bundle_export_dir" || true)"
+    [[ "${recovery_export}" == /* ]] || fail "portable recovery with devhost_scp requires install.recovery_bundle_export_dir"
+    BUNDLE_EXPORT_DIR="$(resolve_target_bundle_export_dir "${RUN_DIR}" "${recovery_export}")"
+  else
+    BUNDLE_EXPORT_DIR="$(resolve_target_bundle_export_dir "${RUN_DIR}")"
+  fi
   REMOTE_BUNDLE_ROOT="$(target_bundle_remote_root "${RELEASE_VERSION}" "${RUN_DIR}")"
   # Keep downloads and extraction beside the copied export so one cleanup
   # removes the complete temporary bundle footprint from the target.
@@ -354,7 +368,6 @@ SCRIPT_PATH="/tmp/install-release-${RELEASE_VERSION}.sh"
 LOCAL_HELPER="$(skill_release_repo_root "${SCRIPT_DIR}")/scripts/install-release.sh"
 [[ -f "${LOCAL_HELPER}" ]] || fail "local install helper missing: ${LOCAL_HELPER}"
 CHANNEL_INTEGRATION_RUNTIME_REMOTE="/tmp/zon-channel-integration-runtime-${RELEASE_VERSION}.json"
-CLOUDFLARE_TUNNEL_TOKEN_REMOTE="/tmp/zon-cloudflared-tunnel-token-${RELEASE_VERSION}"
 GEO_SNAPSHOT_CREDENTIALS_REMOTE="/tmp/zon-geo-snapshot-credentials-${RELEASE_VERSION}.json"
 TLS_CERT_REMOTE="/tmp/zon-tls-cert-${RELEASE_VERSION}.pem"
 TLS_KEY_REMOTE="/tmp/zon-tls-key-${RELEASE_VERSION}.pem"
@@ -475,7 +488,7 @@ try:
 except (OSError,TypeError,ValueError):
     current,bootstrap={},{}
 if current.get("installedVersion")==v and bootstrap.get("phase")=="finalized":
-    print("")
+    print("{}")
     raise SystemExit(0)
 def digest(path):
     h=hashlib.sha256()
@@ -503,16 +516,22 @@ def valid(path):
     except (OSError,KeyError,TypeError,ValueError):
         return False
 candidates=[path for path in root.glob("clean-reinstall-"+v+"-*") if path.is_dir() and valid(path)]
-print(max(candidates,key=lambda path:path.name) if candidates else "")'
+if candidates:
+    candidate=max(candidates,key=lambda path:path.name)
+    receipt=json.loads((candidate/"installed-state.json").read_text(encoding="utf-8"))
+    print(json.dumps({"path":str(candidate),"installedDeployment":receipt.get("deployment")}))
+else:
+    print("{}")'
   release_version_q="$(shell_quote "${RELEASE_VERSION}")"
   pending_recovery_cmd="set -euo pipefail
 printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' python3 -c $(shell_quote "${recovery_discovery_python}") ${release_version_q}"
   if ! run_ssh_captured "${TARGET_BOOTSTRAP_HOST}" "${pending_recovery_log}" "${pending_recovery_cmd}"; then
     fail "could not inspect pending clean-reinstall recovery sets; no lifecycle operation selected"
   fi
-  pending_recovery_path="$(awk 'NF { value=$0 } END { print value }' "${pending_recovery_log}")"
+  pending_recovery_path="$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("path",""))' < "${pending_recovery_log}")"
   if [[ "${pending_recovery_path}" == "/var/lib/zon/recovery/clean-reinstall-${RELEASE_VERSION}-"* ]]; then
     RECOVERY_SET_REMOTE="${pending_recovery_path}"
+    DEPLOYMENT_CONFIG_JSON="$(deployment_config_for_receipt "${DEPLOYMENT_CONFIG_JSON}" "${pending_recovery_log}")" || fail "invalid pending recovery deployment receipt"
     PENDING_RECOVERY_RESUMED="true"
     python3 - "${CLEAN_REINSTALL_RECOVERY_METADATA}" "${RELEASE_VERSION}" "${RECOVERY_SET_REMOTE}" <<'PY'
 import json
@@ -699,9 +718,32 @@ except (OSError, ValueError):
 print("true" if data.get("zonctlPresent") else "false")
 PY
 )"
+  target_deployment_changed="$(python3 - "${target_upgrade_probe_log}" "${DEPLOYMENT_CONFIG_JSON}" <<'PYCONFIG'
+import json
+import sys
+from pathlib import Path
+receipt = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+requested = json.loads(sys.argv[2]) if sys.argv[2] else None
+print("true" if receipt.get("haMigrationPending") or
+      (requested is not None and requested != (receipt.get("installedDeployment") or {})) else "false")
+PYCONFIG
+)"
+  if ! bool_true "${CLEAN_REINSTALL_DISCARD_DATA}"; then
+    DEPLOYMENT_CONFIG_JSON="$(deployment_config_for_receipt "${DEPLOYMENT_CONFIG_JSON}" "${target_upgrade_probe_log}")" || fail "invalid installed deployment receipt"
+  fi
+  target_recovery_pending="$(python3 -c 'import json,sys; print("true" if json.load(sys.stdin).get("recoveryPending") else "false")' < "${target_upgrade_probe_log}")"
+  target_migration_pending="$(python3 -c 'import json,sys; print("true" if json.load(sys.stdin).get("haMigrationPending") else "false")' < "${target_upgrade_probe_log}")"
+  [[ "${target_recovery_pending}" != "true" ]] || fail "target has a pending recovery operation; resume it with zonctl before running a release"
+  if [[ "${target_migration_pending}" == "true" ]] && { bool_true "${CLEAN_REINSTALL_DISCARD_DATA}" || bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; }; then
+    fail "target has a pending infrastructure migration; resume the coordinated upgrade before clean reinstall"
+  fi
+  target_clustered_storage="$(python3 -c 'import json,sys; receipt=json.load(sys.stdin); d=receipt.get("installedDeployment") or {}; print("true" if d.get("messaging") or d.get("blob_storage") or receipt.get("preparedInfrastructurePolicy") else "false")' < "${target_upgrade_probe_log}")"
   TARGET_INSTALLED_VERSION="${target_installed_version}"
   TARGET_INSTALLED_RELEASE_ID="${target_installed_release_id}"
   TARGET_ZONCTL_PRESENT="${target_zonctl_present}"
+  if bool_true "${CLEAN_REINSTALL_DISCARD_DATA}" || bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then
+    [[ "${target_clustered_storage}" != "true" ]] || fail "clustered infrastructure requires coordinated recovery or volume retirement before clean reinstall"
+  fi
   if bool_true "${CLEAN_REINSTALL_DISCARD_DATA}"; then
     run_clean_reinstall_discard_data
     EMBEDDED_ETCD_OPERATION="stage"
@@ -710,6 +752,8 @@ PY
     if discover_pending_clean_recovery; then
       PENDING_RECOVERY_RESUMED="true"
     fi
+    requested_clustered_storage="$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]) if sys.argv[1] else {}; print("true" if d.get("messaging") or d.get("blob_storage") else "false")' "${DEPLOYMENT_CONFIG_JSON}")"
+    [[ "${requested_clustered_storage}" != "true" ]] || fail "enable clustered infrastructure through the normal retained-data upgrade, rather than clean reinstall"
     run_clean_reinstall_recovery
     # factory-reset removes the bootstrap receipt and K3s. Recreate the
     # substrate first; the coordinator finalizes it afterwards and restores
@@ -744,8 +788,8 @@ PY
       fail "--force-application-refresh requires the installed version (${target_installed_version}) to match the bundle version (${RELEASE_VERSION}); use a normal signed upgrade for a version change"
     EMBEDDED_ETCD_OPERATION="upgrade"
     APPLICATION_ONLY_REFRESH="1"
-    log "application refresh requested for installed release ${target_installed_version}; selecting coordinated workload upgrade (K3s and persistent data are preserved)"
-  elif [[ -n "${target_installed_version}" && ( "${target_installed_version}" != "${RELEASE_VERSION}" || ( -n "${CANDIDATE_RELEASE_ID}" && "${target_installed_release_id}" != "${CANDIDATE_RELEASE_ID}" ) ) ]]; then
+    log "application refresh requested for installed release ${target_installed_version}; zonctl validates any deployment policy transition"
+  elif [[ -n "${target_installed_version}" && ( "${target_deployment_changed}" == "true" || "${target_installed_version}" != "${RELEASE_VERSION}" || ( -n "${CANDIDATE_RELEASE_ID}" && "${target_installed_release_id}" != "${CANDIDATE_RELEASE_ID}" ) ) ]]; then
     EMBEDDED_ETCD_OPERATION="upgrade"
     if [[ "${target_installed_version}" != "${RELEASE_VERSION}" ]]; then
       log "target has release ${target_installed_version}; selecting coordinated upgrade to ${RELEASE_VERSION}"
@@ -788,7 +832,8 @@ fi
 # Every enrolled server must have the same verified application images and
 # workload log directories before the bootstrap node changes Deployments.
 # Reuse the existing signed helper and transport; do not deliver runtime
-# credentials or modify server membership on peers.
+# unrelated credentials or modify server membership on peers. A replicated
+# ingress connector receives its explicitly configured, protected token.
 if [[ "${EMBEDDED_ETCD_OPERATION}" == "upgrade" && -n "${TARGET_PEER_SERVER_ALIASES:-}" ]]; then
   peer_servers=()
   snapshot_newline_list "${TARGET_PEER_SERVER_ALIASES:-}" peer_servers
@@ -807,10 +852,19 @@ if [[ "${EMBEDDED_ETCD_OPERATION}" == "upgrade" && -n "${TARGET_PEER_SERVER_ALIA
       fi
       fail "could not transfer preload inputs to ${peer}"
     fi
-    peer_env="$(append_env_assignments "" BASE_URL "${BASE_URL}" BEARER_TOKEN "${BEARER_TOKEN}" TLS_INSECURE "${TLS_INSECURE}" PRODUCT_VERSION "${RELEASE_VERSION}" PATH_PREFIX "${PATH_PREFIX}" DNS_ZONE "${DNS_ZONE}" OUT_DIR "${OUT_DIR}" NODE_NAME "${peer_node}" EMBEDDED_ETCD_OPERATION preload CLUSTER_INVENTORY_FILE "${CLUSTER_INVENTORY_REMOTE}" DEPLOYMENT_CONFIG_JSON "${DEPLOYMENT_CONFIG_JSON}" AUTH_SERVICE_OTP_DELIVERY_MODE "${AUTH_SERVICE_OTP_DELIVERY_MODE}")"
+    peer_env="$(append_env_assignments "" BASE_URL "${BASE_URL}" BEARER_TOKEN "${BEARER_TOKEN}" TLS_INSECURE "${TLS_INSECURE}" PRODUCT_VERSION "${RELEASE_VERSION}" PATH_PREFIX "${PATH_PREFIX}" DNS_ZONE "${DNS_ZONE}" OUT_DIR "${OUT_DIR}" NODE_NAME "${peer_node}" EMBEDDED_ETCD_OPERATION preload CLUSTER_INVENTORY_FILE "${CLUSTER_INVENTORY_REMOTE}" DEPLOYMENT_CONFIG_JSON "${DEPLOYMENT_CONFIG_JSON}" AUTH_SERVICE_OTP_DELIVERY_MODE "${AUTH_SERVICE_OTP_DELIVERY_MODE}" TLS_TERMINATION "${TLS_TERMINATION:-}")"
+    peer_token=""
+    if [[ -n "${CLOUDFLARE_TUNNEL_TOKEN_FILE:-}" ]] && (( $(deployment_ingress_replica_count "${DEPLOYMENT_CONFIG_JSON}" "${TARGET_SERVER_COUNT}") > 1 )); then
+      peer_token="$(stage_cloudflare_token "${peer}" "${CLOUDFLARE_TUNNEL_TOKEN_FILE}")" || fail "could not provision protected tunnel token on ${peer}"
+      peer_env="$(append_env_assignments "${peer_env}" CLOUDFLARE_TUNNEL_TOKEN_FILE "${peer_token}")"
+    fi
     peer_cmd="set -euo pipefail; printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' env ${peer_env} bash $(shell_quote "${SCRIPT_PATH}") --appliance-name $(shell_quote "${APPLIANCE_NAME}") --appliance-profile $(shell_quote "${APPLIANCE_PROFILE}")"
+    if [[ -n "${peer_token}" ]]; then
+      peer_cmd="trap 'rm -f -- $(shell_quote "${peer_token}")' EXIT; ${peer_cmd}"
+    fi
     log "preparing verified application images on ${peer}"
     if ! run_ssh_logged "${peer}" "${peer_log}" "${peer_cmd}"; then
+      if [[ -n "${peer_token}" ]]; then ssh -q -T "${peer}" "rm -f -- $(shell_quote "${peer_token}")" </dev/null || true; fi
       if [[ "${BUNDLE_TRANSPORT}" == "devhost_scp" ]]; then
         cleanup_target_bundle_export "${peer}" "${REMOTE_BUNDLE_ROOT}" "${target_sudo_password}" >/dev/null 2>&1 || true
       fi
@@ -825,12 +879,22 @@ fi
 stage_bundle_for_target
 
 # Fully concrete remote command: no permanent target env; sudo auth from this job only.
+if [[ -n "${PORTABLE_RECOVERY_PATH}" && "${EMBEDDED_ETCD_OPERATION}" == "upgrade" ]]; then
+  fail "portable recovery requires a fresh or interrupted recovery installation"
+fi
 BOOTSTRAP_MODE="fresh"
 RECOVERY_SET_PATH=""
+RECOVERY_KEY_PATH=""
 RECOVERY_CONFIRM=""
 if bool_true "${PENDING_RECOVERY_RESUMED}"; then
   BOOTSTRAP_MODE="restore-recovery-set"
   RECOVERY_SET_PATH="${RECOVERY_SET_REMOTE}"
+  RECOVERY_CONFIRM="restore-recovery-set"
+fi
+if [[ -n "${PORTABLE_RECOVERY_PATH}" && "${EMBEDDED_ETCD_OPERATION}" == "finalize" ]]; then
+  BOOTSTRAP_MODE="restore-recovery-set"
+  RECOVERY_SET_PATH="${PORTABLE_RECOVERY_PATH}"
+  RECOVERY_KEY_PATH="${PORTABLE_RECOVERY_KEY_FILE}"
   RECOVERY_CONFIRM="restore-recovery-set"
 fi
 image_pull_exports=""
@@ -859,7 +923,8 @@ if [[ -n "${CHANNEL_INTEGRATION_RUNTIME_FILE}" ]]; then
   CHANNEL_INTEGRATION_RUNTIME_PATCH="${CHANNEL_INTEGRATION_RUNTIME_REMOTE}"
 fi
 if [[ -n "${CLOUDFLARE_TUNNEL_TOKEN_FILE}" ]]; then
-  CLOUDFLARE_TUNNEL_TOKEN_PATCH="${CLOUDFLARE_TUNNEL_TOKEN_REMOTE}"
+  log "uploading protected Cloudflare tunnel token to ${TARGET_HOST}"
+  CLOUDFLARE_TUNNEL_TOKEN_PATCH="$(stage_cloudflare_token "${TARGET_HOST}" "${CLOUDFLARE_TUNNEL_TOKEN_FILE}")" || fail "could not provision protected tunnel token on ${TARGET_HOST}"
 fi
 if [[ -n "${TLS_CERT_FILE}" ]]; then
   TLS_CERT_PATCH="${TLS_CERT_REMOTE}"
@@ -889,11 +954,6 @@ if [[ -n "${CHANNEL_INTEGRATION_RUNTIME_FILE}" ]]; then
   log "uploading protected channel integration runtime to ${TARGET_HOST}:${CHANNEL_INTEGRATION_RUNTIME_REMOTE}"
   scp -q "${CHANNEL_INTEGRATION_RUNTIME_FILE}" "${TARGET_HOST}:${CHANNEL_INTEGRATION_RUNTIME_REMOTE}"
   ssh -q -T "${TARGET_HOST}" "chmod 0600 $(shell_quote "${CHANNEL_INTEGRATION_RUNTIME_REMOTE}")"
-fi
-if [[ -n "${CLOUDFLARE_TUNNEL_TOKEN_FILE}" ]]; then
-  log "uploading protected Cloudflare tunnel token to ${TARGET_HOST}:${CLOUDFLARE_TUNNEL_TOKEN_REMOTE}"
-  scp -q "${CLOUDFLARE_TUNNEL_TOKEN_FILE}" "${TARGET_HOST}:${CLOUDFLARE_TUNNEL_TOKEN_REMOTE}"
-  ssh -q -T "${TARGET_HOST}" "chmod 0600 $(shell_quote "${CLOUDFLARE_TUNNEL_TOKEN_REMOTE}")"
 fi
 if [[ -n "${GEO_SNAPSHOT_CREDENTIALS_FILE}" ]]; then
   log "uploading protected Geo snapshot credentials to ${TARGET_HOST}:${GEO_SNAPSHOT_CREDENTIALS_REMOTE}"
@@ -959,6 +1019,7 @@ application_only_refresh=$(shell_quote "${APPLICATION_ONLY_REFRESH}")
 cluster_inventory_file=$(shell_quote "${CLUSTER_INVENTORY_REMOTE}")
 bootstrap_mode=$(shell_quote "${BOOTSTRAP_MODE}")
 recovery_set_path=$(shell_quote "${RECOVERY_SET_PATH}")
+recovery_key_path=$(shell_quote "${RECOVERY_KEY_PATH}")
 recovery_confirm=$(shell_quote "${RECOVERY_CONFIRM}")
 ${image_pull_exports}
 
@@ -996,7 +1057,7 @@ export PATCH_GEO_SNAPSHOT_PREFIX=\"\${geo_snapshot_prefix}\"
 export PATCH_GEO_SNAPSHOT_CREDENTIALS_FILE=\"\${geo_snapshot_credentials_file}\"
 export PATCH_APPLICATION_ONLY_REFRESH=\"\${application_only_refresh}\"
 
-python3 - \"\${script_path}\" \"\${base_url}\" \"\${bearer}\" \"\${tls_insecure}\" \"\${version}\" \"\${prefix}\" \"\${dns_zone}\" \"\${extra_tls_sans}\" \"\${out_dir}\" \"\${image_pull_registry}\" \"\${image_pull_username_env}\" \"\${image_pull_token_env}\" \"\${image_pull_tls_verify_env}\" \"\${node_name}\" \"\${cluster_init}\" \"\${force_adopt}\" \"\${auth_service_otp_delivery_mode}\" \"\${embedded_etcd_operation}\" \"\${cluster_inventory_file}\" \"\${bootstrap_mode}\" \"\${recovery_set_path}\" \"\${recovery_confirm}\" <<'PY'
+python3 - \"\${script_path}\" \"\${base_url}\" \"\${bearer}\" \"\${tls_insecure}\" \"\${version}\" \"\${prefix}\" \"\${dns_zone}\" \"\${extra_tls_sans}\" \"\${out_dir}\" \"\${image_pull_registry}\" \"\${image_pull_username_env}\" \"\${image_pull_token_env}\" \"\${image_pull_tls_verify_env}\" \"\${node_name}\" \"\${cluster_init}\" \"\${force_adopt}\" \"\${auth_service_otp_delivery_mode}\" \"\${embedded_etcd_operation}\" \"\${cluster_inventory_file}\" \"\${bootstrap_mode}\" \"\${recovery_set_path}\" \"\${recovery_key_path}\" \"\${recovery_confirm}\" <<'PY'
 from pathlib import Path
 import json
 import os
@@ -1025,8 +1086,9 @@ import sys
     cluster_inventory_file,
     bootstrap_mode,
     recovery_set_path,
+    recovery_key_path,
     recovery_confirm,
-) = sys.argv[1:25]
+) = sys.argv[1:]
 public_origin = os.environ[\"PATCH_PUBLIC_ORIGIN\"]
 provider_origin = os.environ[\"PATCH_PROVIDER_ORIGIN\"]
 operator_origin = os.environ[\"PATCH_OPERATOR_ORIGIN\"]
@@ -1100,6 +1162,7 @@ text = set_assign(text, \"EMBEDDED_ETCD_OPERATION\", embedded_etcd_operation)
 text = set_assign(text, \"CLUSTER_INVENTORY_FILE\", cluster_inventory_file)
 text = set_assign(text, \"BOOTSTRAP_MODE\", bootstrap_mode)
 text = set_assign(text, \"RECOVERY_SET_PATH\", recovery_set_path)
+text = set_assign(text, \"CONFIGURATION_ARCHIVE_KEY_FILE\", recovery_key_path)
 text = set_assign(text, \"CONFIRM\", recovery_confirm)
 text = set_assign(text, \"APPLICATION_ONLY_REFRESH\", application_only_refresh)
 Path(path).write_text(text, encoding=\"utf-8\")
@@ -1150,6 +1213,7 @@ python3 - "${RUN_DIR}/metadata/install.json" \
   "${TARGET_INSTALLED_RELEASE_ID}" \
   "${FORCE_APPLICATION_REFRESH}" \
   "${CLEAN_REINSTALL_DISCARD_DATA}" \
+  "${DEPLOYMENT_CONFIG_JSON}" \
   "${install_log}" <<'PY'
 import json
 import sys
@@ -1183,6 +1247,7 @@ from pathlib import Path
     target_installed_release_id,
     force_application_refresh,
     clean_reinstall_discard_data,
+    deployment_config_json,
     install_log,
 ) = sys.argv[1:]
 
@@ -1206,6 +1271,7 @@ payload = {
     "operatorOrigin": operator_origin or None,
     "channelIntegrationOrigin": channel_integration_origin or None,
     "tlsTermination": tls_termination or None,
+    "deployment": json.loads(deployment_config_json) if deployment_config_json else None,
     "imagePullRegistry": image_pull_registry or None,
     "extraTlsSans": extra_tls_sans or None,
     "installMode": "public-helper",

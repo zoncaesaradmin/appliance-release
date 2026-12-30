@@ -206,6 +206,32 @@ deps_oci_login() {
   echo "${DEV_REGISTRY_TOKEN}" | podman login ${tls} --username "${DEV_REGISTRY_USER}" --password-stdin "${host}"
 }
 
+# Store upstream compressed layers verbatim when the signed platform digest
+# must survive mirroring. Container-storage pull/save can recompress layers.
+deps_export_pinned_oci_archive() {
+  local source="$1" arch="$2" destination="$3" reference="$4"
+  mkdir -p "$(dirname "${destination}")"
+  rm -f "${destination}"
+  if command -v skopeo >/dev/null 2>&1; then
+    skopeo copy --preserve-digests --override-os linux --override-arch "${arch}"       "docker://${source}" "oci-archive:${destination}:${reference}"
+  elif [[ "$(uname -s)" == Darwin ]] && command -v podman >/dev/null 2>&1; then
+    # The developer's existing Podman VM carries skopeo. Stream the archive
+    # back rather than assuming the VM mounts the developer checkout.
+    podman machine ssh "set -eu; archive=\$(mktemp /tmp/zon-pinned-oci.XXXXXXXX.tar); trap 'rm -f -- "\$archive"' EXIT; rm -f -- "\$archive"; skopeo copy --preserve-digests --override-os linux --override-arch $(printf '%q' "${arch}") $(printf '%q' "docker://${source}") "oci-archive:\$archive:$(printf '%q' "${reference}")" >&2; cat "\$archive"" >"${destination}"
+  else
+    echo "deps-common: digest-preserving OCI export requires skopeo from the shared dev-build tooling" >&2
+    return 1
+  fi
+}
+
+deps_verify_pinned_oci_archive() {
+  local archive="$1" expected="$2" actual
+  actual="$(tar -xOf "${archive}" index.json | python3 -c 'import json,sys; manifests=json.load(sys.stdin)["manifests"]; assert len(manifests)==1; print(manifests[0]["digest"])')"
+  if [[ "${actual}" != "${expected}" ]]; then
+    echo "deps-common: OCI digest mismatch for ${archive}: expected ${expected}, got ${actual}" >&2
+    return 1
+  fi
+}
 # Pull upstream SRC into local storage as LOCAL_REF; optionally push to DEST.
 # ARCHITECTURE is required (amd64|arm64) — no default.
 deps_mirror_oci() {

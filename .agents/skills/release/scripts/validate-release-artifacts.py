@@ -1204,6 +1204,14 @@ def main() -> int:
                 bundle_dir=bundle_manifest_path.parent,
                 required_repositories=cnpg_repositories,
             )
+        vip_repository = "registry.local/kube-vip"
+        if any(image_ref_repository(str(image.get("imageReference", ""))) == vip_repository
+               for image in (artifacts.get("extraOCIImages") or [])):
+            checked["lanIngressVIP"] = validate_extra_oci_images(
+                artifacts, release_input_path.parent, entries_by_path, [],
+                bundle_dir=bundle_manifest_path.parent,
+                required_repositories=(vip_repository,),
+            )
         if require_inference:
             checked["inference"] = validate_inference(
                 release_input,

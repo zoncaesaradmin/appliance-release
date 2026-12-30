@@ -190,6 +190,44 @@ Behavior:
 `zonctl upgrade` takes and verifies a backup automatically before changing
 anything.
 
+## Portable Appliance Recovery
+
+For current single-server and three-server profiles, make an encrypted recovery
+set on the bootstrap host while every enrolled node is healthy:
+
+```bash
+umask 077
+openssl rand -out /secure/recovery.key 32
+sudo zonctl backup --cluster-inventory /secure/source-inventory.json \
+  --recovery-set /secure/recovery-set \
+  --portable-recovery --configuration-archive-key-file /secure/recovery.key
+```
+
+Keep the enrolled source inventory JSON from the original deployment.
+Store the set, original signed release packs and matching mini-app/metadata
+inputs independently of the cluster, and retain the key separately. To recover,
+copy the set and protected key to the fresh bootstrap host, select the original
+signed release and the desired node inventory, then set the following in the
+normal install YAML:
+
+```yaml
+install:
+  recovery_set_path: /secure/recovery-set
+  recovery_key_file: /secure/recovery.key
+```
+
+Set `release.version` to the original signed version in the build/publish YAML.
+For `devhost_scp`, set `install.recovery_bundle_export_dir` to the archived
+export on the devhost. Run the ordinary release workflow without refresh or
+reset flags; it uses the original signed release directly. Recovery
+restores the appliance identity and declared persistent data before starting the
+applications and skips new administrator provisioning. Retry using the same set.
+Native etcd snapshots are retained with their original token inside the encrypted
+set. Fresh inventory recovery builds new etcd membership from the signed release.
+Unsupported persistent storage and external Geo snapshot destinations fail backup
+rather than silently omit that data. The backup recovers the fenced recovery
+point, and subsequent writes require a newer backup.
+
 ## Recovery And Day-2 Operations
 
 Repair a failed or interrupted operation:

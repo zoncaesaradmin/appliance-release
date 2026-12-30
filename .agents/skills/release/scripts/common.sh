@@ -276,6 +276,10 @@ transaction = read("transaction.json")
 print(json.dumps({
     "installedVersion": installed.get("installedVersion", ""),
     "installedReleaseId": installed.get("installedReleaseId", ""),
+    "installedDeployment": installed.get("deployment"),
+    "preparedInfrastructurePolicy": bootstrap.get("infrastructurePolicy", ""),
+    "haMigrationPending": (root / "ha-migration.json").is_file(),
+    "recoveryPending": any((root / name).is_file() for name in ("ha-backup.json", "ha-restore.json")),
     "bootstrapPhase": bootstrap.get("phase", ""),
     "finalizationInterrupted": transaction.get("type") == "cluster-finalize" and transaction.get("status") == "in-progress",
     "zonctlPresent": Path("/usr/local/bin/zonctl").is_file(),
@@ -331,6 +335,52 @@ config_get_optional() {
 
 deployment_config_json() {
   python3 "${CONFIG_QUERY}" --optional-json "$1" install.deployment
+}
+
+# Omitted deployment configuration retains the installed policy on every
+# enrolled server. An explicit object always remains the operator's request.
+deployment_config_for_receipt() {
+  local requested="$1" receipt="$2"
+  if [[ -n "${requested}" ]]; then
+    printf '%s\n' "${requested}"
+    return
+  fi
+  python3 - "${receipt}" <<'PYCONFIG'
+import json
+import sys
+with open(sys.argv[1], encoding="utf-8") as source:
+    deployment = json.load(source).get("installedDeployment")
+if deployment is not None:
+    if not isinstance(deployment, dict):
+        raise SystemExit("invalid deployment receipt")
+    print(json.dumps(deployment, separators=(",", ":")))
+PYCONFIG
+}
+
+# The coordinator only needs this count to scope protected credential delivery
+# and installed verification. zonctl validates the full deployment policy.
+deployment_ingress_replica_count() {
+  python3 - "$1" "$2" <<'PYCONFIG'
+import json, sys
+config = json.loads(sys.argv[1]) if sys.argv[1] else {}
+nodes = int(sys.argv[2])
+ingress = config.get("ingress") or {}
+count = ingress.get("replicas")
+if count is None:
+    count = nodes if config.get("availability") == "ha" else 1
+if type(count) is not int or not 1 <= count <= nodes:
+    raise SystemExit("invalid ingress replica count for server inventory")
+print(count)
+PYCONFIG
+}
+
+# Send the tunnel token only over SSH stdin into a private, unique remote file.
+# No token bytes are ever part of arguments, environment variables, or logs.
+stage_cloudflare_token() {
+  local host="$1" source="$2" remote_token
+  remote_token="$(ssh -q -T "${host}" 'umask 077; token_file=$(mktemp /tmp/zon-cloudflared-token.XXXXXXXX) || exit 1; if cat > "$token_file"; then printf "%s\n" "$token_file"; else rm -f -- "$token_file"; exit 1; fi' < "${source}")" || return 1
+  [[ "${remote_token}" =~ ^/tmp/zon-cloudflared-token\.[[:alnum:]]{8}$ ]] || return 1
+  printf '%s\n' "${remote_token}"
 }
 
 resolve_config_path() {
@@ -836,6 +886,13 @@ probe_k3s_api_target() {
 probe_server_https_target() {
   local alias="$1"
   local ip="$2"
+  local origin_host="${3:-}"
+  if [[ -n "${origin_host}" ]]; then
+    local code=""
+    code="$(ssh -q -T -n "${alias}" "curl -ksS -o /dev/null -w '%{http_code}' --connect-timeout 8 --max-time 15 --resolve $(shell_quote "${origin_host}:443:${ip}") $(shell_quote "https://${origin_host}/")" 2>/dev/null || true)"
+    [[ "${code}" =~ ^(200|301|302|401|403)$ ]]
+    return
+  fi
   if bool_true "${TARGET_REMOTE_ADDRESS_DISCOVERY:-false}"; then
     local code=""
     # Traefik is exposed on the node address, not on loopback. The K3s API
@@ -1186,7 +1243,7 @@ resolve_install_bundle_transport() {
 # target; install-release.sh performs the authoritative checksum verification.
 resolve_target_bundle_export_dir() {
   local run_dir="$1"
-  local export_dir="${run_dir}/artifacts/export"
+  local export_dir="${2:-${run_dir}/artifacts/export}"
   [[ -d "${export_dir}" ]] || fail "devhost_scp requires collected bundle export: ${export_dir}"
   [[ -f "${export_dir}/release-index.yaml" ]] || fail "devhost_scp bundle export is missing release-index.yaml: ${export_dir}"
   [[ -f "${export_dir}/release-signing.pub" ]] || fail "devhost_scp bundle export is missing release-signing.pub: ${export_dir}"

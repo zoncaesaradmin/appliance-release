@@ -976,7 +976,7 @@ case "${EMBEDDED_ETCD_OPERATION}" in
     upgrade_args=(upgrade "${lifecycle_args[@]}" --cluster-inventory "${CLUSTER_INVENTORY_FILE}")
     if [[ "${APPLICATION_ONLY_REFRESH}" == "1" ]]; then
       upgrade_args+=(--application-only)
-      echo "[5/5] Refreshing application rollouts only (K3s, infrastructure releases, and persistent data are preserved)."
+      echo "[5/5] Requesting application refresh; zonctl validates the installed deployment policy."
     else
       echo "[5/5] Coordinating an in-place embedded-etcd workload upgrade (K3s and persistent data are preserved)."
     fi

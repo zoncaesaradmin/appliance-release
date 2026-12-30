@@ -38,7 +38,7 @@ verify-api:
 # script-only remnants (for example git-runtime-container and workflows) must
 # not enter the build/clean loops as if they were seed packages.
 DEPS := $(sort $(patsubst deps/%/Makefile,%,$(wildcard deps/*/Makefile)))
-SEED_IN_TOOLING_DEPS := artifact-server-bases service-build-bases
+SEED_IN_TOOLING_DEPS := artifact-server-bases service-build-bases kube-vip
 
 .PHONY: list-deps seed-build-deps seed-build-deps-build seed-build-deps-push seed-build-deps-login freeze-third-party
 list-deps:

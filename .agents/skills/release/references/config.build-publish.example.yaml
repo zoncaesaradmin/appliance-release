@@ -35,7 +35,7 @@
 #   3) Publish through bundle_store: appliance_files (DEV_*) or the temporary
 #      static_http bootstrap directory
 #
-# Offline seed coverage (TARGET_ARCH=amd64 make seed-build-deps → every deps/* package), including:
+# Offline seed coverage (TARGET_ARCH=amd64 make seed-build-deps → every deps/* package), including the optional kube-vip LAN ingress controller:
 #   development-container, artifact-server-bases,
 #   dns (coredns), inference (ollama), service-build-bases, host-packages,
 #   platform-inputs (k3s/helm). TARGET_ARCH is required when seeding (no default):

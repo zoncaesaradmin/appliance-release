@@ -21,12 +21,42 @@ fail() {
   exit 1
 }
 
+is_known_vendored_fixture() {
+  local repo="$1" path="$2"
+  # minio-go/v7 v7.0.90 ships a credential-process example with dummy values.
+  # Allow only the exact upstream file so modified credentials still fail.
+  [[ "${repo##*/}" == appliance-ctl &&
+    "$path" == vendor/github.com/minio/minio-go/v7/pkg/credentials/credentials.json &&
+    -f "$repo/$path" && ! -L "$repo/$path" ]] || return 1
+  python3 - "$repo/$path" <<'PYCODE'
+import hashlib
+from pathlib import Path
+import sys
+
+digest = hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest()
+sys.exit(digest != "dfaa21c7caa1017b92db202830224dc645fc908766deabaf9586b5018927ea8c")
+PYCODE
+}
+
+check_whitespace() {
+  local repo="$1"
+  shift
+  # The Go dependency tree preserves upstream files byte-for-byte. Enforce
+  # whitespace on owned sources, while secret-path checks still cover vendor.
+  if [[ "${repo##*/}" == appliance-ctl ]]; then
+    git -C "$repo" diff "$@" --check -- . ':(exclude)vendor/**'
+  else
+    git -C "$repo" diff "$@" --check
+  fi
+}
+
 check_paths() {
   local path
   while IFS= read -r -d '' path; do
     case "${path##*/}" in
       .env.example|.env.sample|.env.template) ;;
       .env|.env.*|*.pem|*.key|*.p12|*.pfx|*.token|id_rsa|id_ed25519|credentials.json|service-account.json|secrets.json)
+        if is_known_vendored_fixture "$1" "$path"; then continue; fi
         fail "${1##*/} has a likely secret among its pending paths: ${path}"
         ;;
     esac
@@ -55,8 +85,8 @@ for name in "${repos[@]}"; do
   elif [[ "${name}" != appliance-ui ]]; then
     make --no-print-directory -C "${repo}" clean
   fi
-  git -C "${repo}" diff --check
-  git -C "${repo}" diff --cached --check
+  check_whitespace "${repo}"
+  check_whitespace "${repo}" --cached
   check_paths "${repo}" < <(git -C "${repo}" status --porcelain -z --untracked-files=all --no-renames |
     while IFS= read -r -d '' entry; do printf '%s\0' "${entry:3}"; done)
 done
@@ -123,7 +153,7 @@ PYCODE
     check_paths "${repo}" < <(git -C "${repo}" status --porcelain -z --untracked-files=all --no-renames |
       while IFS= read -r -d '' entry; do printf '%s\0' "${entry:3}"; done)
     git -C "${repo}" add -A
-    git -C "${repo}" diff --cached --check
+    check_whitespace "${repo}" --cached
     git -C "${repo}" commit -m "${message}"
   fi
   printf '%s %s\n' "${name}" "$(git -C "${repo}" rev-parse HEAD)"

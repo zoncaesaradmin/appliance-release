@@ -2117,6 +2117,33 @@ if [[ "${K3S_VERSION}" == "${CNPG_K3S_VERSION}" ]]; then
   CNPG_CHART_ARG="--cnpg-operator-chart /workspace/.run/${cnpg_chart_name}"
 fi
 
+# kube-vip is bundled with the qualified embedded-etcd candidate, but is
+# only deployed when a site reserves a LAN ingress address.
+if [[ "${K3S_VERSION}" == "${CNPG_K3S_VERSION}" ]]; then
+  source "${RELEASE_REPO_DIR}/deps/kube-vip/pins.env"
+  case "${TARGET_ARCH}" in
+    amd64) kube_vip_digest="${KUBE_VIP_DIGEST_AMD64}" ;;
+    arm64) kube_vip_digest="${KUBE_VIP_DIGEST_ARM64}" ;;
+    *) exit 2 ;;
+  esac
+  kube_vip_archive="${CODE_REPO_DIR}/.run/kube-vip-image.tar"
+  kube_vip_expected="registry.local/kube-vip@${kube_vip_digest}"
+  if offline_build_enabled; then
+    require_seed_package kube-vip
+    files_api_download "kube-vip/${KUBE_VIP_VERSION}/${TARGET_ARCH}/kube-vip-image.tar" "${kube_vip_archive}" || {
+      echo "build-full-bundle: missing seeded kube-vip OCI archive" >&2
+      exit 1
+    }
+    kube_vip_ref="$(finalize_bundled_oci_archive "${kube_vip_archive}" registry.local/kube-vip "${kube_vip_expected}")"
+    [[ "${kube_vip_ref}" == "${kube_vip_expected}" ]] || { echo "build-full-bundle: seeded kube-vip manifest digest mismatch" >&2; exit 1; }
+  else
+    kube_vip_ref="$(export_bundled_oci_archive "${UPSTREAM_IMAGE}" "${kube_vip_expected}" "${kube_vip_archive}")"
+  fi
+  BUNDLED_IMAGE_ARCHIVES+=("/workspace/.run/kube-vip-image.tar")
+  BUNDLED_IMAGE_REFS+=("${kube_vip_ref}")
+  unset UPSTREAM_IMAGE CACHE_NAME CACHE_TAG_BASE
+fi
+
 ARTIFACT_SERVER_IMAGE_ARCHIVE_FOR_DEV=""
 ARTIFACT_SERVER_IMAGE_REF=""
 
