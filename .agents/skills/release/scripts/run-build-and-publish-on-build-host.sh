@@ -315,6 +315,15 @@ if bool_true "${COLLECT_BUNDLE_EXPORT}"; then
   if ! scp -q -r "${BUILD_HOST}:${REMOTE_EXPORT_DIR}/." "${local_export_dir}/"; then
     fail "could not collect published bundle export from ${BUILD_HOST}:${REMOTE_EXPORT_DIR}"
   fi
+  python3 - "${RUN_DIR}/metadata/build-publish.json" "${local_export_dir}/build-publish.json" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+receipt = json.loads(Path(sys.argv[1]).read_text())
+keys = ("releaseVersion", "releaseId", "platformRevision", "uiRevision")
+Path(sys.argv[2]).write_text(json.dumps({key: receipt[key] for key in keys}) + "\n")
+PY
   log "bundle export collected to ${local_export_dir}"
 fi
 

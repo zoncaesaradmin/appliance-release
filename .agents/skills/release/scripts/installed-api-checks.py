@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tarfile
 from urllib.parse import urlsplit
 
 from verification_results import command_result
@@ -112,9 +113,44 @@ def installed_mini_apps(run_dir, authentication_requested=False):
         raise ValueError("invalid signed-catalog selection in target verification evidence") from None
 
 
+def recover_build_receipt(run_dir, archive_dir):
+    """Reuse the original build's revision when replaying an archived release."""
+    receipt = run_dir / "metadata/build-publish.json"
+    if not archive_dir:
+        return receipt
+    archive = Path(archive_dir).resolve()
+    candidates = (archive / "build-publish.json", archive.parent.parent / "metadata/build-publish.json")
+    original = next((candidate for candidate in candidates if candidate.is_file()), None)
+    if original is None:
+        return receipt
+    build = json.loads(original.read_text())
+    installed = json.loads((run_dir / "metadata/install.json").read_text())
+    if not isinstance(build, dict) or not isinstance(installed, dict):
+        raise ValueError("invalid archived build or installed release receipt")
+    version = installed.get("releaseVersion")
+    if not isinstance(version, str) or not re.fullmatch(r"[A-Za-z0-9._\-]+", version) or build.get("releaseVersion") != version:
+        raise ValueError("archived build receipt does not match the recovery release version")
+    packs = list(archive.glob(f"appliance-{version}-foundation-*.tar.gz"))
+    if len(packs) != 1:
+        raise ValueError("archived build receipt requires its original foundation pack")
+    try:
+        with tarfile.open(packs[0], "r:gz") as pack:
+            manifest = json.load(pack.extractfile(f"appliance-{version}-foundation/release-manifest.json"))
+    except (KeyError, tarfile.TarError, TypeError) as exc:
+        raise ValueError("archived foundation pack has no release manifest") from exc
+    if not isinstance(manifest, dict) or not build.get("releaseId") or build["releaseId"] != manifest.get("releaseId"):
+        raise ValueError("archived build receipt does not match the original signed release ID")
+    if receipt.is_file():
+        current = json.loads(receipt.read_text())
+        if isinstance(current, dict) and current.get("releaseId") == build["releaseId"] and current.get("platformRevision") == build.get("platformRevision"):
+            return receipt
+    receipt.write_text(json.dumps(build) + "\n")
+    return receipt
+
+
 def run(code_dir, run_dir, base_url, profile, connect_ip="", insecure=False,
         provider_origin="", operator_origin="", require_mini_app_auth=False,
-        local_otp_actors_file="", local_otp_target="", local_otp_mode=""):
+        local_otp_actors_file="", local_otp_target="", local_otp_mode="", recovery_archive_dir=""):
     path = run_dir / "metadata/installed-api.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     evidence = {"status": "failed", "baseUrl": base_url, "profile": profile,
@@ -122,7 +158,7 @@ def run(code_dir, run_dir, base_url, profile, connect_ip="", insecure=False,
                 "startedAt": datetime.now(timezone.utc).isoformat(), "checks": []}
     path.write_text(json.dumps(evidence) + "\n")
     try:
-        receipt = run_dir / "metadata/build-publish.json"
+        receipt = recover_build_receipt(run_dir, recovery_archive_dir)
         pinned_revision = None
         if receipt.is_file():
             build = json.loads(receipt.read_text())
@@ -316,8 +352,10 @@ if __name__ == "__main__":
     parser.add_argument("--local-otp-actors-file", default="")
     parser.add_argument("--local-otp-target", default="")
     parser.add_argument("--local-otp-mode", default="")
+    parser.add_argument("--recovery-archive-dir", default="")
     args = parser.parse_args()
     raise SystemExit(run(args.code_dir.resolve(), args.run_dir.resolve(), args.base_url,
                          args.expected_profile, args.connect_ip, args.insecure,
                          args.provider_origin, args.operator_origin, args.require_mini_app_auth,
-                         args.local_otp_actors_file, args.local_otp_target, args.local_otp_mode))
+                         args.local_otp_actors_file, args.local_otp_target, args.local_otp_mode,
+                         args.recovery_archive_dir))

@@ -549,6 +549,12 @@ PRODUCT_OPERATOR_ORIGIN="$(verification_target_origin "${PRODUCT_OPERATOR_ORIGIN
 log "running product API checks against ${PRODUCT_BASE_URL} (target IP: ${CLIENT_CONNECT_IP:-DNS})"
 product_args=(--code-dir "${code_repo_dir}" --run-dir "${RUN_DIR}" --base-url "${PRODUCT_BASE_URL}"
   --expected-profile "${APPLIANCE_PROFILE}" --insecure)
+if [[ -n "$(config_get_optional "${INSTALL_CONFIG}" install.recovery_set_path || true)" ]]; then
+  recovery_archive="$(config_get_optional "${INSTALL_CONFIG}" install.recovery_bundle_export_dir || true)"
+  if [[ -n "${recovery_archive}" ]]; then
+    product_args+=(--recovery-archive-dir "${recovery_archive}")
+  fi
+fi
 if [[ -n "${CLIENT_CONNECT_IP}" ]]; then
   product_args+=(--connect-ip "${CLIENT_CONNECT_IP}")
 fi

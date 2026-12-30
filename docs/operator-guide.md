@@ -204,8 +204,8 @@ sudo zonctl backup --cluster-inventory /secure/source-inventory.json \
 ```
 
 Keep the enrolled source inventory JSON from the original deployment.
-Store the set, original signed release packs and matching mini-app/metadata
-inputs independently of the cluster, and retain the key separately. To recover,
+Store the set, original signed release packs, build/publish receipt and matching
+mini-app/metadata inputs independently of the cluster, and retain the key separately. To recover,
 copy the set and protected key to the fresh bootstrap host, select the original
 signed release and the desired node inventory, then set the following in the
 normal install YAML:
@@ -217,8 +217,10 @@ install:
 ```
 
 Set `release.version` to the original signed version in the build/publish YAML.
-For `devhost_scp`, set `install.recovery_bundle_export_dir` to the archived
-export on the devhost. Run the ordinary release workflow without refresh or
+Set `install.recovery_bundle_export_dir` to the archived export on the devhost
+when available. It is required for `devhost_scp`. Keep its `build-publish.json`
+receipt alongside the packs so verification uses the original platform revision
+even after the source pins change. Run the ordinary release workflow without refresh or
 reset flags; it uses the original signed release directly. Recovery
 restores the appliance identity and declared persistent data before starting the
 applications and skips new administrator provisioning. Retry using the same set.

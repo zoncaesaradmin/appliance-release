@@ -2,10 +2,12 @@
 """Local product-client orchestration fixtures; no claim of real ingress coverage."""
 import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
 import subprocess
+import tarfile
 import tempfile
 import unittest
 
@@ -119,6 +121,31 @@ print(json.dumps({"status": "warning" if unrun else "passed", "profile": profile
 
 
 class InstalledClientTest(unittest.TestCase):
+    def test_archived_recovery_uses_original_build_receipt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            archive = root / "archive"
+            archive.mkdir()
+            run = root / "run"
+            (run / "metadata").mkdir(parents=True)
+            (run / "metadata/install.json").write_text(json.dumps({"releaseVersion": "1.2.3"}))
+            build = {"releaseVersion": "1.2.3", "releaseId": "original-release", "platformRevision": "a" * 40}
+            (archive / "build-publish.json").write_text(json.dumps(build))
+            manifest = json.dumps({"releaseId": "original-release"}).encode()
+            with tarfile.open(archive / "appliance-1.2.3-foundation-amd64.tar.gz", "w:gz") as pack:
+                entry = tarfile.TarInfo("appliance-1.2.3-foundation/release-manifest.json")
+                entry.size = len(manifest)
+                pack.addfile(entry, io.BytesIO(manifest))
+            receipt = installed.recover_build_receipt(run, archive)
+            self.assertEqual(json.loads(receipt.read_text()), build)
+            receipt.write_text(json.dumps({"releaseId": "stale", "platformRevision": "b" * 40}))
+            self.assertEqual(json.loads(installed.recover_build_receipt(run, archive).read_text()), build)
+            receipt.unlink()
+            build["releaseId"] = "other-release"
+            (archive / "build-publish.json").write_text(json.dumps(build))
+            with self.assertRaisesRegex(ValueError, "original signed release ID"):
+                installed.recover_build_receipt(run, archive)
+
     def test_pinned_build_uses_its_client_and_contract_instead_of_local_main(self):
         for legacy in (False, True):
             with self.subTest(legacy=legacy), tempfile.TemporaryDirectory() as tmp:
