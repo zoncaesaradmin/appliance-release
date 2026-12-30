@@ -58,8 +58,9 @@ install:
 
   # Optional per-installation workload policy. Omitting it preserves chart
   # defaults (including the current singleton PostgreSQL and application pods).
-  # The initial policy supports resource overrides for enabled foundation/app
-  # Deployments; replica values remain 1 until per-service HA qualification.
+  # Resource overrides apply to enabled foundation/app Deployments. For the
+  # CNPG three-server profile, the five application services shown below also
+  # support one to three replicas spread across the verified inventory.
   # Use nested YAML mappings (the runner's small config reader also accepts JSON).
   # deployment:
   #   profile: single-node-postgres-v1
@@ -77,13 +78,37 @@ install:
 
   # CNPG database candidate (fresh LAN inventory only; signed K3s candidate
   # and operator artifacts required). The database instance count follows the
-  # odd server inventory, while application replicas retain their defaults.
+  # odd server inventory. Optional workload overrides use the same configuration
+  # for a fresh install or coordinated application refresh. Auth replicas > 1
+  # require auth_service_otp_delivery_mode: event (local OTP is pod-local).
   # deployment:
   #   profile: cnpg-postgres-v1
   #   environment: lan
   #   database:
   #     storage_class: zon-local-ha
   #     storage_size: 8Gi
+  #   # Optional stateful HA for a fresh three-node installation. Each node
+  #   # needs a dedicated XFS mount at /data/zon/blob-storage-ha for MinIO.
+  #   # Existing singleton data requires a separately qualified migration.
+  #   messaging:
+  #     mode: clustered
+  #     storage_size: 2Gi
+  #   blob_storage:
+  #     mode: distributed
+  #     storage_size: 100Gi
+  #   workloads:
+  #     controlplane:
+  #       replicas: 2
+  #     ui-server:
+  #       replicas: 2
+  #     auth-service:
+  #       replicas: 2
+  #     application-identity:
+  #       replicas: 2
+  #     provider-svc:
+  #       replicas: 2
+  #     offering-svc:
+  #       replicas: 2
 
   # application-core includes provider workflows and Geo zone editing. Publish
   # build_flow.appliance_packs: foundation,app-stack,provider-stack,geo-stack.

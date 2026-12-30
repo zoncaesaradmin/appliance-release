@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # install-release.sh — target-host operation helper for the embedded-etcd runner.
 #
-# The release runner supplies an inventory-bound `stage`, `upgrade`, or
+# The release runner supplies an inventory-bound `stage`, `preload`, `upgrade`, or
 # `finalize` operation. This helper intentionally has no standalone fresh
 # install, agent-join, or one-host fallback path.
 set -euo pipefail
@@ -234,8 +234,8 @@ fi
 if [[ -z "${APPLIANCE_PROFILE}" ]]; then
   APPLIANCE_PROFILE="core"
 fi
-if [[ "${EMBEDDED_ETCD_OPERATION}" != "stage" && "${EMBEDDED_ETCD_OPERATION}" != "upgrade" && "${EMBEDDED_ETCD_OPERATION}" != "finalize" ]]; then
-  echo "install-release: this product requires EMBEDDED_ETCD_OPERATION=stage, upgrade, or finalize from the embedded-etcd release coordinator" >&2
+if [[ "${EMBEDDED_ETCD_OPERATION}" != "stage" && "${EMBEDDED_ETCD_OPERATION}" != "upgrade" && "${EMBEDDED_ETCD_OPERATION}" != "finalize" && "${EMBEDDED_ETCD_OPERATION}" != "preload" ]]; then
+  echo "install-release: this product requires EMBEDDED_ETCD_OPERATION=stage, preload, upgrade, or finalize from the embedded-etcd release coordinator" >&2
   exit 2
 fi
 if [[ "${BOOTSTRAP_MODE}" != "fresh" && "${BOOTSTRAP_MODE}" != "restore-recovery-set" ]]; then
@@ -803,7 +803,7 @@ chmod +x "${ZONCTL}"
 # A fresh retry with a durable bootstrap receipt must use the same release,
 # even when the distributor's version alias now points to another signed build.
 # zonctl verifies the selected manifest and its signature before staging.
-if [[ ! -f "${STATE_DIR}/installed-state.json" && -f "${STATE_DIR}/cluster-bootstrap-state.json" ]]; then
+if [[ "${EMBEDDED_ETCD_OPERATION}" != "preload" && ! -f "${STATE_DIR}/installed-state.json" && -f "${STATE_DIR}/cluster-bootstrap-state.json" ]]; then
   python3 - "${STATE_DIR}/cluster-bootstrap-state.json" "${BUNDLE_DIR}/release-manifest.json" <<'PY'
 import json
 from pathlib import Path
@@ -956,6 +956,20 @@ case "${EMBEDDED_ETCD_OPERATION}" in
     rm -f "${install_stdout}" "${install_stderr}"
     exit 1
     ;;
+  preload)
+    require_nonempty "CLUSTER_INVENTORY_FILE" "${CLUSTER_INVENTORY_FILE}"
+    [[ -f "${CLUSTER_INVENTORY_FILE}" ]] || { echo "install-release: cluster inventory is not a file" >&2; exit 2; }
+    preload_args=(cluster-server-stage "${lifecycle_args[@]}" --cluster-inventory "${CLUSTER_INVENTORY_FILE}" --application-only)
+    echo "[5/5] Preparing verified application images on an enrolled server."
+    if capture_zonctl_step "${install_stdout}" "${install_stderr}" "" "${zonctl_sudo[@]}" "${ZONCTL}" "${preload_args[@]}"; then
+      echo "[5/5] Application image preparation completed."
+      rm -f "${install_stdout}" "${install_stderr}"
+      exit 0
+    fi
+    print_captured_failure "[5/5] Application image preparation failed." "${install_stdout}" "${install_stderr}"
+    rm -f "${install_stdout}" "${install_stderr}"
+    exit 1
+    ;;
   upgrade)
     require_nonempty "CLUSTER_INVENTORY_FILE" "${CLUSTER_INVENTORY_FILE}"
     [[ -f "${CLUSTER_INVENTORY_FILE}" ]] || { echo "install-release: cluster inventory is not a file: ${CLUSTER_INVENTORY_FILE}" >&2; exit 2; }
@@ -977,7 +991,7 @@ case "${EMBEDDED_ETCD_OPERATION}" in
     exit 1
     ;;
   *)
-    echo "install-release: EMBEDDED_ETCD_OPERATION must be stage, upgrade, or finalize" >&2
+    echo "install-release: EMBEDDED_ETCD_OPERATION must be stage, preload, upgrade, or finalize" >&2
     exit 2
     ;;
 esac

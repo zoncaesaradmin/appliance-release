@@ -124,7 +124,7 @@ scp() { printf '%s\n' "$*"; }
 
 def test_fresh_stage_requires_original_release_id() -> None:
     text = INSTALL_HELPER.read_text()
-    start = text.index('if [[ ! -f "${STATE_DIR}/installed-state.json" && -f "${STATE_DIR}/cluster-bootstrap-state.json" ]]; then')
+    start = text.index('if [[ "${EMBEDDED_ETCD_OPERATION}" != "preload" && ! -f "${STATE_DIR}/installed-state.json" && -f "${STATE_DIR}/cluster-bootstrap-state.json" ]]; then')
     gate = text[start:text.index("\nfi\n", start) + len("\nfi\n")]
     with tempfile.TemporaryDirectory() as raw:
         state = Path(raw) / "state"
@@ -134,13 +134,19 @@ def test_fresh_stage_requires_original_release_id() -> None:
         receipt = state / "cluster-bootstrap-state.json"
         receipt.write_text(json.dumps({"releaseId": "original", "bundleVersion": "0.1.0"}))
         manifest = bundle / "release-manifest.json"
-        env = {"STATE_DIR": str(state), "BUNDLE_DIR": str(bundle)}
+        env = {"STATE_DIR": str(state), "BUNDLE_DIR": str(bundle), "EMBEDDED_ETCD_OPERATION": "stage"}
         for release_id, allowed in (("original", True), ("other-build", False), ("", False)):
             manifest.write_text(json.dumps({"releaseId": release_id, "bundleVersion": "0.1.0"}))
             result = _bash("set -e\n" + gate, env)
             assert (result.returncode == 0) == allowed, result.stderr
             if not allowed:
                 assert "resume the original signed release" in result.stderr
+        # An enrolled server may preload a signed successor candidate. Its
+        # immutable enrollment is validated by zonctl rather than this
+        # fresh-stage release-ID check.
+        manifest.write_text(json.dumps({"releaseId": "other-build"}))
+        result = _bash("set -e\n" + gate, {**env, "EMBEDDED_ETCD_OPERATION": "preload"})
+        assert result.returncode == 0, result.stderr
 
 
 def test_install_probe_reads_interrupted_finalization() -> None:
@@ -339,7 +345,7 @@ def test_install_release_wires_recovery_restore_finalization() -> None:
 
 def test_install_release_has_no_legacy_single_host_or_join_path() -> None:
     text = INSTALL_HELPER.read_text(encoding="utf-8")
-    assert "requires EMBEDDED_ETCD_OPERATION=stage, upgrade, or finalize" in text
+    assert "requires EMBEDDED_ETCD_OPERATION=stage, preload, upgrade, or finalize" in text
     for forbidden in (
         "JOIN_ENROLLMENT_FILE",
         "cluster-join",
@@ -356,7 +362,7 @@ def test_install_release_has_no_legacy_single_host_or_join_path() -> None:
         env=os.environ.copy(),
     )
     assert standalone.returncode == 2
-    assert "requires EMBEDDED_ETCD_OPERATION=stage, upgrade, or finalize" in standalone.stderr
+    assert "requires EMBEDDED_ETCD_OPERATION=stage, preload, upgrade, or finalize" in standalone.stderr
 
 
 def test_run_install_patches_image_pull_and_dns() -> None:
@@ -437,6 +443,8 @@ def test_run_install_patches_image_pull_and_dns() -> None:
     assert "RECOVERY_CONFIGURATION_TOKEN_FILE" not in text
     assert "RECOVERY_CONFIGURATION_ARCHIVE_KEY_FILE" not in text
     assert "application refresh requested for installed release" in text
+    assert "EMBEDDED_ETCD_OPERATION preload" in text
+    assert text.index("target-application-preload-") < text.index('if ! run_ssh_logged "${TARGET_HOST}" "${install_log}"')
     assert 'APPLICATION_ONLY_REFRESH="1"' in text
     assert 'set_assign(text, \\\"APPLICATION_ONLY_REFRESH\\\"' in text
     assert "embedded-etcd upgrade preserves the target image-pull registry" in text
@@ -612,6 +620,15 @@ def test_deployment_config_json() -> None:
         result = _bash(f'source "{COMMON_SH}"; deployment_config_json "$CONFIG"', {"CONFIG": str(config)})
         assert result.returncode == 0, result.stderr
         assert json.loads(result.stdout) == {"environment": "lan", "workloads": {"ui-server": {"replicas": 1}}}
+        config.write_text("install:\n  deployment:\n    profile: cnpg-postgres-v1\n    messaging:\n      mode: clustered\n    blob_storage:\n      mode: distributed\n      storage_size: 100Gi\n    workloads:\n      controlplane:\n        replicas: 2\n")
+        result = _bash(f'source "{COMMON_SH}"; deployment_config_json "$CONFIG"', {"CONFIG": str(config)})
+        assert result.returncode == 0, result.stderr
+        assert json.loads(result.stdout) == {
+            "profile": "cnpg-postgres-v1",
+            "messaging": {"mode": "clustered"},
+            "blob_storage": {"mode": "distributed", "storage_size": "100Gi"},
+            "workloads": {"controlplane": {"replicas": 2}},
+        }
         config.write_text("install:\n  appliance_profile: core\n")
         result = _bash(f'source "{COMMON_SH}"; deployment_config_json "$CONFIG"', {"CONFIG": str(config)})
         assert result.returncode == 0 and not result.stdout, result.stderr
@@ -620,8 +637,64 @@ def test_deployment_config_json() -> None:
         assert result.returncode != 0
 
 
+
+def test_coordinated_application_preload_peer_order() -> None:
+    text = RUN_INSTALL.read_text()
+    start = text.index("# Every enrolled server must have")
+    block = text[start:text.index("\nstage_bundle_for_target\n", start)]
+    setup = f'source "{COMMON_SH}"; ' + r"""
+set -euo pipefail
+exec 3>&1
+stage_target_bundle_export() { echo "stage:$2"; }
+cleanup_target_bundle_export() { echo "cleanup:$1" >&3; }
+target_node_name_for_alias() { echo "$1"; }
+scp() { :; }
+run_ssh_logged() {
+  printf 'preload:%s %s\n' "$1" "$3"
+  [[ "$1" != "${FAIL_PEER:-}" ]]
+}
+log() { :; }
+BUNDLE_TRANSPORT=devhost_scp
+BUNDLE_EXPORT_DIR=/tmp/export
+REMOTE_BUNDLE_ROOT=/tmp/bundle
+RELEASE_VERSION=1.0.0
+RELEASE_ARCH=amd64
+BASE_URL=file:///tmp/bundle
+BEARER_TOKEN=''
+TLS_INSECURE=0
+PATH_PREFIX=appliance
+DNS_ZONE=fixture.internal
+OUT_DIR=/tmp/extracted
+DEPLOYMENT_CONFIG_JSON='{"profile":"cnpg-postgres-v1"}'
+AUTH_SERVICE_OTP_DELIVERY_MODE=event
+RUN_DIR=/tmp/run
+LOCAL_HELPER=/tmp/helper.sh
+SCRIPT_PATH=/tmp/remote-helper.sh
+CLUSTER_INVENTORY_LOCAL=/tmp/inventory.json
+CLUSTER_INVENTORY_REMOTE=/tmp/remote-inventory.json
+APPLIANCE_NAME=fixture
+APPLIANCE_PROFILE=application-core
+target_sudo_password=fixture
+quoted_sudo_password=fixture
+EMBEDDED_ETCD_OPERATION=upgrade
+"""
+    peers = "server-b\nserver-c"
+    result = _bash(setup + block, {"TARGET_PEER_SERVER_ALIASES": peers})
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    assert lines[0] == "stage:server-b" and lines[2] == "cleanup:server-b"
+    assert lines[3] == "stage:server-c" and lines[5] == "cleanup:server-c"
+    for node, line in (("server-b", lines[1]), ("server-c", lines[4])):
+        assert line.startswith(f"preload:{node} ")
+        assert "EMBEDDED_ETCD_OPERATION=" in line and "preload" in line and f"NODE_NAME={node}" in line
+    single = _bash(setup + block, {"TARGET_PEER_SERVER_ALIASES": ""})
+    assert single.returncode == 0 and single.stdout == "", single.stderr
+    failed = _bash(setup + block, {"TARGET_PEER_SERVER_ALIASES": peers, "FAIL_PEER": "server-b"})
+    assert failed.returncode != 0 and "cleanup:server-b" in failed.stdout and "stage:server-c" not in failed.stdout
+
 def main() -> None:
     test_deployment_config_json()
+    test_coordinated_application_preload_peer_order()
     test_origin_config_validation_and_lifecycle_arguments()
     test_real_target_patcher_preserves_audience_origins_and_metadata()
     test_architecture_preflight_and_scp_layout()

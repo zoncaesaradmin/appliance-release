@@ -785,6 +785,43 @@ else
   fi
 fi
 
+# Every enrolled server must have the same verified application images and
+# workload log directories before the bootstrap node changes Deployments.
+# Reuse the existing signed helper and transport; do not deliver runtime
+# credentials or modify server membership on peers.
+if [[ "${EMBEDDED_ETCD_OPERATION}" == "upgrade" && -n "${TARGET_PEER_SERVER_ALIASES:-}" ]]; then
+  peer_servers=()
+  snapshot_newline_list "${TARGET_PEER_SERVER_ALIASES:-}" peer_servers
+  for peer in "${peer_servers[@]}"; do
+    peer_node="$(target_node_name_for_alias "${peer}")"
+    peer_log="${RUN_DIR}/logs/target-application-preload-${peer_node}.log"
+    if [[ "${BUNDLE_TRANSPORT}" == "devhost_scp" ]]; then
+      if ! stage_target_bundle_export "${BUNDLE_EXPORT_DIR}" "${peer}" "${REMOTE_BUNDLE_ROOT}" "${RELEASE_VERSION}" "${RELEASE_ARCH}" "${target_sudo_password}"; then
+        cleanup_target_bundle_export "${peer}" "${REMOTE_BUNDLE_ROOT}" "${target_sudo_password}" >/dev/null 2>&1 || true
+        fail "could not copy validated application bundle to ${peer}"
+      fi
+    fi
+    if ! scp -q "${CLUSTER_INVENTORY_LOCAL}" "${peer}:${CLUSTER_INVENTORY_REMOTE}" || ! scp -q "${LOCAL_HELPER}" "${peer}:${SCRIPT_PATH}"; then
+      if [[ "${BUNDLE_TRANSPORT}" == "devhost_scp" ]]; then
+        cleanup_target_bundle_export "${peer}" "${REMOTE_BUNDLE_ROOT}" "${target_sudo_password}" >/dev/null 2>&1 || true
+      fi
+      fail "could not transfer preload inputs to ${peer}"
+    fi
+    peer_env="$(append_env_assignments "" BASE_URL "${BASE_URL}" BEARER_TOKEN "${BEARER_TOKEN}" TLS_INSECURE "${TLS_INSECURE}" PRODUCT_VERSION "${RELEASE_VERSION}" PATH_PREFIX "${PATH_PREFIX}" DNS_ZONE "${DNS_ZONE}" OUT_DIR "${OUT_DIR}" NODE_NAME "${peer_node}" EMBEDDED_ETCD_OPERATION preload CLUSTER_INVENTORY_FILE "${CLUSTER_INVENTORY_REMOTE}" DEPLOYMENT_CONFIG_JSON "${DEPLOYMENT_CONFIG_JSON}" AUTH_SERVICE_OTP_DELIVERY_MODE "${AUTH_SERVICE_OTP_DELIVERY_MODE}")"
+    peer_cmd="set -euo pipefail; printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' env ${peer_env} bash $(shell_quote "${SCRIPT_PATH}") --appliance-name $(shell_quote "${APPLIANCE_NAME}") --appliance-profile $(shell_quote "${APPLIANCE_PROFILE}")"
+    log "preparing verified application images on ${peer}"
+    if ! run_ssh_logged "${peer}" "${peer_log}" "${peer_cmd}"; then
+      if [[ "${BUNDLE_TRANSPORT}" == "devhost_scp" ]]; then
+        cleanup_target_bundle_export "${peer}" "${REMOTE_BUNDLE_ROOT}" "${target_sudo_password}" >/dev/null 2>&1 || true
+      fi
+      fail "application image preparation failed on ${peer}; see ${peer_log}"
+    fi
+    if [[ "${BUNDLE_TRANSPORT}" == "devhost_scp" ]]; then
+      cleanup_target_bundle_export "${peer}" "${REMOTE_BUNDLE_ROOT}" "${target_sudo_password}" || fail "could not remove temporary bundle export from ${peer}"
+    fi
+  done
+fi
+
 stage_bundle_for_target
 
 # Fully concrete remote command: no permanent target env; sudo auth from this job only.

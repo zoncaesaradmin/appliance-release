@@ -494,6 +494,154 @@ The same deployment profile can be used with `core`, `training` or another
 appliance profile without generating a new settings file. All example fields
 remain proposed, subject to the signed schema and qualification.
 
+### Initial application replica policy
+
+The existing `cnpg-postgres-v1` deployment accepts explicit replica counts of
+one, two or three for `ui-server`, `auth-service`, `application-identity`,
+`provider-svc` and `offering-svc` on the validated three-server inventory.
+The default is one so existing deployments and local OTP testing retain their
+behavior. To opt in, extend the existing `install.deployment` mapping:
+
+```yaml
+install:
+  auth_service_otp_delivery_mode: event
+  deployment:
+    profile: cnpg-postgres-v1
+    environment: lan
+    database:
+      storage_class: zon-local-ha
+      storage_size: 24Gi
+    workloads:
+      ui-server:
+        replicas: 2
+      auth-service:
+        replicas: 2
+      application-identity:
+        replicas: 2
+      provider-svc:
+        replicas: 2
+      offering-svc:
+        replicas: 2
+```
+
+The installer validates the inventory before Helm apply. Replicated Deployments
+use required hostname anti-affinity within the enrolled server inventory,
+rolling updates with `maxSurge: 0` and `maxUnavailable: 1`, and a disruption
+budget of one unavailable replica. Startup DDL uses PostgreSQL advisory
+transaction locks. Auth event delivery uses the shared durable challenge and
+session records; local OTP delivery remains a singleton development mode.
+Fresh staging and peer application preloading during coordinated upgrades
+prepare service-owned log directories and verified application images on each
+server. The installed receipt retains the explicit policy. Current singleton
+control plane, embedded blob storage and message broker remain dependencies of
+these services, so the replica configuration alone does not establish
+end-to-end appliance availability.
+
+### Agreed clustered infrastructure and control-plane sequence
+
+The next HA increment targets loss of any one server in the three-server
+embedded-etcd inventory. Each enabled infrastructure provider owns its quorum,
+retained per-node storage and readiness. Site configuration remains in the
+existing `install.deployment` mapping:
+
+```yaml
+install:
+  deployment:
+    profile: cnpg-postgres-v1
+    messaging:
+      mode: clustered
+    blob_storage:
+      mode: distributed
+      storage_size: 100Gi
+    workloads:
+      controlplane:
+        replicas: 2
+```
+
+These settings describe the intended qualification sequence. Enable them only
+when the corresponding signed chart, installer, recovery and tests support the
+mode. Omission retains the existing singleton implementation. Derive NATS
+member count, JetStream replica factor and blob member count from the validated
+three-server inventory instead of exposing independent quorum knobs.
+
+1. **NATS:** three stable StatefulSet members with retained local volumes,
+   required hostname anti-affinity, private peer routes, ready client endpoints,
+   and three-copy JetStream streams and durable consumer state. Verify quorum,
+   reconnect, publish acknowledgements, redelivery and catch-up. Retain existing
+   streams on supported conversions; use an explicit migration for incompatible
+   singleton storage layouts. Channel integration's externally visible sends
+   require durable idempotency before its replicas can be enabled.
+2. **Blob storage:** three MinIO members with separate equal-capacity local
+   filesystem volumes and one erasure-coded set, EC:1 on the pinned release.
+   A single failed member leaves two data/write participants. The dedicated
+   `/data/zon/blob-storage-ha` mount on each server must have a qualified
+   filesystem; start with XFS, preserve the existing ext4 appliance data root,
+   and never format a host disk implicitly. Retain the stable internal S3
+   endpoint and scoped credentials. Validate reads, writes, lists, multipart
+   uploads, deletion, healing and restoration while a member is unavailable.
+   Existing standalone data must be transferred via verified S3 object-level
+   migration to a new distributed set. Never mount a standalone raw MinIO
+   directory as an erasure member or call a bootstrap-local tar a distributed
+   backup. Qualify logical backup and restore before claiming retained-data
+   conversion or complete recovery support. External S3 remains an independent
+   deployment-provider option for cloud installations.
+3. **Control plane:** two ready API replicas with shared PostgreSQL sessions,
+   identities, revisions and audit state, and durable S3 objects for archives
+   and metadata payloads. Keys remain shared Kubernetes Secrets. Cache and
+   temporary state is pod-local, with per-node service logs. Audit every
+   current RWO/hostPath dependency; serialize initialization and reconciliation
+   and fence scheduled maintenance with shared leadership or durable locks.
+   Only expose the multi-replica option after safe concurrency, migration,
+   restore and host-bound operation semantics are demonstrated.
+4. **End-to-end node loss:** independently remove each server in a disposable
+   three-server installation, including the database and NATS leaders. Keep
+   the stable endpoint reachable, exercise existing sessions and new login,
+   unit/commerce operations and committed object writes during the failure,
+   then return the server and verify convergence and data integrity. Record
+   outage durations and any surviving singleton dependency. Qualify ingress,
+   channel integration and any enabled host-bound or mini-app workloads before
+   declaring complete application or appliance HA.
+
+### Implementation status and qualification boundary
+
+The opt-in three-server candidate now renders three NATS and MinIO StatefulSet
+members on retained, separately classified local PVs. The installer requires
+the signed chart support, checks the inventory, prepares host storage during
+server enrollment and verifies the configured replica placement. NATS uses
+the existing pinned server and three-copy identity streams; the shared SDK
+preserves durable consumers and reconnects after broker loss. MinIO uses the
+existing pinned image with EC:1, an XFS mount check and write-quorum readiness.
+
+The control plane uses two or three replicas when both infrastructure modes
+are selected. Shared PostgreSQL locks serialize schema initialization,
+bootstrap identity and configuration work, metadata changes and audit-chain
+writes. Uploaded metadata and completed audit exports use the internal S3
+bucket, configuration archives use the same protected internal bucket by
+default, and unfinished audit exports are resumed by surviving workers.
+Each node receives the signed base metadata tree, with a read-only mount
+in the API pod; extracted updates and temporary files are ephemeral caches.
+Existing shared signing keys and service endpoints remain in use.
+
+Local process-level qualification uses the pinned NATS 2.10.26 and MinIO
+RELEASE.2025-05-24T17-08-30Z binaries. The broker test kills the stream
+leader, publishes and acknowledges messages and verifies catch-up. The object
+test kills one member, reads existing objects, writes new objects and
+verifies the returning member. The control-plane test uses independent
+replica data directories, disposable PostgreSQL, and MinIO to verify
+concurrent audit writes, shared metadata, durable exports and survival of
+the remaining API listener. Helm render tests enforce placement, PVC,
+disruption-budget and replica contracts.
+
+This is a fresh-install candidate. An existing singleton NATS or MinIO
+layout cannot be converted by editing the deployment YAML; that transition
+and changing local volume capacities are explicitly rejected. The existing
+raw single-node recovery-set commands reject clustered infrastructure until
+a logical object and stream migration/backup/restore workflow is qualified.
+Do not perform a clean reinstall that discards existing data to enable HA.
+The three-host physical node-loss drill, ingress failover and the remaining
+singleton dependencies (including channel-integration, automation runtime,
+Geo and host-agent where enabled) are separate remaining qualification gates.
+
 ### Service-by-service rollout candidates
 
 The local chart currently hardcodes `replicas: 1` for most application
