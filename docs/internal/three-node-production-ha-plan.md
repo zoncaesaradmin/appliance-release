@@ -2535,3 +2535,76 @@ shell delivery separately from authenticated API recovery. The target is
 complete public and database recovery below 60 seconds with zero loss of
 acknowledged writes. Only real installed failure drills can establish the
 observed recovery times.
+
+
+#### LAN primary election and public recovery qualification, 31 December 2026
+
+Signed release `0.1.22-ha-recovery.20261231170028` passed the normal
+data-preserving release loop on the first attempt. The signed platform source
+was `f894d1f9ed9165f47f33ddc98298edc47de107f0`, installer
+`7ac73297f049527057437cbd095e6001646d37f7`, standalone UI
+`a2235a54ac07ec3caabbe6ea9c2327d96785b827` and release source
+`352bd5fd99267c6bcfe883b5ffd06bcbbd721061`. The Bills and Water Can
+Zonapp release locks remained valid. All three enrolled servers downloaded
+and verified the signed packs directly from the LAN artifact distributor.
+
+The installed node leases all had the intended 20-second duration. The
+CNPG Cluster declared a 10/6/1-second primary lease policy, its active
+primary held a 10-second lease, and all three PostgreSQL instance pods
+had matching five-second readiness and liveness probe intervals with six
+failures and a five-second timeout. Required synchronous durability,
+failover quorum and primary isolation were verified on the installed resources.
+
+| Node | Controller election | NodeNotReady | PostgreSQL writable | Public recovery from trigger | Longest observed public request interruption | NATS client reconnect (slowest established) | All NATS groups current after re-enable |
+| --- | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| 155 | 18.6 s | 38.9 s | 59.1 s | 63.9 s | 57.0 s | 13.5 s | 27.0 s |
+| 153 | 17.6 s | 38.9 s | Continuously writable | 41.1 s | 34.0 s | 16.4 s | 27.0 s |
+| 152 | 15.3 s | 36.4 s | 55.5 s | 59.3 s | 47.5 s | 16.1 s | 49.5 s |
+
+Times use the previous qualification's scheduled reboot trigger, including
+the deliberate four-second scheduling delay, except the observed public
+request interruption (first unsuccessful request start to stable successful
+response on that route) and broker re-enable columns. The public probe
+includes a database-backed setup status read alongside the UI, session
+gate, Bills and Water Can routes. All static UI and Water Can samples
+succeeded during each canonical outage. The public interruption intervals
+were below 60 seconds and both promoted PostgreSQL primaries were observed
+writable within 60 seconds of the trigger. The conservative public RTO
+target remains unmet for node 155 by 3.9 seconds. The prior qualification's
+worst measured public recovery was 82.9 seconds and worst PostgreSQL writable
+recovery was 71.5 seconds. CNPG selected the new primary 41.9 and 39.4
+seconds after the trigger for 155 and 152 respectively; the first sampled
+writable responses followed 17.2 and 16.1 seconds later. Public recovery
+followed another 4.8 and 3.8 seconds later.
+
+Four physical reboots were performed one at a time. The initial 152 drill
+passed all durability and rejoin checks, but a devhost disk-capacity
+interruption affected its timing samples. The regenerable Go build cache
+was cleared, monitoring resumed, and 152 was repeated after it became
+the PostgreSQL primary. Only the repeat is used for 152's timing
+qualification. The original 153 and 155 outage samples covered their
+complete outage windows. Each canonical test lost the active
+controller-manager leader; 155 and the 152 repeat also lost the primary.
+All five observed affected surviving NATS client connections reconnected
+with their pod identity and restart count preserved. All replication
+groups converged automatically after every rejoin, with zero corrective
+evictions. The shared OTP worker acknowledged four expired synthetic
+events, which were then precisely removed.
+
+All 113 original tables were retained, with 105 exact content hashes
+unchanged and zero missing original rows in the eight changed control-plane
+tables. Across the original three drills and the repeat, 20 database
+fixture records, four objects and four replicated messages were written
+during outages and verified, in addition to all baseline fixtures. All
+nine retained provider claims, appliance and cluster identity, audited
+credential sets, managed database passwords and production consumer
+acknowledgement floors were preserved. Both encrypted portable recovery
+checkpoints passed independent verification; the final comparison
+preserved the five database inventories, production object contents,
+streams and durable consumer inventory. All synthetic fixtures and
+temporary remote staging were removed. Final zonctl status and verify
+passed after the backup resumed the application workloads; all
+production JetStream groups were current. Authenticated customer and
+provider mini-app API checks remained unrun without those sessions.
+
+Evidence: `/Users/zoncaesar/.run/zon-primary-recovery-20261231T170028Z`.
