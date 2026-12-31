@@ -2475,3 +2475,63 @@ The existing Bills and Water Can application locks, public routes and workload
 health passed; authenticated mini-app API checks remained unrun without sessions.
 
 Evidence is retained locally at `/Users/zoncaesar/.run/zon-election-broker-live-20261231T153807Z`.
+
+### Reduce primary election and public recovery below 60 seconds
+
+The last LAN qualification isolated the remaining delay to Kubernetes node
+failure detection, PostgreSQL promotion and UI readiness. For the two nodes
+that hosted the PostgreSQL primary, node readiness changed at approximately
+46 seconds, the primary became writable at 71 seconds, and the public UI
+recovered at 78–83 seconds. The next qualification will measure each stage
+using the same reboot trigger, along with NATS and channel recovery.
+
+Apply the following changes in order through the existing deployment policy.
+
+| Policy | Previous HA setting | Revised HA setting |
+| --- | --- | --- |
+| Kubelet node lease duration | 40 s | 20 s |
+| Kubelet lease renewal / status update | 10 s | 5 s |
+| Controller node-monitor grace | 30 s | 20 s |
+| Controller monitor interval | 2 s | 2 s |
+| CNPG primary lease duration / renew deadline / retry | 15 / 10 / 2 s | 10 / 6 / 1 s |
+| CNPG readiness and liveness probe period / failure count | 10 s / 3 | 5 s / 6 |
+
+The HA availability flag selects the timing policy independently of inventory
+size. Standard availability uses upstream defaults. Kubelet status report
+frequency remains five minutes. K3s owns the kubelet configuration drop-in,
+controller arguments and systemd HTTP/2 transport settings. The existing
+sequential recovery-policy rollout requires healthy inventory and stateful
+providers before restarting each server and verifies its renewed lease and
+effective lease duration afterwards. Fresh cluster finalization also checks
+the effective lease duration on each inventory member. During a coordinated
+rollout, old and new heartbeat intervals may briefly coexist.
+
+The CNPG lease keeps a margin between its renewal deadline and expiry
+(6 + 1 + 1 seconds for retry and default isolation request timeout, below
+10 seconds). Liveness and readiness retain equal nominal failure windows.
+Primary isolation, synchronous durability and failover quorum continue to
+govern promotion. Startup probes retain operator defaults. The chart derives
+this policy from the same availability flag as the installer. See
+[CNPG primary lease](https://cloudnative-pg.io/docs/1.31/failover/#tuning-the-primary-lease)
+and [CNPG instance manager](https://cloudnative-pg.io/docs/1.31/instance_manager/).
+The release retains the existing database image and operator pins.
+
+The UI serves its static application documents independently of API readiness.
+The service version endpoint and the underlying API readiness probes still
+report their respective upstream health. Browser bootstrap and subscribed
+read resources retry temporary network and server failures every four seconds
+for up to one minute after the initial failure. Existing data and valid
+authentication are retained across transient errors. Retry timers are scoped
+to the current view or session, and mutations remain explicitly initiated.
+
+Qualification proceeds through the existing signed release loop on both
+standard one-server and HA inventory profiles. Verify effective node leases,
+CNPG lease and probes, live primary fencing, each database and mini-app
+workload's readiness, public routes and end-to-end read recovery. Reboot each
+LAN node individually, including the active PostgreSQL primary and controller
+leader, and verify all acknowledged database writes, retained mini-app data,
+objects and JetStream messages and consumer progress. Record public static
+shell delivery separately from authenticated API recovery. The target is
+complete public and database recovery below 60 seconds with zero loss of
+acknowledged writes. Only real installed failure drills can establish the
+observed recovery times.
