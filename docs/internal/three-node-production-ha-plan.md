@@ -2339,3 +2339,72 @@ and lifecycle tests cannot certify these results.
 These are local and process-level results. Real Kubernetes node recovery,
 ingress continuity and synchronous PostgreSQL failover still require the
 fresh signed-appliance qualification run.
+
+### Automatic controller election and JetStream convergence
+
+The LAN qualification identified two independent gaps: controller-manager
+replacement added 22.6 seconds before node detection, and one returned broker
+needed a PVC-preserving restart after its replication stalled. Retain the same
+availability and messaging policies and the signed, offline release path.
+
+1. For HA availability, elect the Kubernetes controller manager with a 10-second
+   lease, 7-second renewal deadline and 2-second retry. Test a 30-second node
+   grace period with the existing 10-second heartbeat and 15-second HTTP/2
+   detection budget, polling every two seconds. Qualify API jitter and node
+   heartbeat continuity before further shortening the intervals. Retain CNPG
+   synchronous replication and native primary election.
+2. Retain the pinned NATS version until the exact stall is reproduced and an
+   upstream fix is established. Use leader-side JetStream metadata, stream and
+   durable consumer observations, plus follower progress, to distinguish a
+   returning member from a stalled replica. Keep process probes available while
+   the cluster has quorum.
+3. Run a Kubernetes-scheduled recovery reconciliation using the existing signed
+   platform image, independent of the API services, database and message bus.
+   Observe a stable stalled follower over at least 60 seconds, require a healthy
+   majority in every affected group and refuse to evict a stream or consumer
+   leader or a sole copy. Fence the action with a durable compare-and-set record
+   and a pod UID precondition. Evict gracefully through the disruption budget,
+   preserving the StatefulSet identity and PVC. Allow a single recovery attempt
+   until full replication has returned, then clear the incident. Incomplete or
+   ambiguous observations and lost quorum defer repair. Expose the outcome in
+   Kubernetes job logs and the deployment convergence checks.
+4. Verify one-node and redundant profile rendering, rollback of the recovery
+   settings, no action during progress or quorum loss, and the full retained
+   message and durable acknowledgement recovery path. Repeat the physical LAN
+   node-loss drills only after local verification passes. Targets are controller
+   takeover within 15 seconds, node detection within 45 seconds even with leader
+   loss, public recovery near 60 seconds, client reconnect within 25 seconds and
+   automatic full replication recovery with zero acknowledged data loss.
+
+#### Local recovery implementation and qualification
+
+The recovery job is part of the signed message-broker chart and reuses the
+verified control-plane OCI image, already preloaded on all eligible servers.
+Its dedicated service account can read only the named StatefulSet and its pods,
+patch the recovery record and request eviction of those named pods. Monitoring
+port 8222 is permitted from the recovery job. It runs only for clustered
+messaging, uses no database, NATS client, external network, host mount or new
+third-party artifact, and retains the broker's normal process probes. The
+installer checks both full local broker health and leader-side replica health
+before advancing the sequential node-policy rollout or completing broker
+installation. Recovery incidents are persisted across job rescheduling; an
+explicit disruption-budget rejection permits a fresh observation next time.
+
+The pinned NATS 2.10.26 source confirms that `js-enabled-only` omits metadata
+and asset health. Its `/jsz` and `/raftz` responses provide the group leader,
+membership, current state and applied/committed progress used for recovery.
+Upstream issue [6687](https://github.com/nats-io/nats-server/issues/6687)
+describes a catch-up stall involving a large sequence gap. The observed LAN
+stall involved small streams and a stale metadata follower, so the exact cause
+and a matching upstream fix remain unconfirmed. The signed NATS pin is retained.
+
+A local three-process test with the pinned binary captured real metadata, stream
+and durable-consumer monitor responses. One broker was interrupted and returned
+with its original data directory. Both acknowledged messages and the durable
+consumer remained present. The recovery unit tests use the real monitoring
+shape and injected stalled observations, verify majority and independent RAFT
+leader/replica state, test progressing replicas, singleton assets, ambiguous
+leaders, lost quorum, a concurrent recovery record update and disruption-budget
+rejection. Chart tests check recovery resources only for the clustered profile.
+Physical K3s controller election and automatic broker eviction on the LAN
+cluster remain part of the next installed qualification run.
