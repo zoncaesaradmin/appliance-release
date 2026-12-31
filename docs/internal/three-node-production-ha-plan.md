@@ -2608,3 +2608,71 @@ production JetStream groups were current. Authenticated customer and
 provider mini-app API checks remained unrun without those sessions.
 
 Evidence: `/Users/zoncaesar/.run/zon-primary-recovery-20261231T170028Z`.
+
+### Qualify a 50–55 second recovery window
+
+The installed instance-manager logs from the last primary losses explain the
+remaining delay. During loss of node 155 the controller selected the new primary
+at about 42 seconds, the candidate acquired the primary lease at 53 seconds,
+and PostgreSQL promotion completed at 54 seconds. The surviving standby
+restarted streaming at about 63 seconds, CNPG published the restored failover
+quorum at 63.4 seconds, and the public database-backed setup route recovered
+at 63.9 seconds. On the repeated node 152 loss, promotion completed near
+50.3 seconds, quorum was published at 57.1 seconds, and the last public route
+recovered at 59.3 seconds. The instance logs show an unchanged-lease wait of
+about ten seconds and a standby WAL retrieval cadence of approximately five
+seconds. The installed PostgreSQL settings confirmed a five-second
+`wal_retrieve_retry_interval` and five-second `wal_receiver_timeout`.
+
+Implement the following changes in order using the existing
+`deployment.availability` policy. The shorter settings apply to HA
+availability independently of inventory size. Standard availability retains
+its existing timings. The installer projects a single chart-level availability
+value for the CNPG and application readiness policies.
+
+| Policy | Current HA | Revised HA |
+| --- | --- | --- |
+| Controller-manager election lease / renewal / retry | 10 / 7 / 2 s | 8 / 5 / 1 s |
+| Kubelet node lease duration / renewal interval | 20 / 5 s | 16 / 4 s |
+| Controller node-monitor grace | 20 s | 18 s |
+| Controller node-monitor period | 2 s | 2 s |
+| PostgreSQL WAL retrieval retry interval | 5 s | 2 s |
+| PostgreSQL receiver timeout | 5 s | 5 s |
+| Dependency readiness period / timeout / failure threshold | 3 / 2 / 2 | 2 / 2 / 3 |
+
+The node-monitor grace remains greater than the existing 15-second HTTP/2
+transport-detection budget and allows more than four normal heartbeat
+intervals. Roll the node policy sequentially through the normal release
+coordinator, waiting for the actual renewed lease and healthy providers
+between servers. PostgreSQL's supported WAL retrieval interval controls
+standby retry cadence during promotion and timeline changes. CNPG keeps
+its 10/6/1-second primary lease, paired readiness and liveness probes,
+primary isolation, synchronous durability and failover quorum. This phase
+uses the shared dependency readiness helper for all applicable services and
+mini-apps, retaining the nominal six-second failure window. See the
+[Kubernetes controller-manager flags](https://kubernetes.io/docs/reference/command-line-tools-reference/kube-controller-manager/),
+[PostgreSQL 16 replication parameters](https://www.postgresql.org/docs/16/runtime-config-replication.html)
+and [CNPG failover policy](https://cloudnative-pg.io/docs/1.31/failover/).
+
+Local verification covers effective installer policy selection, fresh
+and enrolled rollout and rollback, chart render and schema contracts,
+the required CNPG safety fields, and shared readiness across standard
+and HA deployments. The next signed LAN qualification must verify all
+effective controller and node lease timings, the WAL retrieval setting on
+each database instance, and the application readiness timings. Keep a
+continuous timestamped probe of actual synchronous transaction commits
+using a dedicated test table and unique fixture IDs. Measure successful
+commit acknowledgement, public API recovery, controller election,
+promotion, standby streaming and restored quorum separately. A ready or
+read-write PostgreSQL role alone does not establish that writes can commit.
+Verify every acknowledged fixture after each outage; remove only the
+qualification fixtures. Repeat simultaneous primary and controller-leader
+loss, exercise temporary network partitions, preserve the production
+data and quorum controls, and demonstrate convergence after rejoin.
+
+The acceptance target is stable public and committed database recovery
+within 60 seconds from the same scheduled reboot trigger, aiming for
+50–55 seconds to provide margin. For a loss of quorum, verify that unsafe
+promotion and writes remain blocked until the required quorum is
+available. Only consider shortening the primary lease further if measured
+results justify it and the isolation/fencing margins can be qualified.
