@@ -2408,3 +2408,19 @@ leaders, lost quorum, a concurrent recovery record update and disruption-budget
 rejection. Chart tests check recovery resources only for the clustered profile.
 Physical K3s controller election and automatic broker eviction on the LAN
 cluster remain part of the next installed qualification run.
+
+#### Installed monitoring startup race
+
+The first signed `0.1.20-ha-broker` LAN upgrade completed through the normal
+release loop and applied the ten-second controller-manager lease on all nodes.
+The first scheduled recovery jobs exited on connection refusal to broker
+monitor port 8222. A disposable pod with the same recovery labels and UID
+reached every broker for twelve successive samples. A disposable job using
+the exact signed recovery binary and a ten-second startup delay reported all
+JetStream replication current. This isolated the problem to access during job
+startup. The recovery command now retries only initial transport failures for
+a bounded interval before admitting the first complete sample. Lost quorum,
+incomplete membership and later observation failures still defer repair. The
+startup retry is covered by connection-refusal and persistent-unavailability
+tests and must pass a new signed release and real scheduled-job check before
+physical failover begins.
