@@ -65,15 +65,24 @@ install:
   appliance_profile: storage-landns
 
   # Optional per-installation workload policy. Omitting it preserves chart
-  # defaults (including the current singleton PostgreSQL and application pods).
+  # defaults (CNPG and retained storage, with standard application replica counts).
   # Resource overrides apply to enabled foundation/app Deployments. For the
-  # CNPG three-server profile, the qualified application services shown below also
+  # common CNPG deployment, the qualified application services shown below also
   # support one to three replicas spread across the verified inventory.
   # Include only workloads enabled by install.appliance_profile. The full
   # application workload example below assumes the application-core profile.
   # Use nested YAML mappings (the runner's small config reader also accepts JSON).
   # deployment:
-  #   profile: single-node-postgres-v1
+  #   profile: cnpg-postgres-v1
+  #   availability: standard
+  #   database:
+  #     storage_size: 8Gi
+  #   messaging:
+  #     mode: standalone
+  #     storage_size: 2Gi
+  #   blob_storage:
+  #     mode: standalone
+  #     storage_size: 8Gi
   #   environment: lan
   #   ingress:
   #     replicas: 1 # use 3 on a three-server ingress-only rollout
@@ -88,7 +97,7 @@ install:
   #           cpu: 250m
   #           memory: 128Mi
 
-  # CNPG database candidate (one or three LAN servers; signed K3s candidate
+  # Common CNPG database provider (qualified one- and three-server inventories; signed K3s
   # and operator artifacts required). The database instance count follows the
   # odd server inventory. Optional workload overrides use the same configuration
   # for a fresh install or coordinated upgrade. Stateful limits follow the
@@ -110,9 +119,9 @@ install:
   #   database:
   #     storage_class: zon-local-ha
   #     storage_size: 8Gi
-  #   # Optional stateful HA for a fresh or migrated CNPG three-node installation. Each node
+  #   # Optional stateful HA for a qualified redundant inventory. Each node
   #   # needs a dedicated XFS mount at /data/zon/blob-storage-ha for MinIO.
-  #   # Existing singleton data is migrated by the coordinated release upgrade.
+  #   # Changing retained provider membership requires verified logical recovery.
   #   messaging:
   #     mode: clustered
   #     storage_size: 2Gi

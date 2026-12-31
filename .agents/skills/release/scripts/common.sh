@@ -276,6 +276,7 @@ transaction = read("transaction.json")
 print(json.dumps({
     "installedVersion": installed.get("installedVersion", ""),
     "installedReleaseId": installed.get("installedReleaseId", ""),
+    "installedK3sVersion": installed.get("components", {}).get("k3sVersion", ""),
     "installedDeployment": installed.get("deployment"),
     "preparedInfrastructurePolicy": bootstrap.get("infrastructurePolicy", ""),
     "haMigrationPending": (root / "ha-migration.json").is_file(),
@@ -291,7 +292,7 @@ printf '%s\\n' $(shell_quote "${password}") | sudo -S -p '' python3 -c $(shell_q
 
 select_application_refresh_version() {
   local config="$1" probe="$2" reused_metadata="${3:-}"
-  local installed requested reused_version
+  local installed requested reused_version installed_k3s
   installed="$(python3 - "${probe}" <<'PY'
 import json, re, sys
 with open(sys.argv[1], encoding="utf-8") as file:
@@ -313,6 +314,17 @@ PY
   fi
   [[ -z "${requested}" || "${requested}" == "${installed}" ]] ||
     fail "--force-application-refresh requires the installed version (${installed}) to match the bundle version (${requested}); use a normal signed upgrade for a version change"
+  installed_k3s="$(python3 - "${probe}" <<'PYK3S'
+import json, re, sys
+with open(sys.argv[1], encoding="utf-8") as source:
+    version = json.load(source).get("installedK3sVersion", "")
+if not isinstance(version, str) or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+\+k3s[0-9]+", version):
+    sys.exit("application refresh requires an installed K3s pin")
+print(version)
+PYK3S
+)" || fail "cannot select installed K3s pin; inspect ${probe}"
+  [[ -z "${K3S_VERSION_OVERRIDE:-}" || "${K3S_VERSION_OVERRIDE}" == "${installed_k3s}" ]] || fail "application refresh cannot change the installed K3s pin"
+  export K3S_VERSION_OVERRIDE="${installed_k3s}"
   export PRODUCT_VERSION="${installed}"
   log "application refresh selected installed release version ${PRODUCT_VERSION}"
 }
@@ -766,14 +778,10 @@ parse_target_host_cluster() {
     fail "this product release requires exactly one or three active server targets in target_host.alias (got ${TARGET_HOST_COUNT})"
   fi
   TARGET_BOOTSTRAP_HOST="${aliases[0]}"
-  if ((TARGET_HOST_COUNT > 1)); then
-    TARGET_CLUSTER_KIND="multi-server-etcd"
-    for item in "${aliases[@]:1}"; do
-      TARGET_PEER_SERVER_ALIASES+="${item}"$'\n'
-    done
-  else
-    TARGET_CLUSTER_KIND="single-server-etcd"
-  fi
+  TARGET_CLUSTER_KIND="embedded-etcd-v1"
+  for item in "${aliases[@]:1}"; do
+    TARGET_PEER_SERVER_ALIASES+="${item}"$'\n'
+  done
   TARGET_SERVER_COUNT="${TARGET_HOST_COUNT}"
   for item in "${aliases[@]}"; do
     TARGET_HOST_ALIASES+="${item}"$'\n'

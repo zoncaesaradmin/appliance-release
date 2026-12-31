@@ -24,6 +24,7 @@ class StageZonappsTests(unittest.TestCase):
         self.files = {"oci.tar": b"test archive", "openapi.json": b"{}"}
         self.files["release.json"] = json.dumps({
             "id": "notes", "version": "1.2.3", "architecture": "amd64",
+            "storage": "stateless", "replicaSafe": True,
             "archiveSha256": hashlib.sha256(self.files["oci.tar"]).hexdigest(),
         }).encode()
         self.app = {

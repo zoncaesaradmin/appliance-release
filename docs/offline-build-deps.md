@@ -92,7 +92,7 @@ Host tooling: **podman** is required on PATH. No skopeo/buildah fallback paths.
 | `kube-vip` | `files/kube-vip/v1.3.2/${TARGET_ARCH}/kube-vip-image.tar` | Optional LAN ingress virtual IP controller |
 | `message-broker` | `build-cache/nats:2.10.26-alpine-${TARGET_ARCH}` | NATS JetStream broker image |
 | `postgis` | `build-cache/postgis:16-3.7-${TARGET_ARCH}` | Platform database image for every profile. It holds the control-plane database and, on application-core, the geodata database. |
-| `cloudnative-pg` | `build-cache/cnpg-operator:1.31.0-${TARGET_ARCH}`, `build-cache/cnpg-postgis:16.16-3.7.0-202612211009-standard-trixie-${TARGET_ARCH}`, files `cloudnative-pg/0.30.0/cloudnative-pg-0.30.0.tgz` | Explicit CNPG candidate only; current default releases do not require these inputs. |
+| `cloudnative-pg` | `build-cache/cnpg-operator:1.31.0-${TARGET_ARCH}`, `build-cache/cnpg-postgis:16.16-3.7.0-202612211009-standard-trixie-${TARGET_ARCH}`, files `cloudnative-pg/0.30.0/cloudnative-pg-0.30.0.tgz` | Required for the common CNPG deployment. |
 | `artifact-server-bases` | `build-cache/zot-linux-${TARGET_ARCH}:…`, `debian-bookworm-slim-runtime:bookworm-slim-${TARGET_ARCH}` | artifact-server wrap |
 | `dns` | `build-cache/coredns:v1.14.4-${TARGET_ARCH}` | dns wrap |
 | `inference` | `build-cache/ollama:…-${TARGET_ARCH}` plus arch-specific vLLM (`vllm-openai-cpu:…-x86_64` / `vllm-openai:…-arm64`) | `std-llm` / `acc-llm` |
@@ -315,21 +315,19 @@ TARGET_ARCH=amd64 make -C deps/service-build-bases release
 ```
 
 
-### CNPG candidate platform inputs
+### CNPG platform inputs
 
-The default K3s pin is unchanged. To prepare the initial CNPG LAN candidate,
-seed the operator and operand alongside the normal dependencies, then seed the
-separate K3s version into the same arch-scoped files API:
+The default platform bundle includes the pinned CNPG operator, PostGIS operand
+and compatible K3s inputs. The ordinary dependency seed includes all three.
 
 ```sh
-TARGET_ARCH=amd64 make -C deps/cloudnative-pg release
-TARGET_ARCH=amd64 K3S_VERSION_OVERRIDE=v1.36.8+k3s1 make -C deps/platform-inputs release
+TARGET_ARCH=amd64 make seed-build-deps
 ```
 
-Use `K3S_VERSION_OVERRIDE=v1.36.8+k3s1` for the signed candidate build with a
-distinct product version. The pipeline includes the operator Helm chart and
-both OCI images in foundation. Online and offline use the same pinned input
-versions and shared archive export. The candidate K3s binary and air-gap
-archive are checked against the published architecture-specific SHA-256
-values. The ordinary single-node release continues to assemble without these
-new inputs.
+The pipeline includes the operator Helm chart and both OCI images in foundation.
+Online and offline use the same pinned input versions and shared archive export.
+The K3s binary and air-gap archive are checked against the published
+architecture-specific SHA-256 values in `deps/cloudnative-pg/pins.env`.
+An application-only refresh selects the installed K3s pin from the appliance
+receipt. Seed that exact version separately if refreshing an earlier signed
+release whose K3s inputs are absent from the LAN cache.

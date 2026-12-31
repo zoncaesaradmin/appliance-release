@@ -36,7 +36,7 @@ class ReleaseHelpersTest(unittest.TestCase):
             root = Path(raw)
             installed = "0.1.1-zonity-units.20261224.2"
             probe = root / "receipt.json"
-            probe.write_text(json.dumps({"installedVersion": installed, "bootstrapPhase": "finalized",
+            probe.write_text(json.dumps({"installedVersion": installed, "installedK3sVersion": "v1.30.4+k3s1", "bootstrapPhase": "finalized",
                                          "zonctlPresent": True, "finalizationInterrupted": False}))
             config = root / "build.json"
             reused = root / "reused.json"
@@ -230,7 +230,7 @@ exit "$FAIL_STATUS"
             # reuse validation, lifecycle selection and report all execute.
             with (scripts / "common.sh").open("a") as out:
                 out.write('\ncleanup_build_host_after_successful_release() { echo cleanup >> "$EVENTS"; }\n')
-                out.write('probe_target_release_state() { printf \'%s\\n\' \'{"installedVersion":"fixture","bootstrapPhase":"finalized","zonctlPresent":true}\' > "$2"; }\n')
+                out.write('probe_target_release_state() { printf \'%s\\n\' \'{"installedVersion":"fixture","installedK3sVersion":"v1.30.4+k3s1","bootstrapPhase":"finalized","zonctlPresent":true}\' > "$2"; }\n')
             (scripts / "run-build-and-publish-on-build-host.sh").write_text('''#!/bin/bash
 set -eu
 [[ "$PRODUCT_VERSION" == fixture ]]

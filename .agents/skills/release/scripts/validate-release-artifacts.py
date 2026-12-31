@@ -1185,7 +1185,7 @@ def main() -> int:
             image for image in (artifacts.get("extraOCIImages") or [])
             if image_ref_repository(str(image.get("imageReference", ""))) in cnpg_repositories
         ]
-        if cnpg_chart or cnpg_images:
+        if release_compatibility.get("k3sVersion") == "v1.36.8+k3s1" or cnpg_chart or cnpg_images:
             if not isinstance(cnpg_chart, dict):
                 raise ValueError("CNPG requires the signed operator chart and both images")
             chart_path = require_existing_release_path(

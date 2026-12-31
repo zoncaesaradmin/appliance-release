@@ -66,18 +66,18 @@ namespace = os.environ.get("TEST_MINI_APPS_NAMESPACE", "ace-apps-mini")
 deployment = os.environ.get("TEST_DEPLOYMENT", app)
 assert args[:2] == ["kubectl", "-n"], args
 action, *rest = args[3:]
-if action == "get" and "--ignore-not-found" in rest:
-    assert rest[0] == "deployment", args
-    found = (args[2], rest[1])
-    if found == (namespace, deployment) or (os.environ.get("TEST_DUPLICATE_DEPLOYMENTS")
-                                             and found == ("ace-mini-apps", "water-can")):
-        print("deployment.apps/" + rest[1])
-    sys.exit(0)
 assert args[2] == namespace, args
 if action == "get" and rest[:1] == ["deployment"]:
     assert rest[1] == deployment, args
     current = (root / "current-image").read_text()
-    print(current if rest[-1].endswith(".image}") else "Never", end="")
+    if rest[-1].endswith(".spec.replicas}"):
+        print(os.environ.get("TEST_REPLICAS", "1"), end="")
+    elif rest[-1].endswith(".env[*].name}"):
+        print("ZONAPP_DATABASE_DSN" if app == "bills" else "", end="")
+    elif rest[-1].endswith(".persistentVolumeClaim.claimName}"):
+        print("", end="")
+    else:
+        print(current if rest[-1].endswith(".image}") else "Never", end="")
 elif action == "patch":
     assert rest[:2] == ["deployment", deployment], args
     assert '"imagePullPolicy":"Never"' in rest[-1], args
@@ -200,6 +200,7 @@ def make_package(root, app):
     image = f"{repository}@{digest}"
     (root / f"{app}-amd64.release.json").write_text(json.dumps({
         "id": app, "version": "0.1.7", "architecture": "amd64",
+        "storage": "postgres" if app == "bills" else "stateless", "replicaSafe": True,
         "imageReference": image, "archiveSha256": hashlib.sha256(archive_path.read_bytes()).hexdigest(),
     }))
     return image
@@ -249,22 +250,11 @@ class ZonappRefreshTest(unittest.TestCase):
         self.assertEqual((self.root / "current-image").read_text(), OLD_IMAGE)
         self.assertIn(f"rollout {OLD_IMAGE}", (self.root / "events").read_text())
 
-    def test_refreshes_deployments_in_previous_namespaces(self):
-        for namespace, deployment in (("ace-apps", "mini-app-water-can"),
-                                      ("ace-mini-apps", "mini-app-water-can"),
-                                      ("ace-mini-apps", "water-can")):
-            with self.subTest(namespace=namespace, deployment=deployment):
-                self.env["TEST_MINI_APPS_NAMESPACE"] = namespace
-                self.env["TEST_DEPLOYMENT"] = deployment
-                result = self.run_refresh()
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertEqual((self.root / "current-image").read_text(), self.image)
-
-    def test_refuses_to_roll_two_deployments_during_the_move(self):
-        self.env["TEST_DUPLICATE_DEPLOYMENTS"] = "1"
+    def test_replicated_zonapps_require_the_signed_release(self):
+        self.env["TEST_REPLICAS"] = "2"
         result = self.run_refresh()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("mini-app move is incomplete", result.stdout)
+        self.assertIn("Use the signed release loop", result.stdout + result.stderr)
         self.assertEqual((self.root / "current-image").read_text(), OLD_IMAGE)
 
     def test_rejects_a_mismatched_archive_before_connecting(self):

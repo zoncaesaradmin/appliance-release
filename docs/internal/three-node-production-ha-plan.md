@@ -10,6 +10,10 @@ For the next topology contract, the inventory-driven design below supersedes
 the earlier fixed one-/three-server design; existing signed v1 releases retain
 their original contract.
 
+> Current architecture and default release selection are recorded in [One
+> inventory-based deployment architecture](#one-inventory-based-deployment-architecture).
+> Earlier candidate and singleton references below record the preceding phases.
+
 ## Initial implementation status
 
 The first compatibility-preserving slice introduces an optional `install.deployment`
@@ -840,7 +844,7 @@ Generalize chart schema, values, rendering, and install/upgrade checks together.
 | Control plane | One initially; two for HA-dependent routes | Current Deployment mounts an RWO data PVC, node-local metadata and logs. Audit all durable state, one-time bootstrap, scheduled/reconciliation work, login/session behavior and shared keys. Split singleton responsibilities from request-serving replicas where needed. |
 | Channel integration | Two when channel integration is enabled in the HA preset | Replicated delivery journal, exclusive durable OTP consumer with standby takeover, cross-replica webhook claims and explicit ambiguous-send handling. |
 | Automation runtime and job workers | One coordinator; independently sized worker capacity where supported | Existing automation runtime has local data/metadata and a Recreate Deployment. Qualify ownership, leader election or idempotency and independent workflow execution placement. |
-| Mini-apps | Per app, initially one | `mini-apps.yaml` renders one replica and a bootstrap-node local PV per app. Scale only apps with a compatible durable storage and concurrency contract. |
+| Zonapps | One or two per profile | All signed Zonapps use stateless or managed PostgreSQL storage and support concurrent replicas. |
 | Host agent and LAN DNS | Per applicable node or qualified service endpoint | Current host-agent socket and DNS listener are host-specific. A host daemon or DaemonSet is appropriate for per-node work; a Deployment replica count represents shared service endpoints. Preserve local network management behavior. |
 | Artifact registry and embedded blob storage | One while backed by current local RWO storage | Select a qualified shared object/storage backend and service-specific HA design. External S3 removes the embedded blob workload. |
 | Inference and model serving | Per model/server capacity and hardware | Reuse the inference manager's existing CPU/memory/GPU scheduling and runtime catalog; model instances have their own configuration. |
@@ -1348,3 +1352,157 @@ concurrency model. The trial used an independent file-backed XFS volume on
 each physical host. Dedicated storage hardware and other appliance profiles
 require separate qualification. Authenticated customer and provider mini-app
 checks require their corresponding test sessions.
+
+## Zonapp HA and managed persistence
+
+Zonapps use the same deployment profiles as the foundation. Business schemas,
+authorisation and background work are application owned. The platform provisions
+durable storage and controls workload lifecycle.
+
+1. Require every signed Zonapp to declare `storage: stateless` or
+   `storage: postgres` and `replicaSafe: true`. Run one replica in the singleton
+   profile and two replicas on distinct enrolled servers in the HA profile.
+2. Water Can is stateless; its business records live behind platform APIs.
+   Prepare its runtime logs on every eligible server.
+3. Provision a dedicated database and least-privilege login for each managed
+   PostgreSQL Zonapp. Use the writable endpoint of local PostgreSQL or CNPG
+   selected by the profile. Inject the app-specific Secret and permit only
+   the required network access. Apps initialize their own schema idempotently
+   at startup, coordinating concurrent replicas through the database.
+4. Bills uses PostgreSQL for its invoices, schedules and payment references.
+   Database transactions and uniqueness constraints prevent duplicate recurring
+   occurrences. No app-specific persistent local volumes are part of the
+   storage contract.
+5. Include managed Zonapp databases in the authenticated logical recovery set.
+   Fail verification when a declared database is missing. Recreate isolated
+   credentials on the fresh appliance and restore all logical data before any
+   app writers start. Retain databases belonging to temporarily unselected apps.
+6. Qualify fresh single-server and three-server installations, portable recovery
+   in both directions, authenticated customer and provider workflows, and every
+   individual server outage. Verify data and continued availability, then restore
+   redundancy before the next outage.
+
+Future app-scoped object storage will use the existing replicated object-store
+provider and separate bucket credentials.
+
+### Qualification
+
+The dedicated kit and Zonapp artifacts are published separately from the
+platform release. Candidate versions are kit 1.0.39, Water Can 0.1.37 and Bills
+0.1.23. Physical qualification requires a signed release containing those
+artifacts. Local verification exercises profile-based chart rendering,
+database login isolation, fresh Bills schema initialization, recurring billing
+and payment workflows, and portable PostgreSQL recovery in both provider
+directions. Physical fault injection and live signed recovery are separate
+qualification gates.
+
+## One inventory-based deployment architecture
+
+Use embedded etcd and the same provider/workload architecture for every
+qualified inventory. The inventory describes eligible servers. Availability
+is a policy preset, with explicit provider and workload replica settings
+available for controlled overrides. Do not use a separate architecture for
+an inventory containing one server.
+
+Implement in this order:
+
+1. Resolve desired replica counts, provider modes, placement and durability
+   from the deployment configuration and verified inventory. Keep the present
+   physical qualification envelope of one and three active servers until a
+   wider inventory has been exercised. Treat node counts as capacity and
+   quorum inputs rather than deployment identities.
+2. Use CNPG on fresh embedded-etcd installations with signed CNPG artifacts,
+   including a one-instance database. Use the same writable service,
+   retained volume provisioning and database connection contract.
+3. Use a common NATS StatefulSet and retained-volume layout. Resolve route
+   membership and JetStream replica factor from policy. Use one blob-storage
+   StatefulSet with a stable storage layout; select standalone or distributed
+   object-store operation according to its qualified storage policy.
+4. Apply the resolved workload placement and replica policy to platform and
+   Zonapp services, ingress, CoreDNS and per-host adapters. Prepare node-local
+   resources on eligible hosts independently of the number of running replicas.
+5. Use the destination provider policy for backup, recovery, readiness and
+   placement checks, including stream and consumer membership. Preserve data
+   and fail closed when a requested placement or storage operation is not
+   qualified.
+6. Verify one- and three-server plans, signed chart rendering, provider
+   integration, fresh installations and portable recovery in both directions.
+   Physically qualify node failure and service continuity before widening the
+   supported inventory envelope. Preserve the separate signed Zonapp publishing
+   workflow.
+
+Provider-specific durability constraints remain explicit: an etcd inventory
+must satisfy the qualified quorum rules; distributed object storage needs
+a qualified disk layout and erasure configuration; a one-member PostgreSQL
+cluster does not wait for a synchronous standby. Deployment policy selects
+these requirements rather than choosing a different application model.
+
+### Common configuration and release selection
+
+The normal fresh bundle uses the already pinned CNPG-compatible K3s substrate.
+Every fresh inventory resolves the same CNPG provider and retained broker and
+object-storage StatefulSets. The standard availability preset gives the broker
+and object store one member. The HA preset explicitly selects clustered
+messaging and distributed object storage. Database instances follow the
+verified inventory in either preset.
+
+```yaml
+install:
+  deployment:
+    profile: cnpg-postgres-v1
+    availability: standard
+    database:
+      storage_size: 8Gi
+    messaging:
+      mode: standalone
+      storage_size: 2Gi
+    blob_storage:
+      mode: standalone
+      storage_size: 8Gi
+```
+
+For a qualified redundant inventory, use `availability: ha`,
+`messaging.mode: clustered` and `blob_storage.mode: distributed`; provider
+membership follows the inventory. The same storage classes, service names,
+workload kinds and node ownership apply in both configurations. Distributed
+MinIO additionally requires a dedicated XFS volume on each eligible server.
+The standard storage defaults are 8 GiB for PostgreSQL and object storage and
+2 GiB for messaging, allowing the existing foundation disk baseline to be used.
+Distributed blob storage keeps the 100 GiB default and clustered deployments
+retain the 24 GiB database default. Every capacity can be overridden and the
+installer checks available space.
+
+Retained provider membership changes and conversion from earlier local
+storage layouts require a verified logical recovery onto a prepared
+destination. Existing signed receipts retain their provider selection for
+application refreshes, and the coordinator selects the installed K3s pin.
+This avoids silently changing a running appliance's storage layout or
+attempting an unsupported Kubernetes version jump. Fresh recovery uses the
+destination policy and the portable logical recovery set.
+
+Physical qualification must exercise fresh signed one- and three-server
+installs, cross-inventory recovery, bootstrap-node outage and return, and
+compare recovered PostgreSQL, S3, JetStream and Zonapp contents. Local render
+and lifecycle tests cannot certify these results.
+
+### Local verification evidence
+
+- Helm renders the same retained broker and object-store StatefulSets for
+  one server, a standard three-server inventory and a three-server HA
+  inventory, with the corresponding CNPG cluster and eligible workload
+  placement.
+- Local PostgreSQL 16 provider integration restores platform, provider,
+  offering and Zonapp databases through the common CNPG backup/restore
+  commands and checks record bytes and database-access isolation.
+- The pinned NATS and MinIO binaries restore logical backups between one
+  and three members in both directions. Sequential tests stop and return
+  each of the three members, checking acknowledged messages, durable
+  acknowledgement positions, object bytes and metadata, and healed
+  membership before further failure injection.
+- Release, installer and product repository verification gates cover the
+  signed input pairing, inventory validation, lifecycle tests, chart
+  rendering and application API contracts.
+
+These are local and process-level results. Real Kubernetes node recovery,
+ingress continuity and synchronous PostgreSQL failover still require the
+fresh signed-appliance qualification run.

@@ -102,6 +102,8 @@ def transfer(url, path, *, lan=False, upload=False, allow_missing=False):
 
 def validate_descriptor(app, arch, output):
     descriptor = json.loads((output / f"{app['id']}.release.json").read_text())
+    if descriptor.get("storage") not in ("stateless", "postgres") or descriptor.get("replicaSafe") is not True:
+        raise ValueError(f"Zonapp descriptor requires shared storage and replica safety: {app['id']}")
     if (descriptor["id"], descriptor["version"], descriptor["architecture"], descriptor["archiveSha256"]) != (
             app["id"], app["version"], arch, app["sha256"]["oci.tar"]):
         raise ValueError(f"Zonapp descriptor does not match the lock: {app['id']}")

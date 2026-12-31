@@ -156,10 +156,10 @@ that app.
 Hermes downloads the versioned GitHub release descriptor and OCI archive,
 verifies the checksum, architecture and image digest, and streams the archive
 to K3s. The appliance uses the imported digest without pulling from GitHub.
-The runner refreshes the named deployment in `ace-apps-mini`. It can also
-locate that app in `ace-mini-apps` or find a deployment with the `mini-app-`
-prefix in either legacy namespace. It restores the previous image if the
-rollout fails.
+The runner refreshes the named single-replica deployment in `ace-apps-mini`
+after verifying its storage contract. It restores the previous image if the
+rollout fails. Apply the signed release loop for replicated Zonapps so every
+eligible server receives the verified image.
 
 The default package architecture is `amd64`. For a published ARM64 package,
 set `APPLIANCE_TARGET_ARCH=arm64`. Add `--dry-run` to print the plan without

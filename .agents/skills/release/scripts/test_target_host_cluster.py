@@ -39,14 +39,14 @@ def test_one_and_three_servers_are_implicit() -> None:
             '"${TARGET_SERVER_COUNT}" "${TARGET_CLUSTER_KIND}"',
         )
         assert result.returncode == 0, result.stderr + result.stdout
-        assert result.stdout.strip() == "zonsys@192.168.1.151|zonsys@192.168.1.151|3|multi-server-etcd"
+        assert result.stdout.strip() == "zonsys@192.168.1.151|zonsys@192.168.1.151|3|embedded-etcd-v1"
         result = _parse(
             Path(tmp),
             "target_host:\n  alias: zonsys@192.168.1.151\n",
             'printf "%s|%s|%s\\n" "${TARGET_SERVER_COUNT}" "${TARGET_CLUSTER_KIND}" "${TARGET_PEER_SERVER_ALIASES}"',
         )
         assert result.returncode == 0, result.stderr + result.stdout
-        assert result.stdout.strip() == "1|single-server-etcd|"
+        assert result.stdout.strip() == "1|embedded-etcd-v1|"
 
 
 def test_reject_two_server_inventory() -> None:
@@ -260,7 +260,7 @@ def test_three_server_join_plan() -> None:
         )
         assert result.returncode == 0, result.stderr + result.stdout
         out = result.stdout
-        assert "kind=multi-server-etcd" in out
+        assert "kind=embedded-etcd-v1" in out
         assert "server-stage node=10-0-0-2 host=a@10.0.0.2" in out
         assert "server-stage node=10-0-0-3 host=a@10.0.0.3" in out
         assert "cluster-finalize host=a@10.0.0.1" in out
@@ -277,7 +277,7 @@ def test_single_server_finalize_plan() -> None:
         )
         assert result.returncode == 0, result.stderr + result.stdout
         out = result.stdout
-        assert "kind=single-server-etcd" in out
+        assert "kind=embedded-etcd-v1" in out
         assert "server-stage node=" not in out
         assert "cluster-finalize host=a@10.0.0.1" in out
 

@@ -3,7 +3,9 @@
 The platform database image is now the pinned PostGIS image
 (`postgis/postgis:16-3.7`), running as uid/gid 999. The Alpine
 `postgres:16.15-alpine3.24` seed described later in this document is retired.
-The remainder is the historical deployment plan.
+The remainder is the historical deployment plan. The current fresh deployment
+policy uses CNPG for all qualified embedded-etcd inventories, as described in
+[the HA plan](three-node-production-ha-plan.md#one-inventory-based-deployment-architecture).
 
 > Topology clarification: `single-node-postgres-v1` describes the current
 > **application database** placement, not the appliance/Kubernetes topology.

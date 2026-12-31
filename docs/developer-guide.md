@@ -115,7 +115,8 @@ rebuild when needed. You can publish the app using the local kit and commit
 and push the website changes separately when you’re ready.
 
 After publication, the script installs the runner on Hermes and runs
-`zonapp-refresh`. Use `--publish-only` to stop after publication. The live update
+`zonapp-refresh` on a single-replica development appliance. For HA, use
+`--publish-only` and apply the regular signed release loop. The live update
 changes the existing deployment image. The signed bundle receipt keeps its
 recorded pin until a signed bundle update.
 

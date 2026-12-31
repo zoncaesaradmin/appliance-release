@@ -11,8 +11,9 @@ state directory is `/var/lib/zon/state` and the installer owns K3s on the host.
 
 Standalone Zonapps such as Water Can and Bills run in `ace-apps-mini`.
 Their deployments are named `water-can` and `bills`.
-When upgrading from `ace-mini-apps`, zonctl stops the source pods before
-the replacement pods mount the existing data in `/data/zon/mini-apps/`.
+Zonapps declare stateless or managed PostgreSQL storage. The singleton
+profile runs one replica, and the HA profile runs two on distinct servers.
+Managed app databases are included in PostgreSQL recovery sets.
 
 The `ace-apps` namespace contains co-packaged UI, host-agent, and Automation
 Runtime components. Shared application prerequisites are isolated in

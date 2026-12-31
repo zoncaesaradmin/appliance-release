@@ -422,7 +422,7 @@ zonapp_plan() {
 }
 
 download_zonapp() {
-  local package_name descriptor
+  local package_name descriptor verified
   require_command curl
   require_command python3
   ZONAPP_WORK="$(mktemp -d "${TMPDIR:-/tmp}/zonapp-refresh.XXXXXX")"
@@ -435,7 +435,7 @@ download_zonapp() {
     --proto-redir '=https' --connect-timeout 15 --max-time 300 --retry 2)
   curl "${curl_flags[@]}" --output "$descriptor" "$APP_RELEASE_URL/$package_name.release.json"
   curl "${curl_flags[@]}" --output "$ARCHIVE_PATH" "$APP_RELEASE_URL/$package_name.oci.tar"
-  IMAGE_REF="$(python3 - "$APP_ID" "$APP_VERSION" "$TARGET_ARCH" "$descriptor" "$ARCHIVE_PATH" <<'PYTHON'
+  verified="$(python3 - "$APP_ID" "$APP_VERSION" "$TARGET_ARCH" "$descriptor" "$ARCHIVE_PATH" <<'PYTHON'
 import hashlib
 import json
 import re
@@ -458,6 +458,9 @@ try:
     descriptor = json.loads(Path(descriptor_path).read_bytes())
     if (descriptor["id"], descriptor["version"], descriptor["architecture"]) != (app, version, architecture):
         raise ValueError("release descriptor does not match the requested app, version and architecture")
+    storage = descriptor.get("storage")
+    if storage not in ("stateless", "postgres") or descriptor.get("replicaSafe") is not True:
+        raise ValueError("app requires shared storage and replica safety")
     image = descriptor["imageReference"]
     digest = image.removeprefix(repository + "@")
     if not re.fullmatch(r"sha256:[a-f0-9]{64}", digest) or image != f"{repository}@{digest}":
@@ -481,10 +484,13 @@ try:
         if (config["os"], config["architecture"]) != ("linux", architecture):
             raise ValueError("OCI image platform differs from the requested architecture")
     print(image)
+    print(storage)
 except (AttributeError, KeyError, OSError, TypeError, ValueError, tarfile.TarError) as error:
     sys.exit(f"zonapp-refresh: invalid published package: {error}")
 PYTHON
 )" || die "could not verify $APP_ID v$APP_VERSION"
+  IMAGE_REF="${verified%%$'\n'*}"
+  APP_STORAGE="${verified##*$'\n'}"
   IMPORTED_REF=""
   echo "zonapp-refresh: verified $IMAGE_REF"
 }
@@ -614,20 +620,15 @@ namespace="${DEPLOY_NAMESPACE:?DEPLOY_NAMESPACE is required}"
 deployment="${DEPLOYMENT_NAME:?DEPLOYMENT_NAME is required}"
 container="${CONTAINER_NAME:?CONTAINER_NAME is required}"
 if [[ "$namespace" == ace-apps-mini ]]; then
-  candidates=()
-  for candidate in "$namespace/$deployment" "ace-mini-apps/$deployment" "ace-mini-apps/mini-app-$deployment" "ace-apps/mini-app-$deployment"; do
-    found="$("${kubectl[@]}" -n "${candidate%/*}" get deployment "${candidate#*/}" --ignore-not-found -o name)"
-    if [[ -n "$found" ]]; then
-      candidates+=("$candidate")
-    fi
-  done
-  if (("${#candidates[@]}" > 1)); then
-    echo "mini-app move is incomplete for $deployment" >&2
-    exit 1
-  fi
-  if (("${#candidates[@]}" == 1)); then
-    namespace="${candidates[0]%/*}"
-    deployment="${candidates[0]#*/}"
+  replicas="$("${kubectl[@]}" -n "$namespace" get deployment "$deployment" -o jsonpath='{.spec.replicas}')"
+  [[ "$replicas" == 1 ]] || { echo "Use the signed release loop for a replicated Zonapp" >&2; exit 1; }
+  env_names="$("${kubectl[@]}" -n "$namespace" get deployment "$deployment" -o jsonpath="{.spec.template.spec.containers[?(@.name=='$container')].env[*].name}")"
+  claims="$("${kubectl[@]}" -n "$namespace" get deployment "$deployment" -o jsonpath='{.spec.template.spec.volumes[*].persistentVolumeClaim.claimName}')"
+  [[ -z "$claims" ]] || { echo "Zonapp deployment requires the shared storage contract" >&2; exit 1; }
+  if [[ "${APP_STORAGE:?APP_STORAGE is required}" == postgres ]]; then
+    [[ " $env_names " == *" ZONAPP_DATABASE_DSN "* ]] || { echo "Managed database connection is missing" >&2; exit 1; }
+  else
+    [[ " $env_names " != *" ZONAPP_DATABASE_DSN "* ]] || { echo "Zonapp storage mode differs from the installed deployment" >&2; exit 1; }
   fi
 fi
 old_image="$("${kubectl[@]}" -n "$namespace" get deployment "$deployment" -o jsonpath="{.spec.template.spec.containers[?(@.name=='$container')].image}")"
@@ -795,6 +796,7 @@ run_deploy() {
       printf 'export DEPLOYMENT_NAME=%q\n' "$DEPLOYMENT_NAME"
       printf 'export CONTAINER_NAME=%q\n' "$CONTAINER_NAME"
       printf 'export IMAGE_PULL_POLICY=%q\n' "$IMAGE_PULL_POLICY"
+      printf 'export APP_STORAGE=%q\n' "${APP_STORAGE:-}"
       printf '%s\n' "$payload"
     } | ssh -T -o BatchMode=yes "$TARGET_HOST" "sudo -n -p '' bash -s"; then
       cleanup_remote_archive
@@ -810,6 +812,7 @@ run_deploy() {
       printf 'export DEPLOYMENT_NAME=%q\n' "$DEPLOYMENT_NAME"
       printf 'export CONTAINER_NAME=%q\n' "$CONTAINER_NAME"
       printf 'export IMAGE_PULL_POLICY=%q\n' "$IMAGE_PULL_POLICY"
+      printf 'export APP_STORAGE=%q\n' "${APP_STORAGE:-}"
       printf '%s\n' "$payload"
     } | ssh -T -o BatchMode=yes "$TARGET_HOST" "sudo -S -p '' bash -s"; then
       cleanup_remote_archive
