@@ -2424,3 +2424,54 @@ incomplete membership and later observation failures still defer repair. The
 startup retry is covered by connection-refusal and persistent-unavailability
 tests and must pass a new signed release and real scheduled-job check before
 physical failover begins.
+
+#### LAN controller and automatic broker qualification, 31 December 2026
+
+Signed release `0.1.21-ha-broker.20261231155507` passed the normal data-preserving
+release loop on all three enrolled LAN nodes after the initial monitoring
+startup race was corrected. Platform source `208b3f4a57072de3bb95faa01b2658c5c45cd941`,
+installer `6fcd39a848f672f54e2eb4cd6e7564291bcf839a`, standalone UI
+`43d790a67120ac999babc081b7561fc9d0f0c5da` and release source
+`edfa81a7355dd34ef7573b1a07bd087b6a31d900` were signed and deployed through
+the existing release path. A real scheduled job recovered its initial monitor
+connection refusal in three seconds and reported all JetStream groups current.
+The active controller-manager lease was ten seconds. Actual RBAC checks allowed
+only the expected broker eviction requests and denied a blob-storage eviction.
+
+| Node | Controller election | NodeNotReady | PostgreSQL writable | Public recovery | NATS client reconnect | All NATS groups current after re-enable |
+| --- | ---: | ---: | --- | --- | ---: | ---: |
+| 155 | 14.4 s | 45.5 s | 70.9 s | 82.9 s | 16.3 s | 28.9 s |
+| 153 | 17.3 s | 47.9 s | Continuously writable | No failed samples | 13.9 s | 44.3 s |
+| 152 | 15.6 s | 46.0 s | 71.5 s | 77.8 s | 19.3 s | 46.0 s |
+
+Times use the same scheduled reboot trigger as the previous qualification,
+except the final column which begins when re-enable was requested. An earlier
+153 physical reboot also passed data/replication recovery with controller election
+at 17.0 seconds and NodeNotReady at 47.4 seconds, but a qualification-only OTP
+identifier was rejected before publication, so the drill was repeated. All
+canonical tests lost the active controller leader. Both 155 and 152 lost the
+PostgreSQL primary. The 60-second public recovery target remains unmet in those
+two cases. Maximum observed NATS client reconnection and shared OTP worker
+readiness were 19.3 and 17.6 seconds respectively; 7/7 affected surviving
+connections recovered without restarting their pods. All seven JetStream groups
+converged automatically in each physical drill, and all five production groups
+were current after fixture cleanup. There were zero corrective evictions because
+the previous replication stall did not recur. The quorum-fenced eviction logic
+remains locally tested and the real scheduled job's retry and health checks were
+qualified; an actual stale-follower eviction has not yet occurred in the LAN run.
+
+All 113 original tables were retained, 105 exact hashes remained unchanged, and
+original-row comparisons on the eight changed control-plane tables showed zero
+missing original rows. Appliance and cluster identities, database passwords,
+all nine retained provider claim identities, six objects, six acknowledged
+messages, thirty database fixture rows and the durable acknowledgement floor
+were preserved. Three synthetic OTP events were handled by the shared worker
+and precisely removed. All qualification fixtures and temporary remote staging
+were deleted after verifying both production consumer acknowledgement floors and
+the final production streams. All three encrypted portable checkpoints passed
+independent verification and original/final contents compare successfully.
+Both final zonctl status and verify passed after backup application resumption.
+The existing Bills and Water Can application locks, public routes and workload
+health passed; authenticated mini-app API checks remained unrun without sessions.
+
+Evidence is retained locally at `/Users/zoncaesar/.run/zon-election-broker-live-20261231T153807Z`.
