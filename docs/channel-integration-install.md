@@ -126,7 +126,10 @@ not enable the `plaintext-http` capability: application cookies remain Secure
 because the browser-facing origin is still HTTPS. Kubernetes rejects
 loopback values in a Service `externalIPs` field, so `zonctl` keeps the
 Cloudflare origin at `http://127.0.0.1:80` and installs a release-owned,
-cloudflared-only host redirect to the current K3s ServiceLB pod.
+cloudflared-only host redirect to the ready local Traefik HTTP endpoint.
+Each connector uses the shared tunnel token and waits for local ingress
+placement. The connector probe checks TCP transport independently of the
+application root.
 Keep the token in a protected file on the target; it is never stored in the
 bundle or installer state:
 

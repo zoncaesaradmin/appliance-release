@@ -653,18 +653,34 @@ if [[ "${ingress_tls_mode}" == "cloudflare" ]]; then
   fi
   connector_log="${RUN_DIR}/logs/cloudflare-connectors.log"
   : >"${connector_log}"
-  for alias in "${connector_aliases[@]}"; do
-    node_name="$(target_node_name_for_alias "${alias}")"
-    node_log="${RUN_DIR}/logs/cloudflare-connector-${node_name}.log"
-    # /ready requires an active Cloudflare connection. The local-origin
-    # service independently withdraws a connector whose route is unhealthy.
-    connector_cmd='for attempt in $(seq 1 12); do if systemctl is-active --quiet zon-cloudflared.service && systemctl is-active --quiet zon-traefik-local-origin.service && curl --fail --silent --output /dev/null --connect-timeout 2 --max-time 4 http://127.0.0.1:49312/ready; then echo "connector ready"; exit 0; fi; sleep 5; done; echo "connector not ready"; exit 1'
-    if run_ssh_captured "${alias}" "${node_log}" "${connector_cmd}"; then
-      echo "${node_name}: ready" >>"${connector_log}"
-    else
-      echo "${node_name}: unavailable" >>"${connector_log}"
-      cloudflare_connector_code="1"
-    fi
+  # The inventory may have fewer ingress replicas than servers. Verify the
+  # connected count against placement; an enrolled server without a local
+  # ingress endpoint keeps its origin service running with its tunnel idle.
+  connector_cmd='if ! systemctl is-active --quiet zon-traefik-local-origin.service || ! systemctl is-enabled --quiet zon-cloudflared.service; then exit 1; fi; if test -s /run/zon-cloudflared-origin/ready && systemctl is-active --quiet zon-cloudflared.service && curl --fail --silent --output /dev/null --connect-timeout 2 --max-time 4 http://127.0.0.1:49312/ready; then echo "connector ready"; elif ! test -s /run/zon-cloudflared-origin/ready && ! systemctl is-active --quiet zon-cloudflared.service; then echo "connector standby"; else exit 1; fi'
+  for attempt in {1..12}; do
+    cloudflare_connector_code="0"
+    connected=0
+    for alias in "${connector_aliases[@]}"; do
+      node_name="$(target_node_name_for_alias "${alias}")"
+      node_log="${RUN_DIR}/logs/cloudflare-connector-${node_name}.log"
+      if run_ssh_captured "${alias}" "${node_log}" "${connector_cmd}"; then
+        if grep -qx 'connector ready' "${node_log}"; then
+          connected=$((connected + 1))
+          echo "${node_name}: ready" >>"${connector_log}"
+        elif grep -qx 'connector standby' "${node_log}"; then
+          echo "${node_name}: standby" >>"${connector_log}"
+        else
+          cloudflare_connector_code="1"
+        fi
+      else
+        echo "${node_name}: unavailable" >>"${connector_log}"
+        cloudflare_connector_code="1"
+      fi
+    done
+    echo "connected ${connected}/${ingress_replica_count}" >>"${connector_log}"
+    if ((connected != ingress_replica_count)); then cloudflare_connector_code="1"; fi
+    [[ "${cloudflare_connector_code}" != "0" ]] || break
+    sleep 5
   done
   log "Cloudflare connectors: see ${connector_log}"
 fi

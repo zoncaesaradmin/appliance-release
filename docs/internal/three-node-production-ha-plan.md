@@ -724,20 +724,49 @@ and ServiceLB on every inventory member. Preserve the singleton bootstrap
 placement, cross-namespace routing and transfer timeouts. Each requested
 Cloudflare replica uses the same signed connector binary and securely
 transferred tunnel token. Keep the existing remotely managed localhost origin
-contract. A release-owned host service tracks its local ServiceLB and withdraws
-the connector while its ingress transport is unavailable, restarting it when
-the path recovers. The connector's readiness endpoint is loopback-only.
-The release verifier checks per-server HTTPS routes, deployment placement
-and (when selected) each connector's active tunnel readiness.
+contract. The physical failover drill on release 0.1.15 confirmed that both
+surviving connectors could withdraw during the loss of a standby node even
+while PostgreSQL remained writable. The previous ServiceLB path could select
+an unavailable remote Traefik endpoint and the probe of the application root
+could stall on an unavailable backend.
+
+The connector now resolves the local Ready, non-terminating Traefik HTTP
+endpoint and target port from the Service EndpointSlices. The existing
+UID-scoped loopback NAT bridge forwards directly to that endpoint. It replaces
+its NAT rules atomically, retains the last reachable endpoint across temporary
+API errors, checks TCP ingress transport independently of application health,
+and withdraws the connector after three consecutive failures. The installed
+host service starts the connector again when the local endpoint is reachable.
+The normal release verifier checks direct HTTPS on enrolled servers and the
+connected connector count against the resolved ingress replica count. When an
+explicit replica override leaves a server without Traefik, its installed
+connector waits for local placement. This policy applies to every inventory,
+including a single-server install. The public hostname, shared tunnel token
+and Cloudflare dashboard origin stay the same.
+
+When Traefik placement covers the inventory, the bundled ingress Service uses
+local internal/external traffic policy; sparse placement preserves cluster
+routing for direct node address access. Bound backend connection establishment
+to three seconds, preserving response and transfer timeouts. Leave application
+write retry semantics intact. Review method-scoped read retries after measuring
+backend behavior under physical failover. The target is surviving connectors
+remaining connected during a healthy standby-node loss, with public recovery
+within seconds. Measure PostgreSQL primary recovery separately and confirm
+acknowledged writes, session behavior and both Zonapps. Run single-node and
+multi-node install/refresh verification through the same release entrypoint;
+physical node-loss and optional VIP-holder loss require separate live drills.
 
 Direct LAN/EC2 ingress exposes the verified server address targets for an
 existing health-checked frontend. Optional `deployment.ingress.lan_vip`
-selects a reserved IPv4 address for the LAN floating frontend, using the
+selects a reserved IPv4 address for the LAN floating frontend. Omitting the
+field uses each enrolled server address directly and requires no VIP or router
+changes. When selected, the installer uses the
 signed, architecture-pinned kube-vip image from foundation. The installer
 validates the local subnet on each enrolled server and accepts
 `deployment.ingress.lan_interface` when the default route is unsuitable.
-A dedicated class-scoped Service forwards HTTP/HTTPS to Traefik and
-a controller on each enrolled server elects one address holder. This
+A dedicated class-scoped Service forwards HTTP/HTTPS to local Traefik and
+a controller on each enrolled server uses per-service election among local
+endpoint holders. This
 infrastructure DaemonSet in kube-system needs host networking and NET_ADMIN/
 NET_RAW capabilities to manage the floating address and ARP advertisements.
 The normal verification gate checks controller placement, the configured

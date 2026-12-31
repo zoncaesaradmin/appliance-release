@@ -110,10 +110,12 @@ install:
   #   # Optional qualified HA defaults (requires all three HA provider modes below):
   #   availability: ha
   #   # Optional ingress-only override (one to the number of enrolled servers).
-  #   # On a replicated Cloudflare ingress, all servers use the same protected token.
+  #   # On replicated Cloudflare ingress, all servers use the same protected token;
+  #   # only servers with a ready local Traefik endpoint connect.
   #   ingress:
   #     replicas: 3
   #     # Optional LAN-only floating address, reserved outside DHCP on the server subnet.
+  #     # Omit lan_vip to access each enrolled server directly.
   #     # lan_vip: <reserved-ipv4>
   #     # lan_interface: <interface-name> # optional if the default-route interface is suitable
   #   database:
