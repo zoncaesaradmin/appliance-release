@@ -894,6 +894,76 @@ upgrade has its separate release report under
 `~/.run/appliance-release-loop/20261231T072107Z`. AWS private production
 provisioning and CD remain a separate implementation workstream.
 
+#### Public ingress latency follow-up, 31 December 2026
+
+Signed AMD64 release `0.1.18-ha-ingress.20261231082936` (platform
+`832a95bf14844ad04a15ca9a173cea0e1da102bc`, installer
+`8f32953eca6d89462b80ead74699ee61e361402a`) was built offline, published and
+installed by a coordinated, data-preserving upgrade from `0.1.17`. All three
+edited repositories passed `make verify`. The embedded Traefik 3.8.1 chart
+rendered successfully for single-node and multi-node inventories. Isolated
+tests using the deployed Traefik binary reproduced TCP connect and stalled
+response failures. Eight read requests to a pool containing a failed backend
+completed successfully within 1.2 seconds with the new policy. HEAD, a normal
+1.5-second response on an ordinary route and a lost-response write attempted
+exactly once also passed. The installed configuration was checked on all three
+Traefik replicas, including the scoped read transport, retry policy and all
+six 30-minute transfer timeout arguments.
+
+The three physical node-loss drills ran sequentially with the original
+inventory and Cloudflare connectors. Each completed the service gates, write
+and read-back checks across the five databases, messaging and object storage,
+then returned to full three-member convergence.
+
+| Node unavailable | PostgreSQL primary changed | Verified writes/read-back | Full convergence | Public outage-window probes | HTTP 503 | Pre-TLS TCP connect timeouts | Post-TLS client timeout / HTTP 504 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 155 | Yes | 144.5 s | 188.3 s | 364 | 134 | 1 | 0 / 0 |
+| 153 | No | 119.1 s | 201.8 s | 320 | 0 | 2 | 0 / 0 |
+| 152 | Yes | 160.2 s | 233.4 s | 404 | 127 | 11 | 0 / 0 |
+
+The workstation monitor retained the original three-second request deadline
+and recorded TCP/TLS/first-byte timing for 1,604 public requests throughout
+the drills and recovery. Every completed HTTP response arrived within 2.81
+seconds. There were zero post-TLS client timeouts and zero HTTP 504 responses.
+The 23 unsuccessful TCP connects (14 while a node was unavailable) reached
+neither the Cloudflare TLS endpoint nor appliance ingress. A second IPv4
+observer on the LAN build server recorded 984 public requests from partway
+through the second outage to completion, with zero client timeouts, zero
+HTTP 504 responses and a maximum response time of 2.06 seconds. The existing
+public EC2 was unreachable by SSH. The direct LAN probe
+recorded 856 requests to the surviving ingress nodes during the outage
+windows with zero client timeouts or HTTP 504 responses. All 428 surviving
+connector readiness samples passed.
+
+Database primary changes still caused actual service unavailability. The last
+HTTP 503 response occurred about 113 seconds after scheduling the 155 reboot
+and about 108 seconds after scheduling the 152 reboot. The standby outage
+had no HTTP 503 responses. The LAN ingress timeout qualification passes,
+including the strict public probe deadline for requests that establish a
+connection. An explicit production availability target is still required for
+the database primary-election application RTO. Uninterrupted availability and
+the AWS deployment remain separate qualification goals.
+
+All five acknowledged test records in every audited database and all five
+message/object fixtures survived, including the durable acknowledgement
+floor. After fixture cleanup the final audit retained all 113 tables, all
+ten audited key sets, appliance identity and mini-app contents. Of the 113
+table hashes, 111 were identical and row-level comparisons established that
+the remaining two differed only in `updated_at` timestamps. Final installed
+status and verification passed. The encrypted pre-upgrade, pre-drill and
+final recovery checkpoints were copied off-host and independently verified.
+The required installed API checks passed and the five optional authenticated
+mini-app checks remained unrun because the corresponding sessions were not
+supplied.
+
+Evidence is under `~/.run/zon-ingress-latency-20261231T082432Z`, including
+`transport-test.log`, `transport-final-test.log`,
+`installed-ingress-policy.json`, the three `failover-*.json` reports,
+`public-failover-metrics.json`, both public monitors, the direct LAN monitor,
+`post-drill-comparison.json`, `changed-table-row-audit.json` and
+`final-databases-verified.json`. The signed upgrade report is under
+`~/.run/appliance-release-loop/20261231T083417Z`.
+
 Direct LAN/EC2 ingress exposes the verified server address targets for an
 existing health-checked frontend. Optional `deployment.ingress.lan_vip`
 selects a reserved IPv4 address for the LAN floating frontend. Omitting the
