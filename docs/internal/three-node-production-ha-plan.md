@@ -977,6 +977,80 @@ The approved implementation order is:
 
 Initial acceptance targets are up to 35 seconds for node detection, 60 seconds for public recovery, and 25 seconds for NATS reconnection and channel readiness, with zero lost acknowledged data. These are targets for measured qualification, not established production results. A full cluster convergence time is tracked separately. Fresh installation, data-preserving coordinated upgrade and backup/restore use the same profile-based model. No mini-app source or third-party artifact pin changes are required for the managed DSN and readiness changes.
 
+#### LAN primary election and shared worker qualification, 31 December 2026
+
+Signed AMD64 release `0.1.19-ha-recovery.20261231135634` (platform
+`58a7e8d4c4f6845bbdb64b5912de5819fb859b18`, installer
+`4befb304472837801c82cf9e74e24a0f4691d7da`) was built, published and installed by
+an ordinary data-preserving upgrade from `0.1.18`. The local verification
+gates in all three changed repositories passed before release. The signed
+coordinator applied the new recovery drop-ins to each peer and the bootstrap
+server in sequence. The live HTTP/2 environment, controller grace/monitor
+arguments, the existing database passwords, and all six managed database
+connection secret settings were verified. The existing Bills and Water Can
+Zonapp pins were retained.
+
+| Unavailable node | NodeNotReady event | CNPG failover target | Sampled writable replacement | Public recovery | Shared worker stable readiness | Slowest affected NATS client reconnect | Full convergence |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 155 | 35.6 s | 38.6 s | 62.9 s | 68.0 s | 10.7 s | 12.3 s | 170.2 s |
+| 153 | 32.8 s | No promotion | Continuously writable in successful samples | 38.8 s | 12.8 s | 11.8 s | 309.9 s (assisted) |
+| 152 | 59.6 s | 62.6 s | 84.8 s | 89.1 s | 19.0 s | 18.5 s | 213.2 s |
+
+Event, writer and public timings use the scheduled reboot trigger. Full
+convergence includes each drill's initial service/provider prechecks. Actual
+CNPG failover target selection occurred about three seconds after Kubernetes
+marked the primary's node unavailable. Loss of server 152 also caused a new
+Kubernetes controller-manager leader election at 22.6 seconds; NodeNotReady
+followed 37 seconds later. The previous public recovery measurements were
+95.6, 42.0 and 105.5 seconds. The 60-second public recovery target was not
+achieved for both primary outages. The next database optimization must
+include the controller-manager leadership transition and the measured interval
+from CNPG target selection to a verified writable service.
+
+All eight affected surviving NATS application connections reconnected on the
+same pod identity and restart count within 18.5 seconds, versus the previous
+worst case of 80.25 seconds. The surviving OTP worker readiness was restored
+within 19.02 seconds, meeting the 25-second goal. The real shared pull durable
+acknowledged three deliberately expired synthetic OTP messages while one node
+was unavailable; acknowledgement after publish took at most 0.26 seconds and
+no external message was sent. Probe port-forwards retried against stale broker
+service discovery, so observed publication took 43, 43 and 65 seconds from the
+reboot trigger. Each exact synthetic message was removed after verification.
+
+A remaining stateful-provider recovery gap was observed on 153. Its NATS
+broker pod returned Ready and cluster routes reopened, but the leader reported
+the member behind on the replicated identity, delivery journal and test
+streams. The other two brokers remained current and the acknowledged data was
+verified. A restart of only the stale broker pod, preserving its PVC, allowed
+the convergence gate to pass about seven seconds later. No later outage
+began until all three members were current. This assisted recovery is recorded
+separately from the successful automatic client reconnection. The cause of
+the broker catch-up stall requires investigation before unattended full
+convergence can be claimed. The 155 and 152 drills converged automatically.
+
+The workstation recorded 1,852 public probes, 205 HTTP 503 responses, zero
+HTTP 504 responses, one post-TLS client timeout and two pre-TLS connect
+timeouts. All 334 surviving connector readiness samples passed; all 672
+direct LAN survivor requests completed within their timeout. All 113 existing
+database tables, the ten audited key sets, and the previously acknowledged
+rows were retained. The six changed table hashes were explained by the signed
+metadata revision, registration/role timestamps and normal audit/session
+verification writes. All 25 fixture rows, five replicated messages, five
+objects and the durable acknowledgement floor survived; the three expired OTP
+fixtures were acknowledged and removed. The encrypted pre-upgrade and final
+recovery checkpoints passed independent verification. Final `zonctl status`,
+`zonctl verify`, both OTP workers, all nodes/connectors, and production NATS
+stream replication passed. The authenticated mini-app API checks require
+customer/provider sessions and remained unrun.
+
+Evidence is under `~/.run/zon-primary-channel-live-20261231T135634Z`, including
+`report.md`, `recovery-summary.json`, `kubernetes-failover-events.json`,
+`postgres-failover-metrics.json`, `nats-failover-metrics.json`,
+`broker-convergence-before-repair.json`, `broker-153-repair.json`,
+`changed-table-row-audit.json`, `final-databases-verified.json` and
+`final-nats-convergence.json`. The signed upgrade report is under
+`~/.run/appliance-release-loop/20261231T135718Z`.
+
 Direct LAN/EC2 ingress exposes the verified server address targets for an
 existing health-checked frontend. Optional `deployment.ingress.lan_vip`
 selects a reserved IPv4 address for the LAN floating frontend. Omitting the
