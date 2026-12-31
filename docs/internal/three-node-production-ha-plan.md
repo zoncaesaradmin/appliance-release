@@ -2676,3 +2676,94 @@ within 60 seconds from the same scheduled reboot trigger, aiming for
 promotion and writes remain blocked until the required quorum is
 available. Only consider shortening the primary lease further if measured
 results justify it and the isolation/fencing margins can be qualified.
+
+#### 2026-12-31 signed LAN qualification
+
+The normal release loop published and installed
+`0.1.23-ha-latency.20261231181410` on the existing three-server LAN cluster
+on its first attempt. The signed platform and UI inputs were
+`a1e9be97e46703bd1e87c2f767b05941831a4576` and
+`8db12ebabb254e0605acb42e64cbadbfd72ebc97`, and the installer source was
+`df85352f5672c7d088fc1041247041fc78c4dd75`. The installed release gates
+passed, including the three direct API endpoints, ingress connectors and
+the published Bills and Water Can versions. The effective settings
+matched the revised policy, including the two-second WAL retrieval
+interval on each PostgreSQL instance, all three 16-second node leases
+and the nine applicable application readiness probes at 2/2/3.
+
+Each physical test rebooted one server, held it inactive until the
+surviving workloads were verified, and waited for complete convergence
+after rejoin. The additional repeat lost the primary and Kubernetes
+controller-manager leader together. Separate partition tests assessed
+host-path isolation and comprehensive isolation of both host and pod
+traffic. The following times include the scheduled reboot trigger delay.
+Public HTTP recovery covers the five sampled routes, with client TCP
+connection timeouts recorded separately. The all-public-samples column
+includes these timeouts, even when a later isolated timeout occurs after
+healthy application responses have resumed.
+
+| Disruption | Successful synchronous commits | Public HTTP recovery | All public samples |
+| --- | ---: | ---: | ---: |
+| 152 physical loss | Continuous | 33.50 s | 43.08 s |
+| 153 physical loss | Continuous | 36.33 s | 87.46 s |
+| 155 physical primary loss | 43.16 s | 44.13 s | 82.26 s |
+| 152 comprehensive peer partition | 40.80 s | 46.33 s | 46.33 s |
+| 155 repeat, primary and controller leader loss | 56.22 s | 58.43 s | 73.96 s |
+| 152 host-path partition | 124.02 s, after reconnect | 125.21 s | 125.21 s |
+
+All four physical tests and the comprehensive peer partition restored
+successful synchronous writes and public HTTP responses within 60
+seconds. The combined primary/controller loss has a narrow margin. The
+strict public acceptance criterion remains open. During the 153 and
+155 physical tests and the combined repeat, isolated client TCP
+connections to the public hostname timed out before TLS at 84.3, 80.1
+and 71.9 seconds respectively. Other routes continued to respond, and
+similar connection timeouts were recorded between physical outages.
+Keep these raw observations alongside the application recovery measures.
+
+The host-path partition was held for 106.30 seconds. The surviving
+Kubernetes API servers remained Ready, but the isolated CNPG operator's
+lease continued renewing and the surviving operator logged timeouts
+against the Kubernetes API service. The database cluster remained in
+the instance-status extraction error phase; no synchronous write probe
+acknowledged a commit during isolation. After peer traffic was restored,
+the same primary resumed and the cluster converged. The comprehensive
+partition test installed protected, automatically expiring packet
+filters covering peer-node and peer-pod traffic; the old primary's local
+PostgreSQL socket became unavailable at 9.00 seconds, the surviving CNPG
+operator acquired leadership at 16.65 seconds, and the new primary
+acknowledged synchronous commits at 40.80 seconds. All test rules were
+removed and all three servers returned to readiness. The asymmetric
+connectivity case requires further investigation of CNPG operator
+leadership and progress when a controller can renew its lease while
+database instance-status requests fail. Retain isolation, primary lease,
+synchronous quorum and required durability protections for that work.
+
+Kubernetes controller-manager elections completed in 13.23, 15.47 and
+14.89 seconds when its incumbent node was lost. Existing NATS clients
+reconnected within 12.40–27.05 seconds with surviving pod identities and
+restart counts preserved. The four physical rejoin tests restored all
+seven measured JetStream replication groups within 21.78–40.50 seconds,
+without corrective broker eviction. Each physical test acknowledged an
+expired synthetic OTP via the real shared worker and verified new
+objects, messages and database records while a node was unavailable.
+
+Across the two fixture batches, all 1,488 acknowledged synchronous
+transactions out of 1,754 attempts were verified by unique ID and
+payload hash after recovery, and no acknowledged transaction was
+missing. All 113 original tables remained, with 106 exact content
+hashes unchanged and the original rows of all changed tables retained.
+The nine provider claims, application identities, mini-app content,
+credential sets and database passwords were retained. Synthetic database,
+object, message and expired OTP fixtures were removed after verification.
+The pre-release and two post-drill encrypted portable checkpoints passed
+independent artifact and database verification. The final checkpoint
+retained both identities, all five database inventories, original object
+contents, production streams and durable consumers. Production consumer
+acknowledgement floors were preserved, all five production replication
+groups were current, and final zonctl status and verify passed.
+The Bills and Water Can workload readiness, public pages, authorization
+gates and storage durability were exercised. Authenticated individual
+customer and provider transactions remain unrun without those sessions.
+
+Evidence: `/Users/zoncaesar/.run/zon-ha-latency-qualification-20261231T181410Z`.
