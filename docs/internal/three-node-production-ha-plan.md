@@ -13,6 +13,11 @@ their original contract.
 > Current architecture and default release selection are recorded in [One
 > inventory-based deployment architecture](#one-inventory-based-deployment-architecture).
 > Earlier candidate and singleton references below record the preceding phases.
+> The approved direction for cloud infrastructure and continuous delivery is
+> [AWS production deployment and CD](#aws-production-deployment-and-cd).
+> The existing public single-node EC2 installation remains the cloud test
+> configuration. The private three-node AWS configuration is the production
+> qualification target. AWS infrastructure and automation are proposed work.
 
 ## Initial implementation status
 
@@ -90,16 +95,18 @@ including registry, LAN DNS, automation, training/video and inference where
 licensed or enabled. Qualify each of those profiles separately for node failure;
 a successful `application-core` test cannot establish registry or inference HA.
 
-| Selection | Existing single node | Three-node LAN | Three-AZ AWS |
+| Selection | Existing single node (LAN or public EC2 test) | Three-node LAN | Three-AZ AWS production |
 | --- | --- | --- | --- |
 | Product profile | Current selected profile | Same | Same |
 | K3s | One active embedded-etcd server | Three active embedded-etcd servers | Three active embedded-etcd servers |
 | PostgreSQL | Existing single PostGIS primary | CNPG, one primary and two standbys | Same CNPG topology |
 | Database volumes | Existing static local volume | Three separate local volumes with node affinity | Three independent encrypted gp3 volumes |
-| Object storage | Existing local S3-compatible server | Existing server for functional tests; independent HA S3-compatible service for availability qualification | External S3 |
+| Object storage | Existing local S3-compatible server | Existing server for functional tests; independent HA S3-compatible service for availability qualification | Qualified distributed blob provider initially; optional external application S3 after provider qualification |
 | JetStream | One server, single-copy streams | Three servers, three-copy critical streams | Same |
-| Ingress | Existing direct appliance endpoint | Three ingress replicas/targets with a lab front end | Three ingress targets behind an AWS load balancer |
+| Ingress | Existing direct appliance endpoint, Cloudflare proxy optional for EC2 | Three ingress replicas/targets with a lab front end | Shared regional IPv6-public ALB with private IPv4 targets, three Traefik replicas |
 | Backups | Existing recovery contract | Independent LAN storage/bucket | Dedicated S3 backup bucket |
+| Administrative access | Direct SSH to configured address or alias | Private LAN SSH | EC2 Instance Connect Endpoint for interactive debugging |
+| Release delivery | Existing distributor or SSH/SCP from devhost | Existing distributor or SSH/SCP | Private S3 release staging and on-demand private deployment runner using the existing SSH/SCP transport |
 
 Allow external PostgreSQL as another explicit database mode. The operator
 supplies compatible databases, roles, TLS and protected credentials, and the
@@ -333,8 +340,12 @@ install:
       credentials_file: /absolute/protected/backup.json
 ```
 
-AWS install example (use provisioned private addresses and actual region/zone
-labels in the devhost inventory):
+AWS install example (future external application-object-storage variant, using
+provisioned private addresses and actual region/zone labels in the inventory).
+The S3 release bucket in the production CD design is independent of this
+optional application storage provider. See the [AWS configuration and handoff
+contract](#configuration-and-inventory-handoff) for the existing single-node
+test case and the first production runner's configuration:
 
 ```yaml
 install:
@@ -747,14 +758,53 @@ and Cloudflare dashboard origin stay the same.
 When Traefik placement covers the inventory, the bundled ingress Service uses
 local internal/external traffic policy; sparse placement preserves cluster
 routing for direct node address access. Bound backend connection establishment
-to three seconds, preserving response and transfer timeouts. Leave application
-write retry semantics intact. Review method-scoped read retries after measuring
-backend behavior under physical failover. The target is surviving connectors
-remaining connected during a healthy standby-node loss, with public recovery
-within seconds. Measure PostgreSQL primary recovery separately and confirm
-acknowledged writes, session behavior and both Zonapps. Run single-node and
-multi-node install/refresh verification through the same release entrypoint;
-physical node-loss and optional VIP-holder loss require separate live drills.
+to three seconds, preserving response and transfer timeouts. The subsequent
+three-node release and physical drill measured zero Cloudflare HTTP 530 responses
+in 1,928 public requests, and both surviving connectors remained ready during
+all three outages. Public routes stabilized after 92, 111 and 54 seconds for
+the three nodes respectively. The standby outage preserved database writes but
+produced intermittent Water Can timeouts while a failed endpoint was still
+listed. Both channel-integration replicas also became unready during that
+outage while the identity stream and delivery-journal stream retained leaders.
+No acknowledged data was lost; all replicas eventually recovered.
+
+#### Messaging client and backend routing recovery
+
+Use one shared messaging reconnection policy for every deployment profile. The
+SDK was using the NATS client defaults of a two-minute heartbeat and two
+outstanding pings, allowing a silent network failure to persist for up to six
+minutes. Use five-second client pings, two allowed outstanding pings (detection
+on the third unanswered ping), one-second reconnect wait with existing jitter,
+and unlimited reconnects. Retain the verified broker connection URL, NATS
+server discovery, the durable consumer identity and the existing KV revision
+ledger. Readiness continues checking real JetStream availability. Qualify
+recovery of a long-lived journal client on a blackholed socket, reconnect after
+a broker restart on a one-member deployment, and durable message/ack and KV
+claim preservation on a replicated deployment.
+
+For replicated HTTP backends, use Traefik's built-in per-server passive health
+checks with a ten-second failure window and two failed attempts. Derive
+enablement from each resolved workload replica count, including replica-safe
+Zonapps; a sole backend retains ordinary Kubernetes readiness. Bounded read
+retry policy uses three total attempts, a 100ms initial interval, and a
+six-second retry budget for explicitly scoped GET/HEAD routes. Preserve the
+original route and its priority, authentication, credential stripping and
+path rewriting for writes; attach read retries after the original middleware
+chain. The generic control-plane API retries only its session read endpoint;
+large file transfers, streaming/inference paths, webhooks, and mutation routes
+retain their original request handling. No extra infrastructure or deployment
+configuration is required. Keep Kubernetes node-monitor and database quorum
+settings intact while qualifying these improvements.
+
+Targets are delivery-journal reconnect within 15–20 seconds, rapid unhealthy
+backend suppression with bounded recovery of read requests, and uninterrupted
+surviving Cloudflare connectivity. Measure PostgreSQL primary promotion
+separately. Verify single-node and multi-node rendered ingress, actual broker
+restart and silent loss, authentication boundaries and write non-replay, then
+run the normal release loop and repeat the physical node-by-node drill. Verify
+both Zonapps, zero lost acknowledged records, messages and objects, and full
+replica recovery before proceeding to the next outage. Optional VIP-holder
+loss requires a separately selected address and live drill.
 
 Direct LAN/EC2 ingress exposes the verified server address targets for an
 existing health-checked frontend. Optional `deployment.ingress.lan_vip`
@@ -1111,19 +1161,524 @@ Test recovery onto fresh hosts, not just dump creation.
   advertise their node dependencies. Full appliance HA requires an explicit
   decision for each durable capability, including registry and workflows.
 - **AWS provisioning:** add a separate Terraform module after the LAN contract
-  works. Provision VPC, three private subnets/AZs and an inventory-driven number
-  of ARM64 Ubuntu servers (three for initial production),
-  appropriate peer/security-group rules, optional stable API front end, public
-  HTTPS front end, CSI identity and separate application/backup buckets. Output
-  the ordinary install inventory and provider inputs. Keep the signed artifact
-  and K3s/Helm lifecycle owned by Zon; infrastructure provisioning does not
-  install an alternate product stack. No billable apply during planning.
+  works, implementing the configuration-driven [AWS production deployment and
+  CD plan](#aws-production-deployment-and-cd). Design and exercise the module
+  and runner locally while the LAN HA gates are being completed. Keep the
+  signed artifact and K3s/Helm lifecycle owned by Zon. Live AWS provisioning
+  awaits explicit authorization and the relevant qualification prerequisites.
 - **Capacity:** candidate 3 × t4g.medium provides 6 vCPU and 12 GiB memory total,
   falling to 4 vCPU and 8 GiB before OS/K3s reservations after one node fails.
   Measure requests and real peak memory, CPU credit consumption, disk/WAL and
   inter-AZ latency/traffic for all enabled components. 8 GiB nodes are the
   next sizing experiment if the two-survivor capacity gate fails. Do not
   infer that inference/large models or the full pack set fit this envelope.
+
+### AWS production deployment and CD
+
+The deployment decision on 31 December 2026 retains the existing single-node
+public EC2 as a cloud test deployment. For production in Mumbai
+(`ap-south-1`), start with
+three private, schedulable K3s/etcd servers in three distinct Availability
+Zones, one shared regional Application Load Balancer (ALB), private S3
+release staging, an on-demand deployment runner, and AWS-managed interactive
+SSH access. Terraform provisioning, the new runner and AWS HA behavior have
+yet to be implemented and qualified. Configuration and local fixtures can be
+developed before three EC2 instances exist.
+
+#### Supported deployment cases
+
+| Case | Inventory and infrastructure | Install/upgrade coordinator and bundle delivery | Verification and availability contract |
+| --- | --- | --- | --- |
+| LAN / offline, one or three nodes | Operator-owned Ubuntu hosts, private addresses, explicit inventory; direct ingress or existing optional LAN VIP / tunnel | Existing devhost, signed distributor or `devhost_scp` | Existing installed and client checks; selected provider and physical HA gates for redundant inventories |
+| AWS cloud test | Existing single public EC2 (Ubuntu, one embedded-etcd server); direct Traefik HTTPS, optionally Cloudflare-proxied DNS; provisioning optional | Existing Mac/devhost runner, public SSH alias, `devhost_scp` | Current public-host smoke/install/upgrade/recovery regression; one-node availability |
+| AWS production | Three private EC2s, three distinct AZs, shared ALB, private release bucket and VPC endpoint, diagnostic access via EC2 Instance Connect | On-demand runner inside that VPC; stage signed release from S3 and invoke existing coordinator over private SSH | Per-node internal checks, public hostname health and API checks, N-1 application/data availability and recovery gates |
+
+All cases use the same `TARGET_ARCH`-specific signed release, pack selection,
+K3s/Helm lifecycle and application contracts. Infrastructure provisioning and
+bundle delivery are independent of the signed appliance profile and replica
+policy. Keep the existing direct/SSH path as a supported operator-driven
+fallback and recovery path in AWS when the coordinator can reach the private
+nodes through authorized management connectivity. A public EC2 test remains
+usable without Terraform, S3, ALB or a private runner. Select future inventory
+sizes only when the signed topology and physical qualification allow them.
+
+```mermaid
+flowchart TD
+    Users[Application clients] --> CF[Cloudflare DNS and WAF]
+    Dev[Developer or administrator]
+    CI[Build and approved release pipeline] --> S3[Versioned private S3 release bucket]
+    subgraph VPC[AWS VPC - Mumbai]
+        ALB[Shared regional ALB - three AZs]
+        EICE[EC2 Instance Connect Endpoint]
+        Runner[On-demand private deployment runner]
+        ALB --> TG[Cluster-specific HTTPS target group]
+        TG --> N1[AZ 1 - private server]
+        TG --> N2[AZ 2 - private server]
+        TG --> N3[AZ 3 - private server]
+        EICE -->|Interactive SSH| N1
+        EICE -->|Interactive SSH| N2
+        EICE -->|Interactive SSH| N3
+        Runner -->|Existing SSH/SCP lifecycle| N1
+        Runner --> N2
+        Runner --> N3
+        Runner --> VPCE[S3 gateway endpoint]
+    end
+    CF -->|HTTPS over IPv6| ALB
+    Dev --> EICE
+    CI -->|Launch and monitor a job| Runner
+    VPCE --> S3
+```
+
+#### Terraform infrastructure ownership
+
+Place the proposed Terraform root/module tree under `appliance-release/infra/aws/`.
+Keep regional/environment shared resources in state separate from per-cluster
+resources. A shared VPC can serve multiple independently enrolled clusters in
+the same AWS account, region and security boundary; dedicated environments
+remain configurable for isolation. Each cluster has its own target groups,
+node security group, private node inventory and retained data resources.
+Separate the following responsibilities:
+
+| Terraform module | Resources and requirements |
+| --- | --- |
+| Regional network | Configured VPC CIDRs, DNS resolution/hostnames, IPv6 allocation, three public ALB subnets and three private cluster subnets across distinct AZ IDs; private route tables, internet gateway for ALB public subnets, S3 gateway endpoint on applicable private route tables. Default private nodes have neither public IPv4 nor public IPv6 addresses, no paid NAT gateway and no public route. Optional scoped egress is a separately selected capability requirement. |
+| Shared ingress | Internet-facing ALB with `dualstack-without-public-ipv4`, three AZ mappings, cross-zone routing and ACM certificate(s), Cloudflare origin security, listener/rule allocation and access-log storage. A configured IPv4 ALB fallback is available if the selected frontend/protocol needs it; recompute costs and ingress rules before enabling. |
+| Cluster | Stable slot-keyed EC2 resources with architecture-matched pinned Ubuntu Server 22.04/24.04 AMI IDs, configurable instance type and encrypted root/data volumes; IMDSv2, private addresses, independently retained EBS volumes and per-cluster SGs. One server per distinct AZ for the initial production inventory. Validate instance architecture and actual AZ IDs against provisioning outputs and target-local discovery. |
+| Management | One EC2 Instance Connect Endpoint per VPC, endpoint SG, narrowly scoped IAM for interactive access; optional explicitly selected recovery/management connectivity. A permanent public SSH bastion is unnecessary for the production default. |
+| Release and delivery | Regional S3 release bucket with access policy, versioning, encryption and retention, scoped publisher/runner roles, pinned runner launch template, runner SG, optional job-state storage/lease and separate protected report location. Launch/terminate a runner per approved deployment rather than managing a permanent runner as an EC2 member. |
+| Application data and recovery | Independent application object and backup buckets when selected, workload identity and EBS CSI roles/policies for qualified self-managed K3s providers, backup and volume retention guards. Keep release artifacts separate from runtime and recovery data. |
+
+Use explicit AZ IDs supplied by configuration or discovered and validated in
+the account; letter-based AZ names can map differently across accounts. Reject
+production inventories with duplicate AZ IDs, overlapping CIDRs, incompatible
+AMI/instance architectures or insufficient capacity. Use stable node slots,
+without automatically scaling or replacing voting etcd members via an EC2
+Auto Scaling Group. A replacement instance remains outside the active
+inventory until the qualified fenced member replacement completes. Retain
+data volumes and backups independently of EC2 termination; never use Terraform
+destroy as an appliance reset. Protect shared state, production ALB, release
+and recovery buckets and durable volumes against accidental deletion. Import
+or reference existing infrastructure by explicit operator selection, without
+adopting or replacing the current test EC2 implicitly.
+
+Pin Terraform and provider versions (commit the provider lock file). Bootstrap
+remote Terraform state separately with encrypted, private, versioned S3 and
+state locking; scope state access and keep private keys, tokens, release signing
+secrets and runtime descriptors out of Terraform inputs/state, user data and
+outputs. Terraform plans and CI logs must also be protected. Review plans for
+destructive replacements, and distinguish ephemeral runner cleanup from cluster
+or shared-resource teardown. Production infrastructure apply is an explicitly
+authorized infrastructure operation, independent of a normal signed release
+deployment. Provisioning supplies infrastructure and SSH reachability; `zonctl`
+owns host preparation, K3s, charts, artifact preload and appliance lifecycle.
+[Terraform S3 state backend](https://developer.hashicorp.com/terraform/language/backend/s3).
+
+#### Configuration and inventory handoff
+
+Use ordinary Terraform configuration to declare resource choices, with a map
+of logical node slots as the sole desired member count. The following is a
+proposed `*.tfvars.json` shape for the production module; the identifiers and
+values are examples, not an existing schema or deployable configuration:
+
+```json
+{
+  "region": "ap-south-1",
+  "environment": "production",
+  "cluster_id": "zon-prod-1",
+  "deployment_mode": "private-alb",
+  "target_arch": "arm64",
+  "nodes": {
+    "zon-1": {"az_id": "aps1-az1", "instance_type": "t4g.large"},
+    "zon-2": {"az_id": "aps1-az2", "instance_type": "t4g.large"},
+    "zon-3": {"az_id": "aps1-az3", "instance_type": "t4g.large"}
+  },
+  "release_distribution": "s3",
+  "deployment_runner": "on-demand-ec2",
+  "administrative_access": "ec2-instance-connect",
+  "ingress": {
+    "shared_frontend": "zon-prod-mumbai",
+    "ip_address_type": "dualstack-without-public-ipv4",
+    "hostnames": ["app.example.com", "channels.example.com"]
+  }
+}
+```
+
+Resolve required AMI, network, EBS sizes (including selected database,
+messaging and blob policies), runner instance/disk, bucket, certificates and
+IAM configuration explicitly. Example `t4g.large` is a sizing candidate, to
+be accepted only after measuring two-survivor capacity. Terraform derives
+the count from `nodes`, enforces the one-/three-node signed envelope and
+requires exactly three slots in the initial production mode. Optional
+`public-ec2-test` provisioning takes one slot and direct HTTPS with a public
+address; the existing manually managed test case needs no new Terraform state.
+Future `existing` infrastructure inputs should be mapped through the same
+inventory/output contract. Do not infer production mode merely from the cloud
+region or assign providers automatically based on node count.
+
+The three existing release YAML roles stay separate. Build/publish still
+selects signed sources, architecture, build source policy and export packs;
+the cloud delivery path consumes its verified export. Terraform emits a
+versioned non-secret infrastructure receipt/cluster inventory and the runner
+generates the devhost target fragment and SSH config (the release runner's
+ordinary `target_host.alias` and, when supported, structured `target_host.nodes`).
+Include schema version, cluster ID, region, `TARGET_ARCH`, stable slot/name,
+EC2 ID, actual private IPv4, AZ ID, SSH user/alias, target groups, public
+hostnames, ALB DNS name, allowed release location and relevant data volume
+identities. Keep addresses, inventory and receipt fingerprints consistent
+with SSH discovery and the enrolled K3s inventory. Terraform outputs for a
+new cluster are desired infrastructure evidence before enrollment; installed
+receipts remain authoritative for lifecycle changes.
+
+Current public single-node cloud test configuration retains the existing
+three-file invocation and settings (fragments; keep the currently working
+profile, TLS files, audience origins and verifier selections):
+
+```yaml
+# devhost: existing public SSH alias (SSH config can hold the actual address)
+target_host:
+  alias: zon-cloud-test
+```
+
+```yaml
+# install: existing single-node path
+install:
+  bundle_transport: devhost_scp
+  appliance_profile: application-core
+  public_origin: https://test-app.example.com
+  tls_termination: traefik
+client_verification:
+  base_url: https://test-app.example.com
+```
+
+First AWS production runner target fragment uses aliases available **on the
+runner**, with each resolving directly to its member's private IPv4; no jump
+host is in the transfer path. The runner stages an export from S3 into its
+local workspace and passes that directory into the existing `devhost_scp`
+delivery flow.
+
+```yaml
+# generated devhost fragment for example three-node inventory
+target_host:
+  alias: zon-prod-1,zon-prod-2,zon-prod-3
+```
+
+```yaml
+# install fragment using the common current provider policy
+install:
+  bundle_transport: devhost_scp
+  appliance_profile: application-core
+  public_origin: https://app.example.com
+  channel_integration_origin: https://channels.example.com
+  auth_service_otp_delivery_mode: event
+  tls_termination: traefik
+  deployment:
+    environment: aws
+    profile: cnpg-postgres-v1
+    availability: ha
+    messaging:
+      mode: clustered
+    blob_storage:
+      mode: distributed
+    ingress:
+      replicas: 3
+client_verification:
+  base_url: https://app.example.com
+```
+
+The production fragment selects the existing common HA provider policy as
+the initial qualification candidate; supply the validated per-node storage,
+TLS, secrets, sizing and profile-specific settings through the existing
+configuration contract. External application S3/EBS CSI settings require
+their own provider qualification and may be adopted through the explicit
+provider choices. `S3` in release distribution is the runner's upstream
+delivery source, so `devhost_scp` remains the target bundle transport in both
+EC2 cases. Any additional cloud runner configuration belongs to the external
+provisioning/coordination layer, avoiding a fourth mandatory installer input.
+Introduce additive config validation and examples, reject incompatible
+combinations, preserve prior configs/receipts and allow direct invocation of
+the current runner from a Mac or existing devhost. First-run and upgrade
+configuration is generated from the same slot mapping and verified outputs;
+no manually duplicated node count, target IP or hostname list.
+
+#### Shared ALB, ingress and networking
+
+- Configure one ALB per shared regional environment, a separate target group
+  per cluster and explicit hostname rules covering the selected appliance,
+  application, operator, provider, customer and channel origins as required.
+  Fail unknown/overlapping hostname mappings and return a fixed 404 for an
+  unmatched listener rule. Cloudflare proxied CNAME records reference the
+  ALB DNS name. The public IPv6-only ALB receives Cloudflare origin traffic via
+  IPv6 while clients may use IPv4 or IPv6 and the targets use private IPv4.
+  Verify this path in both directions in a real qualification environment.
+  Keep DNS-only or non-HTTP origins (if explicitly needed) on a separately
+  qualified frontend, never exposing K3s/API or SSH through the shared ALB.
+- Use Cloudflare Full (Strict), HTTPS :443 listener with regional ACM
+  certificates covering all configured names, HTTPS :443 targets and
+  Traefik's existing TLS entrypoint/certificate policy. The ALB terminates
+  client-side TLS for hostname routing and encrypts the backend connection;
+  backend certificates are not validated by ALB, so target SG isolation and
+  private traffic are mandatory. Preserve `Host` using
+  `routing.http.preserve_host_header.enabled=true`; keep URL path/query,
+  redirects, secure cookies and OAuth origins intact. Test multi-host SNI,
+  certificate rotation and WebSocket/streaming/API/OCI/file transfer behavior,
+  including Cloudflare body/timeout constraints and ALB idle timeout settings.
+- Restrict public ALB ingress to current Cloudflare IPv6 source prefixes;
+  manage prefix changes and qualify zone-specific authenticated origin pulls
+  with an ALB mTLS trust store to prevent shared-Cloudflare-network bypass.
+  Scope Traefik trusted forwarded headers to the verified proxy chain and
+  preserve real client identity. Cloudflare handles edge WAF/DDoS/abuse rate
+  limiting; Traefik handles routing and service protection, and Zon services
+  enforce authenticated user/tenant limits with shared state where needed.
+  Disable caching for authenticated/private/dynamic endpoints. Do not let
+  hostname or forwarded headers grant API authorization.
+- Register the three verified private addresses or instance IDs on the
+  cluster target group and enable all three AZs. Use three distinct Traefik
+  replicas with local-ready targets. Define a dedicated ALB-compatible HTTPS
+  readiness path accepting the health-check Host header (target IP), with
+  bounded response time and meaningful local ingress/critical route readiness;
+  avoid exposing operational details or requiring login. The health check
+  must fail when the node's eligible local ingress or required route is
+  unavailable. Test that one drained/unhealthy node is withdrawn and that the
+  remaining two still serve requests. ALB can fail open when every target is
+  unhealthy; ensure application readiness/error behavior fails safely, raise
+  alarms and report outage. Configure deregistration delay, graceful shutdown,
+  rollout readiness and enough surviving capacity for connections/uploads.
+- Allow node ingress :443 only from the ALB SG and SSH :22 only from the
+  deployment runner SG or EICE SG (with client IP preservation off); permit
+  K3s API, etcd, CNI, kubelet and workload peer traffic only within the
+  cluster's required private security boundary. No public K3s API or etcd.
+  Keep cross-cluster traffic blocked unless an explicit interface requires
+  it. Validate route tables, restricted egress, hostname separation and SG
+  enforcement. Cohosted private workloads use qualified inter-AZ/storage
+  networking and capacity; use the existing direct API inventory for K3s.
+- Monitor ALB healthy/unhealthy target count, request latency, 4xx/5xx,
+  Cloudflare origin errors and application-level synthetic checks; log
+  request IDs and rotate/retain access logs separately from release data.
+  Plan target-group, listener/certificate and rule quotas plus shared
+  frontend failure radius as cluster count increases; independent customer or
+  environment frontends are explicit isolation choices.
+
+References: [AWS ALB address types](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/application-load-balancers.html),
+[host-header preservation](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/edit-load-balancer-attributes.html),
+[HTTPS target configuration](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-target-groups.html),
+[health checks](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/target-group-health-checks.html),
+[Cloudflare authenticated origin pulls](https://developers.cloudflare.com/ssl/origin-configuration/authenticated-origin-pull/),
+[Cloudflare upload limits](https://developers.cloudflare.com/network/maximum-upload-size/).
+
+#### Private administrative access
+
+EC2 Instance Connect Endpoint (EICE) is the default interactive SSH path for
+developers/operators. Provision one per VPC with scoped IAM permission to
+open a tunnel to the approved cluster/port, operator SSH identity, trusted host
+keys and CloudTrail connection records. The workstation can use ordinary SSH
+with an AWS CLI v2 `ProxyCommand` (example instance ID placeholder):
+
+```sshconfig
+Host zon-prod-1-debug
+    HostName i-0123456789abcdef0
+    User ubuntu
+    ProxyCommand aws ec2-instance-connect open-tunnel --region ap-south-1 --instance-id %h --remote-port %p
+```
+
+Keep access roles and credentials separate from deployment automation. EICE
+has no fixed service charge, supports up to 20 simultaneous connections per
+endpoint, limits sessions to one hour, and throttles high-volume transfer.
+Use it for interactive troubleshooting and diagnostic commands, with normal
+SSH access on Ubuntu; do not use it as the CD artifact transport. Because
+the endpoint is zonal and one per VPC, qualify recovery if its AZ is lost
+(recreate it in another AZ or use an independently tested AWS emergency
+console/management path). Optionally evaluate SSM Session Manager with private
+interface endpoints and session audit logging if required; interface endpoint
+costs and agent connectivity must be accounted for. A shared bastion or VPN
+may be selected as operator-managed recovery connectivity without changing
+the signed release lifecycle, but production does not require a permanent
+public SSH host. [EICE limits and pricing](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/connect-with-ec2-instance-connect-endpoint.html).
+
+#### S3 release storage and endpoint policy
+
+Create a private versioned release bucket per delivery environment in the
+same region as its gateway endpoint. Use encryption, block public access,
+deny insecure transport, scoped IAM and endpoint policies, immutable release
+IDs/version-aware references, retention and lifecycle rules preserving the
+last deployable/recovery releases. Store the complete selected export tree,
+signed release index, pack archives, signing public key/checksum sidecars
+and release evidence under an immutable version/architecture/release-ID or
+digest-addressed prefix. The separate trust root must already be configured
+for the verifier; the public key delivered with a bundle cannot establish its
+own trust. Upload all required objects and verify the manifest/object
+checksums before publishing a completion marker or promoting the immutable
+release reference. Reject partial, deleted, conflicting or substituted
+objects; no mutable `latest` selection or unchecked fallback. Preserve the
+existing signed pack verifier, artifact digest contract and source policies.
+
+The build/publish CI principal can upload from outside the VPC to the
+standard S3 endpoint with approved IAM (or a separate authorized publish
+path). Configure a distinct runner role with read-only access to the exact
+approved release location and write access only to its job results; the
+endpoint policy and bucket conditions limit that role to the expected VPC
+endpoint. Keep publisher policy separate so it can still upload from CI.
+Targets receive the already staged bundle from the runner via SSH/SCP and
+local verification, without S3 credentials or AWS connectivity for merely
+installing it. Object-storage providers and backup paths use independently
+scoped buckets/roles. Use a route-table-associated S3 gateway endpoint (no
+additional endpoint hourly charge), explicitly validate DNS, route and IAM
+behavior and account for S3 storage/request and inter-AZ transfer charges.
+Do not enable a general NAT route to make a missing dependency work.
+[S3 gateway endpoint behavior](https://docs.aws.amazon.com/vpc/latest/privatelink/vpc-endpoints-s3.html).
+
+#### On-demand CD runner and lifecycle
+
+Implement a reusable external cloud delivery wrapper around the existing
+release coordination entrypoints. For the first slice use an ephemeral EC2
+runner launched into an approved private deployment subnet. Bake/pin the
+runner's own Ubuntu AMI (matching its supported host architecture) with the
+required CLI/tool versions, OpenSSH, Python, the release orchestration and
+other tooling needed to execute the already published-release install,
+independent of the target signed release. Provide release scripts by pinned
+runner image/code revision or verified job artifacts. Qualify that all
+runner dependencies are available locally or through explicitly authorized
+private endpoints with internet egress disabled; no install-time fetch of
+tools on appliance nodes. Managed CodeBuild in the private VPC is a later
+executor alternative if its artifact and tooling connectivity and costs are
+qualified; keep the same deploy job contract.
+
+1. Existing CI builds, tests and assembles a signed release using the usual
+   online/offline build-host source policy, then publishes the verified export
+   to the configured distributor and/or the S3 staging destination. Preserve
+   offline build seeding and portable bundle content. The operator or approved
+   CD promotion selects an exact release ID and target cluster; no background
+   appliance update agent, mutable tag deployment or GitOps polling dependency.
+2. CI uses a scoped, short-lived AWS identity (e.g. GitHub OIDC) to read the
+   approved non-secret Terraform inventory, request a release job with target
+   cluster, expected installed identity, desired release digest/arch and unique
+   run ID, and launch the pinned runner with restricted instance profile.
+   Keep IAM permissions to approved launch template, subnets, SGs, selected
+   release/report prefixes and runner termination; signing keys and cluster
+   administrative secrets remain outside CI job descriptors/EC2 user data.
+   Provision SSH host trust and a protected, revocable deployment identity in
+   the infrastructure bootstrap (prefer short-lived SSH certificates or an
+   explicitly protected credential delivery mechanism). Qualify any private
+   secrets/KMS endpoints and cost before selecting them; never put a key or
+   password in logs, Terraform state, command arguments or S3 release objects.
+3. Before launching or running a mutating job, acquire a durable per-cluster
+   deployment lease with run ID and fencing, reconcile it with zonctl's
+   appliance lifecycle ownership and installed receipt, and reject overlapping
+   promotions, replacement or infrastructure operations. Use a qualified
+   conditional-write lock implementation, including expiry/renewal and safe
+   takeover only after proving the previous operation cannot mutate the
+   cluster. Runner loss cannot implicitly release a still-active remote
+   lifecycle operation. Retain job state/progress outside the ephemeral disk.
+4. The private runner reads the job, retrieves the full validated signed
+   export (or the required signed packs within the complete index contract)
+   via the S3 gateway endpoint and stages it onto a sufficiently sized
+   encrypted workspace. Pin release ID/version/arch/profile compatibility;
+   verify checksum/digest/signature and trust before use. Check inventory,
+   actual host identity, SSH trust, remote address discovery, target-local
+   storage/permissions, target arch, current receipt and cluster health.
+   Check capacity for concurrent transfers and temporary copies. Abort before
+   target mutations on invalid job, artifacts, credentials or inventory.
+5. Generate the ordinary non-secret devhost/install/build-publish config
+   inputs required by the published-release path. Reuse the
+   `run-install-via-public-helper-on-target.sh` published-release coordinator,
+   `common.sh`'s `resolve_target_bundle_export_dir` and
+   `stage_target_bundle_export`, and the existing report/verification scripts.
+   Stage the verified S3 export into the canonical run workspace
+   `artifacts/export`, passing the existing `devhost_scp` transport. Stage and
+   verify the local export on every eligible server. Reuse the same K3s/Helm
+   provisioner, installed receipts, stage/finalize, idempotent resume,
+   signed workload upgrade and
+   rollback/recovery contracts. There is no direct ECR or public registry
+   image pull, and no secondary installer for AWS. Only the location of the
+   coordinating process and its artifact staging changes. Adapt the wrapper
+   and the existing shared staging input API to accept the explicitly
+   verified local export without rebuilding or requiring a Mac/build host
+   connection; preserve `run-release-from-devhost.sh`'s normal three-file
+   entrypoint for existing modes. Remove Mac-specific runtime assumptions
+   from shared coordination only where necessary and test it on a Linux runner.
+6. Run `verify-target.sh` installed checks in the private network over SSH or
+   direct internal addresses and cluster inventory. External/client
+   verification runs from the initiating CI environment or authorized public probe against the
+   Cloudflare hostname, through the ALB; reuse `verify-client-access.sh`
+   and the same product API/client contract. The private runner need not have
+   general internet egress. Do not force public hostname resolution to the
+   bootstrap private IP. Qualify the verification/report split and aggregate
+   both stages so a failed client check fails deployment evidence. Preserve
+   `--verify-local` as the explicit opt-in for local API tests and coverage.
+7. Record signed release identity, per-server preload/installed digests,
+   lifecycle status, node/etcd/DB/messaging/ingress health, target-group
+   health, external API/UI check evidence and redacted logs by run ID in the
+   report store. Capture failure and durable receipt state before runner
+   termination. Keep recovery material per lifecycle retention policy; clean
+   only job-owned temporary exports and credentials. CI waits for the final
+   durable result, treats missing/incomplete evidence as failure, and retries
+   a recoverable job with the same release/inventory under the lease. Terminate
+   the ephemeral runner on completion or bounded stale-job cleanup after
+   checking lifecycle ownership. Never destroy or reinitialize cluster nodes
+   when cleaning up a failed job.
+
+The production CD path should also support a manual, authorized run selecting
+an already published signed release and target inventory. Standard manual
+SSH/SCP remains the initial test and recovery interface. External CI can use
+OIDC for short-lived AWS credentials; agents on the appliance remain optional
+management integration, never a dependency for installation or offline
+runtime. [GitHub Actions AWS OIDC](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws).
+
+#### Selective upgrades, rollback and production gates
+
+Keep platform and service versions independent within the verified release
+manifest. The existing coordinated same-K3s workload upgrade and explicit
+application refresh are the first supported CD operations; the refresh
+currently reconciles all enabled application-owned Deployments, so a true
+individual-service rollout is additional work. Add manifest-driven change
+planning to `zonctl` and the coordinator before enabling finer-grained
+delivery, with explicit compatibility and migration semantics. Compare
+installed signed inventory with the requested signed release and preflight
+the complete dependency set (including contract/UI coupling and DB/schema
+compatibility). Preload digest-pinned new images on every eligible server
+before changing Helm values; reconcile only changed, compatible services
+and their proven dependencies, drain/readiness-gate rolling updates and
+verify actual workload image digests and functional API/UI evidence. Reject
+unsupported provider, K3s or topology changes in an application-only upgrade.
+Record the new signed component inventory atomically after successful checks;
+retain rollback artifacts and use explicit recovery when a migration cannot
+be reversed. K3s/CSI/storage or membership upgrades require separate rolling,
+quorum-safe lifecycle plans with backup, node-by-node gates and restore drills.
+Never use `kubectl set image`, mutable tags, a direct Helm patch or Terraform
+replacement as the canonical product upgrade path. Future smaller/delta
+delivery may reuse existing verified artifacts by exact digest only after
+both producer and installer contracts and full offline reconstruction are
+qualified; keep complete signed exports available for fresh installs/recovery.
+
+#### Cost and implementation slices
+
+Mumbai illustrative 730-hour base budget (checked 31 December 2026): shared
+ALB $0.0239/hour = $17.45/month plus $0.008 per LCU-hour. The IPv6-public
+ALB avoids the three initially required public IPv4 charges (about
+$10.95/month), and the three private cluster nodes avoid another $10.95
+per cluster when compared with public node addresses. S3 gateway endpoint
+and EICE have no additional fixed hourly charge; runner cost is compute and
+disk per job, plus S3, data transfer, monitoring and any selected interface
+endpoints. There is no required permanently running bastion or paid NAT.
+A permanent `t4g.micro` bastion with 10 GB gp3 and public IPv4 would be
+approximately $8.65/month if explicitly selected. Budget application EC2s,
+durable volumes/backups, cross-AZ replication traffic and internet transfer
+separately. Configure AWS tags, budgets, and resource-level cost reporting;
+test no idle runner survives cleanup. [Mumbai ELB price list](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSELB/current/ap-south-1/index.json),
+[IPv4 and networking prices](https://aws.amazon.com/vpc/pricing/).
+
+| AWS/CD slice | Implementation and owner | Exit evidence |
+| --- | --- | --- |
+| A. Config and dry planning (can begin without EC2s) | `appliance-release`: Terraform module skeleton, pinned providers, explicit test/production selections, output schema, inventory generator, local fixtures and configuration validation. Review cost and state protection. | `terraform fmt/validate`, mock/fixture plans for existing single test node, provisioned single test node, three production slots/three AZs and two independently routed clusters sharing a frontend. Invalid inventory/architecture/hostnames and destructive replacements rejected or explicitly gated. No live apply. |
+| B. Private network and edge | `appliance-release` Terraform network and ALB/Cloudflare/ACM integration, EICE policy; `appliance-code`/`appliance-ctl` product readiness and proxy/ingress settings as required. | Plan security groups, IPv6 frontend and IPv4 backend, no public node IP or NAT, disjoint target groups/hostname rules; test public one-node direct-HTTPS regression and LAN ingress locally, then qualify AWS TLS, trusted headers, safe health behavior and private debug access on authorized hosts. |
+| C. Release publication and runner | `appliance-release`: append private S3 publication/staging using the authoritative verified export, external job/lease/credential runner, report storage, install-only reuse and client check orchestration. Any new signed artifact input follows paired online/offline seed policy. | Stub AWS/S3 and SSH tests, complete/partial/corrupt/prohibited-object fixtures, repeatable job creation/cleanup, abort before mutation, no public dependency. Existing devhost/SSH/SCP and distributor regression. |
+| D. Cloud test and initial production qualification | Use existing single public test EC2 only on explicit authorization to exercise current path; provision disposable private three-AZ cluster through reviewed Terraform plan when authorized and reuse same signed release. | Fresh install, interrupted staging/resume and signed upgrade via runner, inspect nodes through EICE, verify ingress through Cloudflare, no direct public IPs, stable inventory and data, runner/report cleanup, cost and N-1 evidence. |
+| E. Production upgrade and recovery | `appliance-ctl`/`appliance-code` signed compatibility/dependency and selective upgrade contracts, `appliance-release` promotion logic, failure reporting, replacement coordination and production runbooks. | Service-only and coordinated changes, unchanged-service evidence, rollback/migration recovery, failed runner/resume, node/AZ loss while serving traffic, backup restore into fresh inventory, no unverified image pull; run staged RPO/RTO and capacity acceptance before production promotion. |
+
+Implement A and C's mockable/configuration work now, in parallel with the
+remaining product HA gates. Authorize and provision the actual three EC2s
+only after the dry plans and signed architecture/provider path are ready for
+the qualification environment. No production claim or live apply follows
+from writing this plan or from local tests alone.
 
 ## 7. Implementation order and owners
 
@@ -1134,7 +1689,7 @@ Test recovery onto fresh hosts, not just dump creation.
 | 2. Database provider and bundle | Canonical chart/role/extension/DSN integration in `appliance-code`; shared packaging and `deps/` seeds in `appliance-release`; verified selection/preload, CRD/operator installation, readiness and credential replication in `appliance-ctl`. Retain singleton path and add external-provider validation. | Helm render/schema/policy test, architecture checks, both online and seeded offline exports with matched platform digests, install in a disposable LAN cluster with public egress denied. Optional one-instance CNPG test harness before three-instance qualification. |
 | 3. PostgreSQL availability and recovery | CNPG cluster config, backup plugin, provider-aware recovery, migration and diagnostics across product and ctl; runner health and fault evidence. | Three distinct healthy instances, synchronous WAL policy, acknowledged transaction survival, blocked unsafe writes/promotion, stable endpoint reconnect, verified backup/PITR and restore. |
 | 4. Production application | Messaging, external blob and ingress, service concurrency and storage audits; preserve single-node settings. | NATS quorum/redelivery, qualified per-service replica and placement policy, application functional checks through one stable endpoint after any node fails, application data and authorization intact. |
-| 5. AWS and operations | Terraform provisioning and config output, EBS CSI integration, scoped identity/egress, resource budgets; member replacement, lifecycle fences, substrate rolling upgrade and complete recovery. | Three-AZ fault tests and clean-cluster recovery, two-node capacity, version upgrade/rollback, controlled replacement. |
+| 5. AWS and operations | Implement [AWS/CD slices A–E](#cost-and-implementation-slices) in `appliance-release` and the proven installer/product dependencies: Terraform configuration and generated inventory, private ingress/admin access, S3 distribution, on-demand CD runner, EBS CSI integration, scoped identity/egress and resource budgets; member replacement, lifecycle fences, substrate rolling upgrade and complete recovery. | Existing public single-node SSH/SCP regression, dry plans for absent AWS nodes, three-AZ fault tests and clean-cluster recovery, two-node capacity, version upgrade/rollback, controlled replacement and repeatable runner/job evidence. |
 | 6. Release qualification | Existing release runner and installed/client verification extended with explicit HA evidence; additional current profiles and full pack publication. | Profile matrix, both architectures and source policies, single-node regression, no known producer/consumer mismatch, operator runbooks and measured RPO/RTO. |
 
 Each slice must be coherent across producers and consumers. Bundle path:
@@ -1168,7 +1723,11 @@ ordinary release flows; run disruptive fault tests as a separate qualification.
 | External database | Complete installation with compatible external DB resources, no embedded DB/operator workload, valid credentials and TLS, correct role isolation and app traffic. |
 | NATS | Policy-derived peers and stream/consumer RF, publish and consume through the selected member-loss tolerance, redelivery and deduplication checks, recovery of stream replicas. |
 | Application | Login for all configured audiences, provider and offering workflows, Geo reads/writes, mini-apps, OTP/event delivery and webhook integrity, data persistence during failover; no authorization drift. For other profiles exercise their enabled files, artifacts/builds, DNS, video and inference paths. |
-| AWS | ARM64 image closure, private peer traffic, actual AZ labels and volumes, load-balancer health/endpoint continuity, application S3 and independent backup bucket, AZ loss, node replacement and restored quorum. |
+| AWS public single-node test | Existing public EC2 SSH/SCP with the existing configuration shape, signed fresh install or resume, same-K3s upgrade, direct Traefik HTTPS, external client checks and supported recovery; no ALB, S3 or runner requirement. |
+| AWS infrastructure | Terraform can plan from configuration alone with no existing nodes; stable slots, architecture closure, actual AZ IDs and volumes, private peer traffic, no public IPs on production nodes, shared regional frontend with independent cluster target groups and hostnames, verified private EICE access and emergency access drill. |
+| AWS ingress and availability | Cloudflare IPv4/IPv6 client access to IPv6 ALB, original hostname and URL forwarding, TLS and origin enforcement, healthy private node targets, separate public client and internal node checks, application S3 (when selected) and independent backup bucket, AZ loss, node replacement and restored quorum. |
+| AWS release delivery and CD | S3 private-route-only staging from VPC, signed export/arch/identity verification including corrupt/partial artifact rejection, existing `devhost_scp` transport, fresh install and resumed interrupted upload/job, authorized application upgrade and rollback, cluster lease retention, report aggregation including public checks, no leaked runner/resources or public registry fetch. |
+| Selective workload upgrades | Signed compatibility/dependency planning and all-node digest preload before changed-service reconciliation, unchanged-service evidence, data/session integrity during upgrades, migration recovery and failed-artifact/unsupported-substrate rejection. Until qualified, retain existing coordinated workload upgrade and application refresh. |
 | Lifecycle/sizing | Rolling maintenance/upgrade and documented rollback, storage ownership including service logs, capacity with any one node absent, latency and CPU credits under representative load. |
 
 Record separate Kubernetes, database, messaging, ingress, recovery and
