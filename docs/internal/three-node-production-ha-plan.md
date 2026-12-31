@@ -796,6 +796,20 @@ retain their original request handling. No extra infrastructure or deployment
 configuration is required. Keep Kubernetes node-monitor and database quorum
 settings intact while qualifying these improvements.
 
+On multi-node inventories, bound backend TCP connection establishment to
+750ms. The former three-second dial timeout exhausted the entire public
+three-second request deadline before a retry could reach a healthy replica.
+Single-node inventories retain the three-second dial timeout. For replicated
+static UI, static Zonapp assets and the exact session GET/HEAD endpoint,
+use a route-specific transport with a one-second response-header timeout and
+a 2.5-second retry budget. Retry HTTP 504 on these reads as well as connection
+errors, so a backend that accepted the connection and then stopped responding
+can be bypassed. Ordinary API reads retain their existing six-second
+connection-retry policy. Mutations, authenticated middleware ordering,
+streaming and the 30-minute bundle transfer timeouts retain their existing
+behavior. HTTP 503 during database primary election remains a separately
+measured availability outcome.
+
 Targets are delivery-journal reconnect within 15–20 seconds, rapid unhealthy
 backend suppression with bounded recovery of read requests, and uninterrupted
 surviving Cloudflare connectivity. Measure PostgreSQL primary promotion
@@ -805,6 +819,80 @@ run the normal release loop and repeat the physical node-by-node drill. Verify
 both Zonapps, zero lost acknowledged records, messages and objects, and full
 replica recovery before proceeding to the next outage. Optional VIP-holder
 loss requires a separately selected address and live drill.
+
+#### Configuration regression and LAN HA qualification, 31 December 2026
+
+AMD64 signed release `0.1.17-ha-routing.20261231071300` uses platform
+revision `9a5f4afa49751dbd4b435a5d6294b63020d2959a`, installer revision
+`595c9582da71654f1445ca7f76518167ee2f22fc` and K3s `v1.36.8+k3s1`. The
+release explicitly declares `0.1.15-ha-inventory.20261231031945` and
+`0.1.16-ha-routing.20261231070133` as compatible upgrade sources. An earlier
+candidate without this declaration was correctly rejected for coordinated
+upgrade from `0.1.15`; the subsequent release retained the same reviewed
+product changes and added the signed compatibility declaration.
+
+| Configuration exercised | Actual result |
+| --- | --- |
+| Public single-node EC2, direct Traefik HTTPS, `devhost_scp` | Authorized clean fresh install of `0.1.16` on the new K3s substrate passed. Data-preserving coordinated upgrade to `0.1.17` passed installed status, health and smoke checks. A local disk-space failure interrupted source staging for client verification, which passed on independent rerun after temporary archive/source cleanup. |
+| Three-node LAN, `devhost_scp` | Coordinated upgrade from `0.1.15` to `0.1.17` passed installed and public verification on the existing HA configuration. The physical outage drills below passed. |
+| One-node LAN, authenticated distributor | All three source nodes were reset only after fencing application writers, independently verifying a portable recovery set and passing every reset preflight. Restored the same signed `0.1.17` release to one server using the common CNPG profile, standard availability, singleton messaging and standalone object storage. Signed finalization, installed and public checks passed. |
+| Three-node LAN, authenticated distributor | Independently verified the singleton's recovery checkpoint, reset the singleton and restored the original three-node HA inventory on `0.1.17`. Signed finalization, installed health and public checks passed. |
+
+Both `make verify` suites (product and release) passed before signing.
+The messaging integration tests additionally recovered a blackholed broker
+connection in 19 seconds and preserved its delivery journal, messages and
+durable acknowledgement position. The singleton broker restart and replicated
+versus singleton ingress rendering tests passed. The deployed Traefik CRDs
+support the passive health and retry configuration fields. The LAN tests used
+the existing three-node lab as the temporary singleton and returned it to its
+original inventory. The independent Artifact Server was retained in service.
+
+All three sequential physical node-loss service and data gates passed on
+`0.1.17`, before the singleton recovery, with two surviving Ready K3s API
+servers, a writable PostgreSQL primary, and ready channel-integration
+endpoints during each outage. Each failed member fully rejoined before the
+next was stopped. Timing starts at scheduling the reboot and includes node-loss
+detection, fixture verification and, for convergence, storage healing.
+
+| Node unavailable | Verified writes/read-back | Three-member convergence | Ready channel-integration endpoints during outage |
+| --- | ---: | ---: | ---: |
+| 155 (initial database primary) | 143.7 s | 192.6 s | 1 |
+| 153 (subsequent database primary) | 150.7 s | 223.6 s | 2 |
+| 152 (standby) | 113.4 s | 163.2 s | 1 |
+
+All five synthetic records in each of five databases, five object fixtures,
+five message fixtures and the durable acknowledgement floor survived. The
+previous standby channel-integration readiness failure was resolved. The
+audit after removing the isolated fixtures found no missing tables, reduced
+row counts, appliance identity changes or key differences. Both the singleton
+and final three-node restores preserved the 113-table set, original appliance
+identity, all ten audited key sets and the mini-app contents. Optional
+authenticated provider/customer mini-app checks remained explicitly unrun;
+required public API checks passed.
+
+The three-second public request probe still measured transient latency and
+503 responses during primary failover. For node 153 the last-failure-to-stable
+measurement from the scheduled reboot was approximately 111 seconds for UI,
+108 seconds for authentication and 110 seconds for Bills. During standby
+node 152's outage UI and Bills had no failed samples; the session route had
+nine probe timeouts (stable at 56 seconds) and Water Can one timeout (stable
+at 26 seconds). Both surviving Cloudflare connectors reported ready for all
+150 observations in the 153 outage and all 116 in the 152 outage; no HTTP 530
+was recorded in those measured windows. Continuous monitoring of the first
+outage was partially interrupted by workstation disk exhaustion, although
+the individual public and service gates for 155 passed. These are measured
+recovery windows, separate from database durability. Agree application RTO
+and latency limits and qualify them before claiming uninterrupted production
+availability or extending the results to AWS or other appliance profiles.
+
+Evidence is retained in workstation run directory
+`~/.run/zon-regression-20261231T070133Z` (EC2 fresh and upgrade reports/client
+recheck, single/three recovery reports, `failover-155.json`, `failover-153.json`,
+`failover-152.json`, public and connector monitoring, audited comparisons and
+independently verified encrypted recovery checkpoints). The normal three-node
+upgrade has its separate release report under
+`~/.run/appliance-release-loop/20261231T072107Z`. AWS private production
+provisioning and CD remain a separate implementation workstream.
 
 Direct LAN/EC2 ingress exposes the verified server address targets for an
 existing health-checked frontend. Optional `deployment.ingress.lan_vip`
