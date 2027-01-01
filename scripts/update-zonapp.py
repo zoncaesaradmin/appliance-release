@@ -17,6 +17,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+APP_ID = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 SSH_HOST = re.compile(r"[a-zA-Z0-9_][a-zA-Z0-9._@:-]*")
 KIT_SOURCE = "mini-apps/kit"
 KIT_ARCHIVE = "zonapp-kit-v1.tar.gz"
@@ -167,7 +168,25 @@ def app_revision(repo, app, kit_version, rebuild):
     return version, git(repo, "rev-parse", "HEAD")
 
 
-def publish(workspace, app, revision, config):
+def app_branch(repo):
+    branch = git(repo, "symbolic-ref", "--quiet", "HEAD")
+    upstream = git(repo, "for-each-ref", "--format=%(upstream:remotename) %(upstream:remoteref)", branch)
+    if not upstream:
+        return branch
+    remote, ref = upstream.split()
+    if remote != "origin" or not ref.startswith("refs/heads/"):
+        raise ValueError(f"{repo}: the app branch must track a branch on origin")
+    return ref
+
+
+def push_app_revision(repo, revision, branch):
+    print(f"Pushing {repo.name} {revision} to origin/{branch.removeprefix('refs/heads/')}", flush=True)
+    subprocess.run(["git", "-C", repo, "push", "origin", f"{revision}:{branch}"], check=True)
+    if git(repo, "ls-remote", "--refs", "origin", branch) != f"{revision}\t{branch}":
+        raise ValueError(f"{repo}: published commit could not be verified on origin/{branch.removeprefix('refs/heads/')}")
+
+
+def publish(workspace, app, revision, config, arch):
     lock = "configs/zonapps.lock.json"
     lock_has_edits = bool(dirty(ROOT, lock))
     with tempfile.TemporaryDirectory(prefix="update-zonapp-") as directory:
@@ -181,10 +200,15 @@ def publish(workspace, app, revision, config):
         print(f"Review the existing changes to {lock} before committing the updated pin.", flush=True)
     else:
         commit(ROOT, f"Pin {app} after publication", lock)
+    for entry in json.loads((ROOT / lock).read_text())["architectures"][arch]:
+        if entry["id"] == app and entry["commit"] == revision:
+            return entry["repository"]
+    raise ValueError(f"{app}: published revision {revision} is missing from the {arch} release lock")
 
 
-def refresh_appliance(app, version, arch, hermes, target):
-    refresh = shlex.join(["zonapp-refresh", "--app", app, "--version", version, "--target", target])
+def refresh_appliance(app, version, arch, hermes, target, repository):
+    refresh = shlex.join(["zonapp-refresh", "--app", app, "--version", version,
+                          "--repository", repository, "--target", target])
     command = INSTALL_RUNNER + f'APPLIANCE_TARGET_ARCH={arch} "$directory/appliance-run" {refresh}\n'
     with (ROOT / "scripts/hermes/appliance-run").open("rb") as runner:
         subprocess.run(["ssh", "-T", "-o", "BatchMode=yes", hermes, command], stdin=runner, check=True)
@@ -192,7 +216,7 @@ def refresh_appliance(app, version, arch, hermes, target):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--app", choices=("water-can", "bills"), required=True)
+    parser.add_argument("--app", required=True, metavar="ID", help="Zonapp ID (checkout at ZON_WS/zonapp-ID)")
     parser.add_argument("--build-publish-config", type=Path, default=Path.home() / "ec2-build-publish.yaml")
     parser.add_argument("--hermes", default=os.environ.get("ZON_HERMES_HOST"), help="SSH destination for Hermes")
     parser.add_argument("--target", default=os.environ.get("APPLIANCE_TARGET_HOST"), help="appliance SSH destination as seen from Hermes")
@@ -200,6 +224,8 @@ def main():
                         help="refresh the local SDK and rebuild the app with it, leaving website edits for manual publication")
     parser.add_argument("--publish-only", action="store_true", help="publish without connecting to Hermes")
     args = parser.parse_args()
+    if not 2 <= len(args.app) <= 40 or not APP_ID.fullmatch(args.app):
+        parser.error("--app must be a valid Zonapp ID (2–40 lowercase letters, digits and hyphens, starting with a letter)")
     if not args.publish_only and not all(host and SSH_HOST.fullmatch(host) for host in (args.hermes, args.target)):
         parser.error("set --hermes and --target to SSH destinations, or use --publish-only")
     try:
@@ -215,12 +241,14 @@ def main():
         fd = os.open(workspace, os.O_RDONLY)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            branch = app_branch(repo)
             kit_version, updated = refresh_kit(workspace, args.refresh_kit)
             version, revision = app_revision(repo, args.app, kit_version, updated or args.refresh_kit)
             print(f"Preparing {args.app} {version} ({revision}) for {arch}", flush=True)
-            publish(workspace, args.app, revision, config)
+            repository = publish(workspace, args.app, revision, config, arch)
+            push_app_revision(repo, revision, branch)
             if not args.publish_only:
-                refresh_appliance(args.app, version, arch, args.hermes, args.target)
+                refresh_appliance(args.app, version, arch, args.hermes, args.target, repository)
         finally:
             os.close(fd)
     except (KeyError, OSError, ValueError, subprocess.CalledProcessError, tarfile.TarError) as error:

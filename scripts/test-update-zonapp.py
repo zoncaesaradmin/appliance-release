@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import runpy
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -57,6 +58,79 @@ class UpdateZonappTest(unittest.TestCase):
         version, revision = self.revision()
         self.assertEqual(version, "0.1.12")
         self.assertEqual(self.revision(), (version, revision))
+
+    def test_rejects_invalid_app_ids_before_accessing_the_workspace(self):
+        for app in ("../bills", "Bad-App", "a", "a" * 41, "bad--app"):
+            with self.subTest(app=app):
+                result = subprocess.run([sys.executable, str(Path(__file__).with_name("update-zonapp.py")),
+                                         "--app", app, "--publish-only"], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("--app must be a valid Zonapp ID", result.stderr)
+
+    def test_update_pushes_release_commit_before_refresh_and_on_retry(self):
+        app = "inventory-tools"
+        checkout = self.workspace / f"zonapp-{app}"
+        self.repo.rename(checkout)
+        self.repo = checkout
+        git(self.repo, "push", "--set-upstream", "origin", "main")
+        old_revision = git(self.repo, "rev-parse", "HEAD")
+        self.tag("0.1.12")
+        (self.repo / "page.html").write_text("New menu")
+        config = self.workspace / "build.yaml"
+        config.touch()
+        args = ["update-zonapp.py", "--app", app, "--hermes", "hermes",
+                "--target", "ubuntu@appliance", "--build-publish-config", str(config)]
+        published = []
+        refreshed = []
+
+        def publish(workspace, app_id, revision, build_config, arch):
+            self.assertEqual(app_id, app)
+            self.assertEqual(git(self.repo, "rev-parse", "HEAD"), revision)
+            if not published:
+                self.assertEqual(git(self.repo, "rev-parse", "origin/main"), old_revision)
+                self.tag("0.1.13")
+            published.append(revision)
+            return "example-org/inventory"
+
+        def refresh(app_id, version, arch, hermes, target, repository):
+            self.assertEqual(app_id, app)
+            self.assertEqual(repository, "example-org/inventory")
+            revision = published[-1]
+            self.assertEqual(git(self.repo, "ls-remote", "--refs", "origin", "refs/heads/main"),
+                             f"{revision}\trefs/heads/main")
+            refreshed.append(revision)
+
+        overrides = {"refresh_kit": lambda *_: ("1.0.13", False),
+                     "publish": publish, "refresh_appliance": refresh}
+        load_config = lambda _: {"build_flow": {"target_arch": "amd64"}}
+        with patch.dict(workflow["main"].__globals__, overrides), \
+                patch.object(runpy, "run_path", return_value={"load_config": load_config}), \
+                patch.object(sys, "argv", args), \
+                patch.dict(os.environ, {"ZON_WS": str(self.workspace), "GH_TOKEN": "test"}):
+            workflow["main"]()
+            revision = published[0]
+            # Simulate an already published commit left ahead of origin by the old workflow.
+            git(self.workspace / "origin.git", "update-ref", "refs/heads/main", old_revision)
+            workflow["main"]()
+        self.assertEqual(published, [revision, revision])
+        self.assertEqual(refreshed, published)
+        self.assertEqual(git(self.repo, "status", "--porcelain", "--branch"), "## main...origin/main")
+
+    def test_push_rejects_divergent_remote_branch(self):
+        git(self.repo, "push", "origin", "main")
+        git(self.repo, "checkout", "-b", "other")
+        (self.repo / "other").write_text("Remote change")
+        git(self.repo, "add", "other")
+        git(self.repo, "commit", "-m", "Remote change")
+        remote_revision = git(self.repo, "rev-parse", "HEAD")
+        git(self.repo, "push", "origin", "other:main")
+        git(self.repo, "checkout", "main")
+        (self.repo / "page.html").write_text("New menu")
+        _, revision = self.revision()
+        with self.assertRaises(subprocess.CalledProcessError):
+            workflow["push_app_revision"](self.repo, revision, workflow["app_branch"](self.repo))
+        self.assertEqual(git(self.repo, "ls-remote", "--refs", "origin", "refs/heads/main"),
+                         f"{remote_revision}\trefs/heads/main")
 
     def test_uses_new_app_version_for_sdk_only_rebuild(self):
         self.tag("0.1.12")
@@ -141,14 +215,17 @@ class UpdateZonappTest(unittest.TestCase):
                 return real_run(command, **options)
             self.assertEqual(Path(command[1]).name, "prepare-zonapps.sh")
             self.assertEqual(json.loads(command[3].read_text()), {"kit_dir": "zonapp-kit", "apps": {
-                "bills": {"path": "zonapp-bills", "ref": "test-sha"},
+                "inventory-tools": {"path": "zonapp-inventory-tools", "ref": "test-sha"},
             }})
             self.assertEqual(command[5], config)
-            lock.write_text('{"changed": true}\n')
+            lock.write_text(json.dumps({"architectures": {"amd64": [
+                {"id": "inventory-tools", "commit": "test-sha", "repository": "example-org/inventory"},
+            ]}}))
 
         with patch.dict(workflow["publish"].__globals__, {"ROOT": release}), patch.object(subprocess, "run", side_effect=execute):
-            workflow["publish"](self.workspace, "bills", "test-sha", config)
-        self.assertEqual(git(release, "show", "HEAD:configs/zonapps.lock.json"), '{"changed": true}')
+            self.assertEqual(workflow["publish"](self.workspace, "inventory-tools", "test-sha", config, "amd64"),
+                             "example-org/inventory")
+        self.assertEqual(git(release, "show", "HEAD:configs/zonapps.lock.json"), lock.read_text())
 
     def test_installs_runner_and_refreshes_through_one_ssh_connection(self):
         release = self.workspace / "appliance-release"
@@ -164,10 +241,12 @@ class UpdateZonappTest(unittest.TestCase):
             return real_run(["bash", "-c", command[5]], env=dict(os.environ, HOME=str(hermes)), **options)
 
         with patch.dict(workflow["refresh_appliance"].__globals__, {"ROOT": release}), patch.object(subprocess, "run", side_effect=ssh) as remote:
-            workflow["refresh_appliance"]("bills", "0.1.12", "arm64", "hermes", "ubuntu@appliance")
+            workflow["refresh_appliance"]("inventory-tools", "0.1.12", "arm64", "hermes", "ubuntu@appliance",
+                                          "example-org/inventory")
             remote.assert_called_once()
         self.assertEqual((hermes / "refresh").read_text().splitlines(), [
-            "arm64", "zonapp-refresh", "--app", "bills", "--version", "0.1.12", "--target", "ubuntu@appliance",
+            "arm64", "zonapp-refresh", "--app", "inventory-tools", "--version", "0.1.12",
+            "--repository", "example-org/inventory", "--target", "ubuntu@appliance",
         ])
         self.assertEqual((hermes / ".local/bin/appliance-run").stat().st_mode & 0o777, 0o750)
 

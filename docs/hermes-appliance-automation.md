@@ -143,8 +143,11 @@ password as a shell command.
 ## Refresh a published mini-app package
 
 Run on Hermes with the updated runner. The app must already be installed on
-the target. Use `--app water-can` or `--app bills` and the published version of
-that app.
+the target. Supply any valid Zonapp ID with `--app` and its published version.
+By default the runner uses the GitHub repository `zoncaesaradmin/zonapp-ID`.
+Use `--repository OWNER/REPO` when the app is published in a different
+GitHub repository. The workstation update script supplies the published
+repository automatically.
 
 ```bash
 /home/zonsys/.local/bin/appliance-run zonapp-refresh \

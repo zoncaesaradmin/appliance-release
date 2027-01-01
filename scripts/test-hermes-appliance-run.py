@@ -36,7 +36,8 @@ if cmd == "flock":
     sys.exit(0)
 if cmd == "curl":
     url = args[-1]
-    assert url.startswith(f"https://github.com/zoncaesaradmin/zonapp-{app}/releases/download/v0.1.7/{app}-amd64.")
+    repository = os.environ.get("TEST_REPOSITORY", f"zoncaesaradmin/zonapp-{app}")
+    assert url.startswith(f"https://github.com/{repository}/releases/download/v0.1.7/{app}-amd64.")
     shutil.copyfile(root / url.rsplit("/", 1)[-1], args[args.index("--output") + 1])
     sys.exit(0)
 if cmd == "ssh":
@@ -229,7 +230,7 @@ class ZonappRefreshTest(unittest.TestCase):
                                "--target", TARGET, *options], env=self.env, capture_output=True, text=True, timeout=15)
 
     def test_imports_and_refreshes_the_existing_deployment_by_digest(self):
-        for app in ("water-can", "bills"):
+        for app in ("water-can", "bills", "inventory-tools"):
             with self.subTest(app=app):
                 image = make_package(self.root, app)
                 old_image = f"registry.local/mini-app-{app}@sha256:{'0' * 64}"
@@ -237,7 +238,12 @@ class ZonappRefreshTest(unittest.TestCase):
                 (self.root / "current-image").write_text(old_image)
                 events = self.root / "events"
                 events.unlink(missing_ok=True)
-                result = self.run_refresh()
+                options = []
+                if app == "inventory-tools":
+                    repository = "example-org/inventory"
+                    self.env["TEST_REPOSITORY"] = repository
+                    options = ["--repository", repository]
+                result = self.run_refresh(*options)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual([event for event in events.read_text().splitlines() if event != "ssh"],
                                  ["import", f"tag {image}", f"set app={image}", f"rollout {image}"])
@@ -271,6 +277,15 @@ class ZonappRefreshTest(unittest.TestCase):
         self.assertIn("version=0.1.7", result.stdout)
         self.assertFalse((self.root / "events").exists())
         self.assertFalse((self.root / "state").exists())
+
+    def test_rejects_invalid_app_ids_and_repositories(self):
+        for options in (("--app", "../bills"), ("--app", "Bad-App"),
+                        ("--app", "a" * 41), ("--repository", "../another"),
+                        ("--repository", "https://example.org/repo")):
+            with self.subTest(options=options):
+                result = self.run_refresh(*options, "--dry-run")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse((self.root / "state").exists())
 
     def test_provider_service_is_accepted_in_an_archive_refresh_batch(self):
         password = self.root / "target.sudo"

@@ -87,8 +87,9 @@ credentials that can push tags, and the registry variables for your offline buil
 
 ## Publish and refresh one Zonapp
 
-From the workstation, select `water-can` or `bills` and give the SSH destination
-for Hermes and the appliance. The app must already be installed on the target.
+From the workstation, select any valid Zonapp ID with its checkout at
+`$ZON_WS/zonapp-ID` and give the SSH destination for Hermes and the appliance.
+The app must already be installed on the target.
 
 ```sh
 python3 "$HOME/ws/appliance-release/scripts/update-zonapp.py" \
@@ -105,7 +106,11 @@ The script commits any app changes, keeps an unused app version, and increments
 the patch version when new source or a new SDK requires a new release. The
 publisher tests and packages the exact commit, pushes its release tag, and
 updates the selected lock entry. An updated lock is committed locally when it
-started clean. A retry with the same source and kit reuses the published package.
+started clean. Before refreshing the appliance, the script pushes the app
+commit to its branch on origin and verifies the remote branch contains that
+exact commit. This also runs with `--publish-only` and requires Git credentials
+with branch push permission. A retry with the same source and kit reuses the
+published package and verifies the branch push again.
 
 SDK changes under `appliance-code/mini-apps/kit` trigger the kit release workflow.
 It commits SDK changes and a patch bump when needed, refreshes the local kit,
@@ -114,7 +119,8 @@ and leaves the Developers page, archive and checksum as local changes in
 rebuild when needed. You can publish the app using the local kit and commit
 and push the website changes separately when you’re ready.
 
-After publication, the script installs the runner on Hermes and runs
+After publication, the script installs the runner on Hermes and uses the
+GitHub repository from the release lock to run
 `zonapp-refresh` on a single-replica development appliance. For HA, use
 `--publish-only` and apply the regular signed release loop. The live update
 changes the existing deployment image. The signed bundle receipt keeps its

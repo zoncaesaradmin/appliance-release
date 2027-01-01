@@ -46,8 +46,9 @@ Image refresh options:
   --registry HOST    Artifact registry host (registry transport; default: 192.168.1.156)
 
 Zonapp refresh options:
-  --app ID           Published app to refresh (water-can or bills)
+  --app ID           Published Zonapp ID
   --version VERSION  Published app version, for example 0.1.7
+  --repository OWNER/REPO  Published GitHub repository (default: zoncaesaradmin/zonapp-ID)
 
 Shared options:
   --target HOST      SSH destination (default: zonsys@192.168.1.155)
@@ -280,6 +281,7 @@ parse_args() {
   SERVICE_ARGUMENT=""
   APP_ID=""
   APP_VERSION=""
+  APP_REPOSITORY=""
   DRY_RUN=0
   case "$COMMAND" in
     ui-refresh) COMMAND=image-refresh; SERVICE_ARGUMENT=ui ;;
@@ -346,6 +348,12 @@ parse_args() {
         APP_VERSION="$2"
         shift 2
         ;;
+      --repository)
+        [[ "$COMMAND" == zonapp-refresh ]] || die "--repository requires zonapp-refresh"
+        (($# >= 2)) || die "--repository needs a value"
+        APP_REPOSITORY="$2"
+        shift 2
+        ;;
       --dry-run)
         DRY_RUN=1
         shift
@@ -362,12 +370,13 @@ parse_args() {
   validate_host "$TARGET_HOST"
   [[ "$TARGET_ARCH" == amd64 || "$TARGET_ARCH" == arm64 ]] || die "APPLIANCE_TARGET_ARCH must be amd64 or arm64"
   if [[ "$COMMAND" == zonapp-refresh ]]; then
-    case "$APP_ID" in
-      water-can|bills) ;;
-      *) die "zonapp-refresh requires --app water-can or --app bills" ;;
-    esac
+    [[ ${#APP_ID} -ge 2 && ${#APP_ID} -le 40 && "$APP_ID" =~ ^[a-z][a-z0-9]*(-[a-z0-9]+)*$ ]] ||
+      die "--app must be a valid Zonapp ID (2–40 lowercase letters, digits and hyphens, starting with a letter)"
     [[ "$APP_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || die "--version must be a published MAJOR.MINOR.PATCH version"
-    APP_RELEASE_URL="https://github.com/zoncaesaradmin/zonapp-${APP_ID}/releases/download/v${APP_VERSION}"
+    APP_REPOSITORY="${APP_REPOSITORY:-zoncaesaradmin/zonapp-$APP_ID}"
+    [[ "$APP_REPOSITORY" =~ ^[a-zA-Z0-9][a-zA-Z0-9-]*/[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] ||
+      die "--repository must be a GitHub OWNER/REPO"
+    APP_RELEASE_URL="https://github.com/${APP_REPOSITORY}/releases/download/v${APP_VERSION}"
     SERVICE_KEY="$APP_ID"
     DEPLOY_NAMESPACE=ace-apps-mini
     DEPLOYMENT_NAME="$APP_ID"
@@ -417,8 +426,8 @@ prepare_run() {
 }
 
 zonapp_plan() {
-  printf '%s: workflow=zonapp-refresh app=%s version=%s transport=archive target=%s arch=%s\n' \
-    "$SCRIPT_NAME" "$APP_ID" "$APP_VERSION" "$TARGET_HOST" "$TARGET_ARCH"
+  printf '%s: workflow=zonapp-refresh app=%s version=%s repository=%s transport=archive target=%s arch=%s\n' \
+    "$SCRIPT_NAME" "$APP_ID" "$APP_VERSION" "$APP_REPOSITORY" "$TARGET_HOST" "$TARGET_ARCH"
 }
 
 download_zonapp() {
