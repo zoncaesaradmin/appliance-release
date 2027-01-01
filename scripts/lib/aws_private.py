@@ -89,7 +89,7 @@ def load_aws_config(path):
         require(cluster["runner_az_id"] in zones, "Runner AZ must be in the regional inventory")
         hosts = cluster["hostnames"]
         require(isinstance(hosts, list) and len(set(hosts)) == len(hosts) and 1 <= len(hosts) <= 5 and cluster["app_hostname"] in hosts,
-                "Specify one to five unique exact hostnames including app_hostname (use JSON lists)")
+                "Specify one to five unique exact hostnames including app_hostname")
         for host in hosts:
             require(isinstance(host, str) and len(host) <= 253 and re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+", host), f"Invalid exact hostname {host}")
             require(host not in names, f"Duplicate cluster hostname {host}")

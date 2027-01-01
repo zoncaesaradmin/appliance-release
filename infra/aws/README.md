@@ -73,9 +73,10 @@ keys and integration descriptors outside Terraform state and S3 release data.
 
 ## Infrastructure from the existing devhost configuration
 
-Start with the [AWS devhost JSON example](../../.agents/skills/release/references/config.aws-devhost.example.json).
-JSON permits the existing configuration reader to handle lists of hostnames
-and CIDRs. The same build/publish and install role files remain separate.
+Start with the [AWS devhost YAML example](../../.agents/skills/release/references/config.aws-devhost.example.yaml).
+Use indented YAML scalar lists for hostnames, CIDRs and certificates, and
+`[]` for empty lists. The shared configuration reader also accepts existing
+JSON role files. The same build/publish and install role files remain separate.
 Add a second cluster to `aws.clusters` with distinct names and listener rule
 priorities to reuse the same regional state. Select it with
 `target_host.cluster_id`. Set the stable `bootstrap_slot` explicitly.
@@ -87,17 +88,17 @@ State, regional and cluster provisioning are explicit reviewed operations.
 From the developer machine, substitute the absolute devhost config path:
 
 ```bash
-python3 scripts/aws-infra.py --config ~/zon-aws-devhost.json --scope state plan
+python3 scripts/aws-infra.py --config ~/zon-aws-devhost.yaml --scope state plan
 # Review the state bucket plan, then use the exact path and displayed SHA256.
-python3 scripts/aws-infra.py --config ~/zon-aws-devhost.json --scope state apply \
+python3 scripts/aws-infra.py --config ~/zon-aws-devhost.yaml --scope state apply \
   --plan /path/to/review.tfplan --approve-digest <displayed-sha256>
 
-python3 scripts/aws-infra.py --config ~/zon-aws-devhost.json --scope regional plan
-python3 scripts/aws-infra.py --config ~/zon-aws-devhost.json --scope regional apply \
+python3 scripts/aws-infra.py --config ~/zon-aws-devhost.yaml --scope regional plan
+python3 scripts/aws-infra.py --config ~/zon-aws-devhost.yaml --scope regional apply \
   --plan /path/to/review.tfplan --approve-digest <displayed-sha256>
 
-python3 scripts/aws-infra.py --config ~/zon-aws-devhost.json --scope cluster plan
-python3 scripts/aws-infra.py --config ~/zon-aws-devhost.json --scope cluster apply \
+python3 scripts/aws-infra.py --config ~/zon-aws-devhost.yaml --scope cluster plan
+python3 scripts/aws-infra.py --config ~/zon-aws-devhost.yaml --scope cluster apply \
   --plan /path/to/review.tfplan --approve-digest <displayed-sha256>
 ```
 
@@ -125,7 +126,7 @@ slot's `instance_type` in the developer-host configuration and create a
 single-member resize review:
 
 ```bash
-python3 scripts/aws-infra.py --config ~/zon-aws-devhost.json --scope cluster \
+python3 scripts/aws-infra.py --config ~/zon-aws-devhost.yaml --scope cluster \
   --resize-slot zon-1 plan
 ```
 
@@ -187,7 +188,7 @@ complete export when the devhost config selects `aws_private`:
 ```bash
 export ZON_WS="$HOME/ws"
 bash .agents/skills/release/scripts/run-release-from-devhost.sh \
-  --config ~/zon-aws-devhost.json --build-publish-config ~/zon-build-publish.yaml
+  --config ~/zon-aws-devhost.yaml --build-publish-config ~/zon-build-publish.yaml
 ```
 
 Set `aws.deployment.release_run_dir` to the collected run directory (not the
@@ -197,7 +198,7 @@ release ID and digest in `approved_release_id` and `approved_export_sha256`:
 
 ```bash
 python3 scripts/aws-private-release.py inspect-export \
-  --config ~/zon-aws-devhost.json --build-publish-config ~/zon-build-publish.yaml
+  --config ~/zon-aws-devhost.yaml --build-publish-config ~/zon-build-publish.yaml
 ```
 
 Select a new `change_id` and `operation` each time and complete the
@@ -208,7 +209,7 @@ configuration arguments and normal release loop:
 
 ```bash
 bash .agents/skills/release/scripts/run-release-loop.sh \
-  --config ~/zon-aws-devhost.json \
+  --config ~/zon-aws-devhost.yaml \
   --build-publish-config ~/zon-build-publish.yaml \
   --install-config ~/zon-aws-install.yaml
 ```
@@ -302,11 +303,11 @@ existing private deployment permissions, the same three role configurations
 and separately protected SSH credentials.
 
 ```bash
-python3 scripts/aws-backup.py run --config ~/zon-aws-backup.json \
+python3 scripts/aws-backup.py run --config ~/zon-aws-backup.yaml \
   --build-publish-config ~/zon-build-publish.yaml \
   --install-config ~/zon-aws-install.yaml
 
-python3 scripts/aws-backup.py status --config ~/zon-aws-backup.json
+python3 scripts/aws-backup.py status --config ~/zon-aws-backup.yaml
 ```
 
 The run command consumes one change ID per UTC date, reuses the original

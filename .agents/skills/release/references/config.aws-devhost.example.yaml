@@ -1,0 +1,96 @@
+# Private AWS infrastructure and deployment role. Quote the AWS account ID.
+build_host:
+  alias: operator@build-server
+target_host:
+  mode: aws_private
+  cluster_id: first
+report:
+  final_ok: true
+aws:
+  state_bucket: replace-zon-mumbai-state-bucket
+  state_prefix: zon
+  work_dir: /absolute/path/zon-aws-infra
+  regional:
+    name: zon-qualification
+    account_id: "123456789012"
+    region: ap-south-1
+    vpc_cidr: 10.40.0.0/16
+    zones:
+      aps1-az1:
+        public_cidr: 10.40.0.0/24
+        private_cidr: 10.40.10.0/24
+        ipv6_index: 1
+      aps1-az2:
+        public_cidr: 10.40.1.0/24
+        private_cidr: 10.40.11.0/24
+        ipv6_index: 2
+      aps1-az3:
+        public_cidr: 10.40.2.0/24
+        private_cidr: 10.40.12.0/24
+        ipv6_index: 3
+    management_az_id: aps1-az1
+    release_bucket: replace-zon-mumbai-release-bucket
+    report_bucket: replace-zon-mumbai-report-bucket
+    backup_bucket: replace-zon-mumbai-backup-bucket
+    certificate_arn: arn:aws:acm:ap-south-1:123456789012:certificate/replace-me
+    additional_certificates: []
+    trust_store_arn: arn:aws:elasticloadbalancing:ap-south-1:123456789012:truststore/replace-me/1234
+    cloudflare_ipv6_cidrs:
+      - 2400:cb00::/32
+    cloudflare_ipv4_cidrs: []
+    ip_address_type: dualstack-without-public-ipv4
+    egress: none
+    idle_timeout: 300
+  clusters:
+    first:
+      name: first
+      architecture: amd64
+      node_ami_id: ami-00000000000000001
+      runner_ami_id: ami-00000000000000002
+      node_ssh_key_name: zon-node-qualification
+      runner_ssh_key_name: zon-runner-qualification
+      nodes:
+        zon-1:
+          az_id: aps1-az1
+          instance_type: t3.small
+          root_gib: 32
+          data_gib: 64
+          blob_gib: 32
+        zon-2:
+          az_id: aps1-az2
+          instance_type: t3.small
+          root_gib: 32
+          data_gib: 64
+          blob_gib: 32
+        zon-3:
+          az_id: aps1-az3
+          instance_type: t3.small
+          root_gib: 32
+          data_gib: 64
+          blob_gib: 32
+      bootstrap_slot: zon-1
+      app_hostname: app.qual.example.com
+      hostnames:
+        - app.qual.example.com
+        - channels.qual.example.com
+      listener_priority: 100
+      runner_az_id: aps1-az1
+      runner_instance_type: m6i.large
+      runner_disk_gib: 40
+  backup_schedule:
+    enabled: false
+    max_age_hours: 24
+  deployment:
+    purpose: qualification
+    operation: fresh
+    change_id: qualification-initial-001
+    receipt_file: /absolute/path/zon-aws-infra/123456789012/ap-south-1/zon-qualification/clusters/first/cluster_receipt.json
+    release_run_dir: /absolute/path/to/verified-release-run
+    trusted_signing_key_sha256: replace-with-independently-trusted-public-key-sha256
+    approved_release_id: replace-with-signed-release-id
+    approved_export_sha256: replace-with-inspect-export-sha256
+    backup_staging_min_free_gib: 10
+    backup_source_change_id: qualification-initial-001
+    recovery_key_dir: /secure/zon-recovery-keys
+    runner_identity_file: /secure/zon-runner.pem
+    node_identity_file: /secure/zon-node.pem

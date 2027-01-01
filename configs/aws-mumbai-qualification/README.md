@@ -2,7 +2,7 @@
 
 Use these three role files with the existing appliance release workflow.
 
-- [devhost.json](devhost.json) selects the AWS account, regional Terraform
+- [devhost.yaml](devhost.yaml) selects the AWS account, regional Terraform
   infrastructure, three-node cluster, and reviewed deployment.
 - [build-publish.yaml](build-publish.yaml) reuses the existing AMD64 offline
   build host and artifact files API.
@@ -38,10 +38,10 @@ export ZON_WS="$HOME/ws"
 cd "$ZON_WS/appliance-release"
 cfg="$HOME/zon-aws-mumbai-qualification"
 install -d -m 700 "$cfg"
-cp -n configs/aws-mumbai-qualification/devhost.json "$cfg/devhost.json"
+cp -n configs/aws-mumbai-qualification/devhost.yaml "$cfg/devhost.yaml"
 cp -n configs/aws-mumbai-qualification/build-publish.yaml "$cfg/build-publish.yaml"
 cp -n configs/aws-mumbai-qualification/install.yaml "$cfg/install.yaml"
-chmod 600 "$cfg/devhost.json" "$cfg/build-publish.yaml" "$cfg/install.yaml"
+chmod 600 "$cfg/devhost.yaml" "$cfg/build-publish.yaml" "$cfg/install.yaml"
 install -d -m 700 "$HOME/.run/zon-aws-recovery-keys"
 ```
 
@@ -163,19 +163,19 @@ The cluster plan relies on the regional receipt, so complete scopes in order.
 cd "$ZON_WS/appliance-release"
 cfg="$HOME/zon-aws-mumbai-qualification"
 
-python3 scripts/aws-infra.py --config "$cfg/devhost.json" --scope state plan
+python3 scripts/aws-infra.py --config "$cfg/devhost.yaml" --scope state plan
 # Review; copy the printed exact path and digest.
-python3 scripts/aws-infra.py --config "$cfg/devhost.json" --scope state apply \
+python3 scripts/aws-infra.py --config "$cfg/devhost.yaml" --scope state apply \
   --plan /path/to/state/review.tfplan --approve-digest STATE_PLAN_SHA256
 
-python3 scripts/aws-infra.py --config "$cfg/devhost.json" --scope regional plan
+python3 scripts/aws-infra.py --config "$cfg/devhost.yaml" --scope regional plan
 # Review; copy the printed exact path and digest.
-python3 scripts/aws-infra.py --config "$cfg/devhost.json" --scope regional apply \
+python3 scripts/aws-infra.py --config "$cfg/devhost.yaml" --scope regional apply \
   --plan /path/to/regional/review.tfplan --approve-digest REGIONAL_PLAN_SHA256
 
-python3 scripts/aws-infra.py --config "$cfg/devhost.json" --scope cluster plan
+python3 scripts/aws-infra.py --config "$cfg/devhost.yaml" --scope cluster plan
 # Review; copy the printed exact path and digest.
-python3 scripts/aws-infra.py --config "$cfg/devhost.json" --scope cluster apply \
+python3 scripts/aws-infra.py --config "$cfg/devhost.yaml" --scope cluster apply \
   --plan /path/to/cluster/review.tfplan --approve-digest CLUSTER_PLAN_SHA256
 ```
 
@@ -187,7 +187,7 @@ The regional and cluster receipts include the ALB DNS name. To regenerate
 the receipt without applying any change, run
 
 ```bash
-python3 scripts/aws-infra.py --config "$cfg/devhost.json" --scope cluster receipt
+python3 scripts/aws-infra.py --config "$cfg/devhost.yaml" --scope cluster receipt
 ```
 
 ## 4. Point Cloudflare at the regional ALB
@@ -232,7 +232,7 @@ complete.
 ```bash
 # Only when building a new reviewed release.
 bash .agents/skills/release/scripts/run-release-from-devhost.sh \
-  --config "$cfg/devhost.json" \
+  --config "$cfg/devhost.yaml" \
   --build-publish-config "$cfg/build-publish.yaml"
 ```
 
@@ -240,7 +240,7 @@ For the retained or newly built candidate, run the local export inspection:
 
 ```bash
 python3 scripts/aws-private-release.py inspect-export \
-  --config "$cfg/devhost.json" \
+  --config "$cfg/devhost.yaml" \
   --build-publish-config "$cfg/build-publish.yaml"
 ```
 
@@ -261,7 +261,7 @@ printf '\n'
 export APPLIANCE_FIRST_OPERATOR_PASSWORD
 
 bash .agents/skills/release/scripts/run-release-loop.sh \
-  --config "$cfg/devhost.json" \
+  --config "$cfg/devhost.yaml" \
   --build-publish-config "$cfg/build-publish.yaml" \
   --install-config "$cfg/install.yaml"
 ```

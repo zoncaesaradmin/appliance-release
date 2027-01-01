@@ -2,12 +2,15 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import sys
 
 
 def parse_scalar(raw: str):
     if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in {"'", '"'}:
         return raw[1:-1]
+    if raw == "[]":
+        return []
     lowered = raw.lower()
     if lowered in {"true", "yes", "on"}:
         return True
@@ -31,14 +34,33 @@ def parse_simple_yaml(text: str):
         indent = len(raw) - len(stripped)
         if "\t" in raw[:indent]:
             raise ValueError(f"tabs are not supported in YAML indentation (line {lineno})")
-        if stripped.startswith("- "):
-            raise ValueError(
-                f"list syntax is not supported by this config reader; "
-                f"use nested mappings instead (line {lineno})"
-            )
         lines.append((lineno, indent, stripped))
 
+    def is_sequence_item(content: str):
+        return content == "-" or content.startswith("- ")
+
+    def parse_sequence(start: int, indent: int):
+        values = []
+        idx = start
+        while idx < len(lines):
+            lineno, current_indent, content = lines[idx]
+            if current_indent < indent:
+                break
+            if current_indent != indent or not is_sequence_item(content):
+                raise ValueError(f"expected an indented scalar list item (line {lineno})")
+            item = content[1:].strip()
+            if not item:
+                raise ValueError(f"list items must contain a scalar value (line {lineno})")
+            quoted = item[0] in {"'", '"'}
+            if not quoted and (item == "-" or item.startswith(("[", "{", "- ")) or re.search(r":(?:\s|$)", item)):
+                raise ValueError(f"nested lists and mappings are not supported in YAML list items (line {lineno})")
+            values.append(parse_scalar(item))
+            idx += 1
+        return values, idx
+
     def parse_block(start: int, indent: int):
+        if is_sequence_item(lines[start][2]):
+            return parse_sequence(start, indent)
         obj = {}
         idx = start
         while idx < len(lines):
@@ -47,6 +69,8 @@ def parse_simple_yaml(text: str):
                 break
             if current_indent > indent:
                 raise ValueError(f"unexpected indentation at line {lineno}")
+            if is_sequence_item(content):
+                raise ValueError(f"unexpected list item in YAML mapping (line {lineno})")
             if ":" not in content:
                 raise ValueError(f"expected key: value syntax at line {lineno}")
             key, remainder = content.split(":", 1)
@@ -115,7 +139,7 @@ def main():
             print(key)
         return
 
-    if isinstance(value, dict):
+    if isinstance(value, (dict, list)):
         print(json.dumps(value, indent=2, sort_keys=True))
         return
     if value is None:

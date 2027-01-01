@@ -17,7 +17,8 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
-from aws_private import AWS, PACKS, canonical_digest, cutover_descriptor, digest, export_descriptor, load_aws_config, write_json
+from aws_private import AWS, PACKS, canonical_digest, cutover_descriptor, digest, export_descriptor, load_aws_config, load_config, write_json
+from config_query import parse_simple_yaml
 
 
 def load(name, path):
@@ -33,7 +34,8 @@ worker = load("aws_worker", ROOT / "scripts/aws-private-worker.py")
 health = load("aws_health", ROOT / "infra/aws/cluster/node-health.py")
 cutover = load("aws_cutover", ROOT / "scripts/aws-cutover-checkpoint.py")
 backup_jobs = load("aws_backup", ROOT / "scripts/aws-backup.py")
-EXAMPLE = ROOT / ".agents/skills/release/references/config.aws-devhost.example.json"
+EXAMPLE = ROOT / ".agents/skills/release/references/config.aws-devhost.example.yaml"
+MUMBAI_EXAMPLE = ROOT / "configs/aws-mumbai-qualification/devhost.yaml"
 
 
 class PrivateAWS(unittest.TestCase):
@@ -41,7 +43,7 @@ class PrivateAWS(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
-        self.config = json.loads(EXAMPLE.read_text())
+        self.config = load_config(EXAMPLE)
 
     def config_path(self):
         path = self.root / "devhost.json"
@@ -77,6 +79,54 @@ class PrivateAWS(unittest.TestCase):
         second["hostnames"].append(cluster["app_hostname"])
         with self.assertRaisesRegex(ValueError, "Duplicate cluster hostname"):
             load_aws_config(self.config_path())
+
+    def test_aws_yaml_roles_match_json_reader(self):
+        self.assertEqual(load_aws_config(EXAMPLE), load_aws_config(self.config_path()))
+        config, _, regional, cluster = load_aws_config(MUMBAI_EXAMPLE)
+        path = self.root / "mumbai.json"
+        write_json(path, config)
+        self.assertEqual(load_aws_config(MUMBAI_EXAMPLE), load_aws_config(path))
+        self.assertEqual(regional["account_id"], "000000000000")
+        self.assertEqual(regional["additional_certificates"], [])
+        self.assertEqual(regional["cloudflare_ipv4_cidrs"], [])
+        self.assertEqual(len(regional["cloudflare_ipv6_cidrs"]), 7)
+        self.assertIn("2400:cb00::/32", regional["cloudflare_ipv6_cidrs"])
+        self.assertEqual(cluster["hostnames"], ["app-aws-qual.zonited.com", "channels-aws-qual.zonited.com"])
+        result = subprocess.check_output([sys.executable, ROOT / ".agents/skills/release/scripts/config_query.py",
+                                          MUMBAI_EXAMPLE, "aws.regional.cloudflare_ipv6_cidrs"], text=True)
+        self.assertEqual(json.loads(result), regional["cloudflare_ipv6_cidrs"])
+
+    def test_yaml_scalar_lists_preserve_types_and_mapping_boundaries(self):
+        document = """regional:
+  account_id: "012345678901"
+  additional_certificates:
+    - arn:aws:acm:ap-south-1:012345678901:certificate/fixture
+    - "quoted: value"
+  empty: []
+  literal: "[]"
+  flags:
+    - true
+    - 3
+    - "003"
+  hostname: app.example.com
+report:
+  final_ok: true
+"""
+        self.assertEqual(parse_simple_yaml(document), {
+            "regional": {
+                "account_id": "012345678901",
+                "additional_certificates": ["arn:aws:acm:ap-south-1:012345678901:certificate/fixture", "quoted: value"],
+                "empty": [], "literal": "[]", "flags": [True, 3, "003"], "hostname": "app.example.com",
+            },
+            "report": {"final_ok": True},
+        })
+
+    def test_yaml_rejects_nested_or_mixed_list_items(self):
+        for document in ("hosts:\n  - name: first\n", "hosts:\n  -\n    name: first\n",
+                         "hosts:\n  - first\n  second: value\n", "hosts:\n  - first\n    - second\n",
+                         "hosts:\n- first\n"):
+            with self.subTest(document=document), self.assertRaises(ValueError):
+                parse_simple_yaml(document)
 
     def test_invalid_topology_and_architecture(self):
         cluster = self.config["aws"]["clusters"]["first"]
