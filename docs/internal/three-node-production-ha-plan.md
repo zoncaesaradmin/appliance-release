@@ -3104,3 +3104,75 @@ go-live gate unless selected or required by the agreed recovery targets.
 This review changes the plan and acceptance priorities only. It leaves current
 release pins, deployment configuration and code intact. The LAN platform
 ingress gap is closed; production go-live remains conditional on the gates above.
+
+#### 2027-01-01 independent review of the preceding 48 hours
+
+Reviewed the active repository histories and cumulative source diffs from the
+first preceding commit in the review window through the signed LAN baseline
+and deferred-plan commit. The review covered the shared deployment policy and
+chart/installer/release inputs, node-local API leases and ingress routing,
+PostgreSQL schema and replica coordination, JetStream replication and delivery
+journal, object and portable recovery, Geo snapshots, automation/audit/metadata
+shared state, host agent placement, UI read recovery and both managed Zonapps.
+The platform and UI revisions, UI/OpenAPI revision, and AMD64 Zonapp release
+commit/tag/digest lock are aligned. The signed LAN qualification remains valid
+within its measured single-member-failure scope. No production deployment or
+additional real cluster mutation was performed for this review.
+
+**Confirmed defect addressed during review.** A repeat of the local native
+JetStream migration test using NATS 2.10.26 restored the singleton into three
+members, verified new acknowledged messages through all three outages and
+rejoined every member, then stalled during the reverse backup. Independent
+requests to all three brokers returned healthy stream and durable consumer
+state. The stalled test's goroutine stack identified `ExportMessaging` waiting
+inside `StreamInfo` with the one-hour recovery-set context. A request lost
+during a leader transition could therefore keep the backup's writer fence in
+place for up to an hour even when the providers had recovered.
+
+The installer now bounds stream/consumer name and information reads to five
+seconds per attempt with up to three attempts on transient failures; permanent
+errors and parent cancellation stop the read. Mutating metadata requests use
+their own bounded request timeout, while the existing native snapshot and
+chunk-restoration handling and verified writer-fence rules are retained. The
+45-second stream-convergence check has an actual context deadline. The native
+test rerun preserved all three acknowledged outage messages, the original
+stream contents and durable consumer acknowledgement state in both inventory
+directions. Regression tests cover a lost response, permanent failure, retry
+limit and overall cancellation. This is an installer-only change; no product,
+UI, Zonapp or third-party artifact pin changes are required.
+
+**Additional production safety findings.** These refine the existing five
+deferred items. Give the first four priority when preparing a data-bearing
+production deployment. The first item also applies to any future maintenance
+operation that deliberately restarts multiple retained-storage servers.
+
+| Priority | Finding and evidence | Acceptance before the affected production operation |
+| --- | --- | --- |
+| P1 | **Rolling restart can proceed before object storage is healed.** `appliance-ctl/internal/install/recovery_policy.go` checks ready CNPG members, ready StatefulSet replicas and JetStream group convergence before and after each node policy restart. Distributed blob readiness in the product chart uses `/minio/health/cluster`. The earlier sequential failover exercise established that quorum readiness alone can precede reconstruction of object shards, and its physical tests explicitly waited for healing before another outage. | Extend the common provider convergence gate to verify full object-store healing and valid PostgreSQL replication and JetStream memberships before another planned member restart. Keep application readiness separate from durable redundancy. Qualify a write while a member is absent, a deliberately delayed heal, and rejection of a second restart until reconstruction is verified. Use the selected signed storage provider's authoritative health interface, with bounded failures and a resumable release operation. |
+| P1 | **Interrupted quiesced backup relies on the bootstrap host.** `cmd/zonctl/ha_recovery.go` stores application replica counts in local `ha-backup.json`; ordinary backup completion resumes writers through a defer, and the next backup can recover the journal. An abrupt coordinator or bootstrap-node loss can leave every stopped workload at zero replicas, with automatic failover unable to restore its desired count. | Before scheduled unattended backups, make the writer-fence ownership and interrupted-operation state recoverable from a surviving management node as part of the existing backup and replacement workflows. Reconcile exact replica counts only when the writer-fence owner is proven inactive, expose the pending operation in health evidence and verify coordinator loss during export, sealing and resume. Measure the whole backup maintenance window at representative data volumes and enforce secure staging capacity and cleanup of abandoned protected plaintext. |
+| P1 | **Geo snapshot lock is not a fence after connection loss.** `appliance-code/services/controlplane/internal/geodata/postgres.go` takes a transaction-scoped advisory lock on one connection and returns a release callback. The snapshot handlers independently call pooled database connections and the object store. A disposable PostgreSQL test killed the lock-owning backend, showed another replica can acquire the lock, and verified that a separate connection can still write. An interrupted handler can therefore overlap a newer snapshot operation, including mutation of the shared `current.json` pointer. | Bind database changes to the transaction/fence that authorizes them, and protect snapshot publication and deletion against stale ownership with a provider-supported conditional update or equivalent verified fencing. Add a targeted failover/interleaving test for export/delete/load, verifying the current pointer, immutable snapshot content, and live zone data. The local test reproduced the lock boundary failure; it did not demonstrate loss of production zone data. |
+| P1 | **Dedicated distributed blob mount identity after reboot.** `internal/install/infrastructure_ha.go` validates the exact XFS mount during preparation. The product blob init container checks only filesystem type. If the intended volume is absent and the underlying filesystem is also XFS, that container check can accept the wrong backing storage. A subsequent remount could hide writes accepted on that filesystem. | Validate the selected volume's actual mount identity before its node becomes eligible to serve storage, including startup and recovery. Fail closed for a missing, late or wrong disk even when the parent filesystem is XFS. Exercise missing/restored disks, cross-node replacement and storage ownership checks through the same profile-driven lifecycle. |
+| P2 | **JetStream recovery incident ownership can remain fenced.** The broker recovery job correctly rechecks group quorum, uses a resource-version claim and a pod UID eviction precondition. After an ambiguous eviction response, the incident is retained while the same stale pod remains; it can continue deferring without an automatic resolution. The corrected physical test run observed automatic catch-up and no recovery evictions. | Include a monitored incident age, safe reconciliation or explicit repair of an ambiguous claim, and a real deliberately stalled follower/eviction test with lost response in the permanent-replacement/day-2 qualification. Preserve the rule that an unresolved incident cannot authorize another unsafe eviction. |
+| P2 | **Production architecture and load selection.** `configs/zonapps.lock.json` has AMD64 Bills and Water Can releases; the ARM64 list is empty and staging intentionally succeeds with no selected apps. Short HA leases, one-second fast-read response-header timeout and the Bills database-wide write lock have been exercised in light qualification traffic. | Confirm intended architecture and selected app inventory before building production. Publish and lock ARM64 Zonapps only if ARM64 is selected, then qualify the same provider/capability contract. Under the existing AWS capacity gate, measure survivor CPU, disk and network latency, clock health, database pool/lock contention, browser recovery and authenticated writes under representative load. Keep current profile defaults until measurements justify a change. |
+
+These issues can be addressed within the existing provider, recovery and
+inventory contracts. Preserve the current signed pins and qualified LAN
+milestone. Do not treat an application placement or provider endpoint check as
+proof of full data redundancy. Normal application development can continue;
+the production gates above remain pending, and no further ingress latency
+tuning is indicated by this review.
+
+As part of the scheduled backup gate, use the signed capability contract when
+validating a captured recovery set. `RuntimeState.Validate` requires baseline
+keys and validates included optional secrets and volumes; the restore-only
+`validatePortableCatalog` additionally requires enabled identity, auth,
+channel and provider secrets and the registry volume. A missing enabled asset
+can therefore yield an encrypted backup whose later restore fails closed.
+Apply the same required-asset validation when producing the backup, test
+omission of each enabled asset, and alert on an unusable recovery point.
+
+Independent local verification evidence is stored in
+`/Users/zoncaesar/.run/zon-ha-independent-review-20270101T013204Z`, including
+the original stalled native recovery test stack, the corrected native test,
+`geo-lock-loss-proof.json`, the PostgreSQL portable round trip, native SDK NATS
+failover and shared OTP replay, and both Zonapp test logs.
