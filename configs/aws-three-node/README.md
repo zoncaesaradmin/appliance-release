@@ -1,4 +1,4 @@
-# Mumbai private AWS qualification
+# Three-node private AWS setup
 
 Use these three role files with the existing appliance release workflow.
 
@@ -36,11 +36,11 @@ repository are templates; the copies are the operator's runtime settings.
 ```bash
 export ZON_WS="$HOME/ws"
 cd "$ZON_WS/appliance-release"
-cfg="$HOME/zon-aws-mumbai-qualification"
+cfg="$HOME/zon-aws-three-node"
 install -d -m 700 "$cfg"
-cp -n configs/aws-mumbai-qualification/devhost.yaml "$cfg/devhost.yaml"
-cp -n configs/aws-mumbai-qualification/build-publish.yaml "$cfg/build-publish.yaml"
-cp -n configs/aws-mumbai-qualification/install.yaml "$cfg/install.yaml"
+cp -n configs/aws-three-node/devhost.yaml "$cfg/devhost.yaml"
+cp -n configs/aws-three-node/build-publish.yaml "$cfg/build-publish.yaml"
+cp -n configs/aws-three-node/install.yaml "$cfg/install.yaml"
 chmod 600 "$cfg/devhost.yaml" "$cfg/build-publish.yaml" "$cfg/install.yaml"
 install -d -m 700 "$HOME/.run/zon-aws-recovery-keys"
 ```
@@ -161,7 +161,7 @@ The cluster plan relies on the regional receipt, so complete scopes in order.
 
 ```bash
 cd "$ZON_WS/appliance-release"
-cfg="$HOME/zon-aws-mumbai-qualification"
+cfg="$HOME/zon-aws-three-node"
 
 python3 scripts/aws-infra.py --config "$cfg/devhost.yaml" --scope state plan
 # Review; copy the printed exact path and digest.

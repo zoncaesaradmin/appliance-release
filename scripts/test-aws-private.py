@@ -35,7 +35,7 @@ health = load("aws_health", ROOT / "infra/aws/cluster/node-health.py")
 cutover = load("aws_cutover", ROOT / "scripts/aws-cutover-checkpoint.py")
 backup_jobs = load("aws_backup", ROOT / "scripts/aws-backup.py")
 EXAMPLE = ROOT / ".agents/skills/release/references/config.aws-devhost.example.yaml"
-MUMBAI_EXAMPLE = ROOT / "configs/aws-mumbai-qualification/devhost.yaml"
+THREE_NODE_EXAMPLE = ROOT / "configs/aws-three-node/devhost.yaml"
 
 
 class PrivateAWS(unittest.TestCase):
@@ -82,10 +82,10 @@ class PrivateAWS(unittest.TestCase):
 
     def test_aws_yaml_roles_match_json_reader(self):
         self.assertEqual(load_aws_config(EXAMPLE), load_aws_config(self.config_path()))
-        config, _, regional, cluster = load_aws_config(MUMBAI_EXAMPLE)
+        config, _, regional, cluster = load_aws_config(THREE_NODE_EXAMPLE)
         path = self.root / "mumbai.json"
         write_json(path, config)
-        self.assertEqual(load_aws_config(MUMBAI_EXAMPLE), load_aws_config(path))
+        self.assertEqual(load_aws_config(THREE_NODE_EXAMPLE), load_aws_config(path))
         self.assertEqual(regional["account_id"], "000000000000")
         self.assertEqual(regional["additional_certificates"], [])
         self.assertEqual(regional["cloudflare_ipv4_cidrs"], [])
@@ -93,7 +93,7 @@ class PrivateAWS(unittest.TestCase):
         self.assertIn("2400:cb00::/32", regional["cloudflare_ipv6_cidrs"])
         self.assertEqual(cluster["hostnames"], ["app-aws-qual.zonited.com", "channels-aws-qual.zonited.com"])
         result = subprocess.check_output([sys.executable, ROOT / ".agents/skills/release/scripts/config_query.py",
-                                          MUMBAI_EXAMPLE, "aws.regional.cloudflare_ipv6_cidrs"], text=True)
+                                          THREE_NODE_EXAMPLE, "aws.regional.cloudflare_ipv6_cidrs"], text=True)
         self.assertEqual(json.loads(result), regional["cloudflare_ipv6_cidrs"])
 
     def test_yaml_scalar_lists_preserve_types_and_mapping_boundaries(self):
