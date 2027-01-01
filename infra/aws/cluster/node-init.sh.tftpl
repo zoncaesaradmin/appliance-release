@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+# Pinned Ubuntu AMI prerequisite: Python 3, curl, xfsprogs, util-linux,
+# OpenSSH and systemd. Provisioning does not download packages or install K3s.
+command -v mkfs.xfs >/dev/null
+command -v python3 >/dev/null
+install -d -m 0700 /etc/zon/aws
+printf '%s\n%s\n' '${data_volume}' '${blob_volume}' > /etc/zon/aws/volume-ids
+printf '%s\n' '${app_host}' > /etc/zon/aws/app-host
+printf '%s' '${disk_script}' | base64 --decode > /usr/local/sbin/zon-aws-disks
+printf '%s' '${health_script}' | base64 --decode > /usr/local/sbin/zon-aws-health
+chmod 0700 /usr/local/sbin/zon-aws-disks /usr/local/sbin/zon-aws-health
+touch /etc/zon/aws/initialize-new-volumes
+cat > /etc/systemd/system/zon-aws-disks.service <<'UNIT'
+[Unit]
+Description=Verify and mount retained Zon EC2 volumes
+After=local-fs.target
+Before=k3s.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/zon-aws-disks prepare
+RemainAfterExit=yes
+TimeoutStartSec=300
+[Install]
+WantedBy=multi-user.target
+UNIT
+install -d -m 0755 /etc/systemd/system/k3s.service.d
+cat > /etc/systemd/system/k3s.service.d/10-zon-aws-disks.conf <<'UNIT'
+[Unit]
+Requires=zon-aws-disks.service
+After=zon-aws-disks.service
+[Service]
+ExecStartPre=/usr/local/sbin/zon-aws-disks verify
+UNIT
+cat > /etc/systemd/system/zon-aws-health.service <<'UNIT'
+[Unit]
+Description=Private local Zon ingress readiness for the ALB
+After=network-online.target zon-aws-disks.service
+Wants=network-online.target
+Requires=zon-aws-disks.service
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/zon-aws-health
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now zon-aws-disks.service
+systemctl enable --now zon-aws-health.service

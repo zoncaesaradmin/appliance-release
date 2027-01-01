@@ -364,12 +364,11 @@ if [[ ! -f "${BLOB_STORAGE_PINS_FILE}" ]]; then
 fi
 # shellcheck disable=SC1090
 source "${BLOB_STORAGE_PINS_FILE}"
-BLOB_STORAGE_VERSION="${CACHE_TAG_BASE}"
-BLOB_STORAGE_CACHE_NAME="${CACHE_NAME}"
-BLOB_STORAGE_CACHE_TAG_BASE="${CACHE_TAG_BASE}"
-BLOB_STORAGE_BINARY_URL_BASE="${MINIO_BINARY_URL_BASE}"
-BLOB_STORAGE_SHA256_AMD64="${MINIO_SHA256_AMD64}"
-BLOB_STORAGE_SHA256_ARM64="${MINIO_SHA256_ARM64}"
+BLOB_STORAGE_VERSION="${MINIO_RELEASE}"
+BLOB_STORAGE_MANIFEST_AMD64="${MINIO_OCI_DIGEST_AMD64}"
+BLOB_STORAGE_MANIFEST_ARM64="${MINIO_OCI_DIGEST_ARM64}"
+BLOB_STORAGE_ARCHIVE_SHA_AMD64="${MINIO_ARCHIVE_SHA256_AMD64}"
+BLOB_STORAGE_ARCHIVE_SHA_ARM64="${MINIO_ARCHIVE_SHA256_ARM64}"
 unset UPSTREAM_IMAGE CACHE_NAME CACHE_TAG_BASE MINIO_RELEASE MINIO_BINARY_URL_BASE MINIO_SHA256_AMD64 MINIO_SHA256_ARM64
 
 POSTGIS_PINS_FILE="${RELEASE_REPO_DIR}/deps/postgis/pins.env"
@@ -394,6 +393,11 @@ fi
 BUNDLE_IMAGE_OS="${USER_BUNDLE_IMAGE_OS:-${BUNDLE_IMAGE_OS:-}}"
 BUNDLE_IMAGE_ARCH="${USER_BUNDLE_IMAGE_ARCH:-${BUNDLE_IMAGE_ARCH:-}}"
 target_arch_resolve
+case "${TARGET_ARCH}" in
+  amd64) BLOB_STORAGE_EXPECTED_DIGEST="${BLOB_STORAGE_MANIFEST_AMD64}"; BLOB_STORAGE_ARCHIVE_SHA256="${BLOB_STORAGE_ARCHIVE_SHA_AMD64}" ;;
+  arm64) BLOB_STORAGE_EXPECTED_DIGEST="${BLOB_STORAGE_MANIFEST_ARM64}"; BLOB_STORAGE_ARCHIVE_SHA256="${BLOB_STORAGE_ARCHIVE_SHA_ARM64}" ;;
+  *) exit 2 ;;
+esac
 echo "build-full-bundle: TARGET_ARCH=${TARGET_ARCH} BUNDLE_IMAGE_ARCH=${BUNDLE_IMAGE_ARCH}"
 
 # Durable third-party freeze (optional). Product images always rebuild.
@@ -1943,9 +1947,6 @@ if offline_build_enabled; then
   if [[ "${NEED_DNS_IMAGE:-0}" == "1" ]]; then
     DNS_IMAGE_PULL_REF="$(lan_cache_ref coredns "v${DNS_VERSION}-${TARGET_ARCH}")"
   fi
-  BLOB_STORAGE_SOURCE_IMAGE="$(lan_cache_ref "${BLOB_STORAGE_CACHE_NAME}" "${BLOB_STORAGE_CACHE_TAG_BASE}-${TARGET_ARCH}")"
-  BLOB_STORAGE_BINARY_URL=""
-  BLOB_STORAGE_BINARY_SHA256=""
   if appliance_pack_wanted std-llm; then
     INFERENCE_IMAGE_PULL_REF="$(lan_cache_ref ollama "${INFERENCE_VERSION}-${TARGET_ARCH}")"
   fi
@@ -1981,18 +1982,6 @@ if offline_build_enabled; then
   echo "build-full-bundle: service build bases compile=${HOST_ARCH} runtime=${TARGET_ARCH} (BUILDPLATFORM native cross-compile)" >&2
 else
   # Online defaults.
-  # MinIO has no public image for this pin; packaging builds it from the
-  # GitHub release binary checked in deps/blob-storage/pins.env.
-  case "${TARGET_ARCH}" in
-    amd64) BLOB_STORAGE_BINARY_SHA256="${BLOB_STORAGE_SHA256_AMD64}" ;;
-    arm64) BLOB_STORAGE_BINARY_SHA256="${BLOB_STORAGE_SHA256_ARM64}" ;;
-    *)
-      echo "build-full-bundle: unsupported TARGET_ARCH ${TARGET_ARCH} for blob-storage" >&2
-      exit 2
-      ;;
-  esac
-  BLOB_STORAGE_BINARY_URL="${BLOB_STORAGE_BINARY_URL_BASE}/minio.linux-${TARGET_ARCH}.${BLOB_STORAGE_VERSION}"
-  BLOB_STORAGE_SOURCE_IMAGE="${BLOB_STORAGE_BINARY_URL}"
   OPEN_WEBUI_NODE_IMAGE="${OPEN_WEBUI_NODE_IMAGE:-docker.io/library/node:22-alpine3.20}"
   OPEN_WEBUI_PYTHON_IMAGE="${OPEN_WEBUI_PYTHON_IMAGE:-docker.io/library/python:3.11-slim-bookworm}"
   OPEN_WEBUI_UV_IMAGE="${OPEN_WEBUI_UV_IMAGE:-ghcr.io/astral-sh/uv:0.12.10}"
@@ -2523,38 +2512,39 @@ BLOB_STORAGE_FREEZE_HIT=0
 MESSAGE_BROKER_FREEZE_HIT=0
 BLOB_STORAGE_PACKAGE_LINES=""
 MESSAGE_BROKER_PACKAGE_LINES=""
-TPF_FP_INPUTS=("${BLOB_STORAGE_SOURCE_IMAGE}" "${BLOB_STORAGE_VERSION}" "${TARGET_ARCH}")
+TPF_FP_INPUTS=("${BLOB_STORAGE_EXPECTED_DIGEST}" "${BLOB_STORAGE_ARCHIVE_SHA256}" "${BLOB_STORAGE_VERSION}" "${TARGET_ARCH}")
 set +e
 tpf_try_restore_oci "blob-storage" "${CODE_REPO_DIR}/.run/blob-storage-image.tar"
 _tpf_blob_rc=$?
 set -e
+verify_patched_blob_archive() {
+  local archive="$1"
+  printf '%s  %s\n' "${BLOB_STORAGE_ARCHIVE_SHA256}" "${archive}" | sha256sum -c -
+  local ref
+  ref="$(sync_bundled_oci_reference_sidecar "${archive}" registry.local/blob-storage)"
+  [[ "${ref}" == "registry.local/blob-storage@${BLOB_STORAGE_EXPECTED_DIGEST}" ]] || {
+    echo "build-full-bundle: patched blob-storage manifest digest mismatch" >&2
+    return 1
+  }
+}
 if [[ "${_tpf_blob_rc}" -eq 0 ]]; then
   BLOB_STORAGE_FREEZE_HIT=1
-  sync_bundled_oci_reference_sidecar \
-    "${CODE_REPO_DIR}/.run/blob-storage-image.tar" \
-    "registry.local/blob-storage" >/dev/null
-  BLOB_STORAGE_PACKAGE_LINES="# third-party-freeze hit: blob-storage
-echo \"third-party-freeze: reusing blob-storage OCI archive\" >&2
-"
+  verify_patched_blob_archive "${CODE_REPO_DIR}/.run/blob-storage-image.tar"
 elif [[ "${_tpf_blob_rc}" -eq 2 ]]; then
   exit 2
+elif offline_build_enabled; then
+  require_seed_package blob-storage
+  files_api_download "blob-storage/${BLOB_STORAGE_VERSION}/${TARGET_ARCH}/blob-storage-image.tar" "${CODE_REPO_DIR}/.run/blob-storage-image.tar"
+  verify_patched_blob_archive "${CODE_REPO_DIR}/.run/blob-storage-image.tar"
 else
-  if offline_build_enabled; then
-    BLOB_STORAGE_PACKAGE_LINES="make package-blob-storage-image-archive \\
-  OUT_FILE=\"\${BLOB_STORAGE_IMAGE_OUT}\" \\
-  REFERENCE_OUT_FILE=\"\${BLOB_STORAGE_IMAGE_REF_FILE}\" \\
-  BLOB_STORAGE_VERSION=$(shell_quote "${BLOB_STORAGE_VERSION}") \\
-  BLOB_STORAGE_SOURCE_IMAGE=$(shell_quote "${BLOB_STORAGE_SOURCE_IMAGE}")
+  # The online and seed paths execute exactly the same pinned-source builder.
+  blob_builder="${CODE_REPO_DIR}/.run/zon-minio-builder"
+  mkdir -p "${blob_builder}/scripts" "${blob_builder}/patches"
+  cp "${RELEASE_REPO_DIR}/deps/blob-storage/pins.env" "${blob_builder}/"
+  cp "${RELEASE_REPO_DIR}/deps/blob-storage/scripts/"{build-archive.sh,build-binary.sh,assemble-oci.py,compress-layer.go} "${blob_builder}/scripts/"
+  cp "${RELEASE_REPO_DIR}/deps/blob-storage/patches/0001-dry-run-preserve-dangling.patch" "${blob_builder}/patches/"
+  BLOB_STORAGE_PACKAGE_LINES="TARGET_ARCH=$(shell_quote "${TARGET_ARCH}") bash /workspace/.run/zon-minio-builder/scripts/build-archive.sh \"\${BLOB_STORAGE_IMAGE_OUT}\" \"\${BLOB_STORAGE_IMAGE_REF_FILE}\"
 "
-  else
-    BLOB_STORAGE_PACKAGE_LINES="make package-blob-storage-image-archive \\
-  OUT_FILE=\"\${BLOB_STORAGE_IMAGE_OUT}\" \\
-  REFERENCE_OUT_FILE=\"\${BLOB_STORAGE_IMAGE_REF_FILE}\" \\
-  BLOB_STORAGE_VERSION=$(shell_quote "${BLOB_STORAGE_VERSION}") \\
-  BLOB_STORAGE_BINARY_URL=$(shell_quote "${BLOB_STORAGE_BINARY_URL}") \\
-  BLOB_STORAGE_BINARY_SHA256=$(shell_quote "${BLOB_STORAGE_BINARY_SHA256}")
-"
-  fi
 fi
 TPF_FP_INPUTS=("${MESSAGE_BROKER_SOURCE_IMAGE:-docker.io/library/nats:2.10.26-alpine}" "${TARGET_ARCH}")
 set +e
@@ -2953,10 +2943,8 @@ if tpf_active; then
     tpf_store_oci "dns-server" "${CODE_REPO_DIR}/.run/dns-server-image.tar" || true
   fi
   if [[ "${BLOB_STORAGE_FREEZE_HIT:-0}" != "1" && -f "${CODE_REPO_DIR}/.run/blob-storage-image.tar" ]]; then
-    TPF_FP_INPUTS=("${BLOB_STORAGE_SOURCE_IMAGE}" "${BLOB_STORAGE_VERSION}" "${TARGET_ARCH}")
-    sync_bundled_oci_reference_sidecar \
-      "${CODE_REPO_DIR}/.run/blob-storage-image.tar" \
-      "registry.local/blob-storage" >/dev/null || true
+    TPF_FP_INPUTS=("${BLOB_STORAGE_EXPECTED_DIGEST}" "${BLOB_STORAGE_ARCHIVE_SHA256}" "${BLOB_STORAGE_VERSION}" "${TARGET_ARCH}")
+    verify_patched_blob_archive "${CODE_REPO_DIR}/.run/blob-storage-image.tar"
     tpf_store_oci "blob-storage" "${CODE_REPO_DIR}/.run/blob-storage-image.tar" || true
   fi
   if [[ "${MESSAGE_BROKER_FREEZE_HIT:-0}" != "1" && -f "${CODE_REPO_DIR}/.run/message-broker-image.tar" ]]; then

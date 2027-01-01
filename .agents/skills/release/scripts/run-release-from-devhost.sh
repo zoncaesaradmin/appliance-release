@@ -157,6 +157,20 @@ DEVHOST_CONFIG="$(require_config_path "${DEVHOST_CONFIG}")"
 if [[ -n "${BUILD_PUBLISH_CONFIG}" ]]; then
   BUILD_PUBLISH_CONFIG="$(require_config_path "${BUILD_PUBLISH_CONFIG}")"
 fi
+target_mode="$(config_get_optional "${DEVHOST_CONFIG}" target_host.mode || true)"
+case "${target_mode}" in ""|ssh|aws_private|aws_worker) ;; *) fail "unknown target_host.mode: ${target_mode}" ;; esac
+if [[ "${target_mode}" == aws_private && -n "${INSTALL_CONFIG}" ]]; then
+  exec python3 "$(skill_release_repo_root "${SCRIPT_DIR}")/scripts/aws-private-release.py" deploy "${original_args[@]}"
+fi
+AWS_PRIVATE_WORKER=false
+if [[ "${target_mode}" == aws_worker ]]; then
+  [[ "${ZON_AWS_PRIVATE_WORKER:-}" == 1 && -n "${REUSE_BUILD_RUN_DIR}" && -n "${INSTALL_CONFIG}" ]] || fail "aws_worker is reserved for the private deployment coordinator with a staged signed export"
+  ! bool_true "${VERIFY_LOCAL}" && ! bool_true "${CLEAN_REINSTALL_DISCARD_DATA}" || fail "aws_worker requires a fresh install, coordinated upgrade, application refresh or recovery-backed reinstall"
+  if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then
+    [[ "${ZON_AWS_CUTOVER_COORDINATION:-}" == /* ]] || fail "private AWS clean reinstall requires external cutover checkpoint coordination"
+  fi
+  AWS_PRIVATE_WORKER=true
+fi
 if [[ -n "${INSTALL_CONFIG}" ]]; then
   INSTALL_CONFIG="$(require_config_path "${INSTALL_CONFIG}")"
   # Fail closed before install if operator still supplies product-fixed keys.
@@ -190,8 +204,11 @@ if [[ -n "${INSTALL_CONFIG}" ]]; then
 fi
 
 require_devhost_release_checkout "${SCRIPT_DIR}"
-code_repo_dir="$(zon_workspace_repo appliance-code)"
-zon_workspace_repo appliance-ctl >/dev/null
+code_repo_dir=""
+if ! bool_true "${AWS_PRIVATE_WORKER}"; then
+  code_repo_dir="$(zon_workspace_repo appliance-code)"
+  zon_workspace_repo appliance-ctl >/dev/null
+fi
 
 # A portable cutover is bound to the selected signed release and devhost copy.
 # Discover an interrupted cutover before pruning or building another release.
@@ -279,6 +296,11 @@ fi
 
 COLLECT_BUNDLE_EXPORT="false"
 if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}" || [[ -n "${INSTALL_CONFIG}" && "$(resolve_install_bundle_transport "${INSTALL_CONFIG}")" == "devhost_scp" ]]; then
+  COLLECT_BUNDLE_EXPORT="true"
+fi
+if [[ "${target_mode}" == aws_private ]]; then
+  # The operator can build/publish an immutable candidate before reviewing
+  # its identity and approving the separate private target deployment.
   COLLECT_BUNDLE_EXPORT="true"
 fi
 
@@ -523,15 +545,20 @@ PY
 
   # Public API checks protect every install. The configured mini-app gate can
   # require authenticated results; optional checks remain explicitly unrun.
-  log "── clientVerify (required installed API gate)"
-  release_stage_begin clientVerify 'required installed API checks; no local suite'
-  bash "${SCRIPT_DIR}/verify-client-access.sh" \
-    --install-config "${INSTALL_CONFIG}" \
-    --devhost-config "${DEVHOST_CONFIG}" \
-    --run-dir "${RUN_DIR}" \
-    --appliance-profile "${APPLIANCE_PROFILE}"
-
-  release_stage_finish 0
+  if bool_true "${AWS_PRIVATE_WORKER}"; then
+    # A private worker has no public route. The invoking coordinator runs the
+    # required public API gate through Cloudflare and the ALB before success.
+    release_stage_skip clientVerify 'external public observer required by AWS coordinator'
+  else
+    log "── clientVerify (required installed API gate)"
+    release_stage_begin clientVerify 'required installed API checks; no local suite'
+    bash "${SCRIPT_DIR}/verify-client-access.sh" \
+      --install-config "${INSTALL_CONFIG}" \
+      --devhost-config "${DEVHOST_CONFIG}" \
+      --run-dir "${RUN_DIR}" \
+      --appliance-profile "${APPLIANCE_PROFILE}"
+    release_stage_finish 0
+  fi
   if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then
     target_sudo_password="${clean_password}"
     quoted_sudo_password="$(shell_quote "${target_sudo_password}")"
@@ -548,11 +575,15 @@ PY
   # Build host keeps $HOME/.run and packaging intermediates on failure.
   # After a successful install+verify, drop those trees so disk does not
   # accumulate across e2e runs. Devhost .run (this report) is left in place.
-  release_stage_begin cleanup 'successful installed verification; remove build-host intermediates'
-  log "── cleanup build host"
-  BUILD_HOST="$(config_get "${DEVHOST_CONFIG}" "build_host.alias")"
-  [[ -n "${BUILD_HOST}" ]] || fail "build_host.alias is empty"
-  cleanup_build_host_after_successful_release "${BUILD_HOST}" "${BUILD_PUBLISH_CONFIG}"
+  if bool_true "${AWS_PRIVATE_WORKER}"; then
+    release_stage_skip cleanup 'immutable export reused; private worker has no build-host connection'
+  else
+    release_stage_begin cleanup 'successful installed verification; remove build-host intermediates'
+    log "── cleanup build host"
+    BUILD_HOST="$(config_get "${DEVHOST_CONFIG}" "build_host.alias")"
+    [[ -n "${BUILD_HOST}" ]] || fail "build_host.alias is empty"
+    cleanup_build_host_after_successful_release "${BUILD_HOST}" "${BUILD_PUBLISH_CONFIG}"
+  fi
 fi
 
 log "done"

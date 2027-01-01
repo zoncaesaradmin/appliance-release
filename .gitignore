@@ -40,6 +40,12 @@ bin/
 __pycache__/
 *.py[cod]
 
+# Terraform local state, plans and downloaded provider plugins
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+
 # Offline deps package staging / seed leftovers
 deps/*/.staging/
 deps/**/*.log

@@ -21,6 +21,12 @@ Product packaging and publish **implementation** is only this fixed sequence und
 
 This skill remotes that same sequence. It does not add a second product entrypoint.
 
+Private three-node AWS qualification uses the same signed build and installer
+through the [AWS configuration and deployment guide](../../../infra/aws/README.md).
+Its reviewed export, S3 delivery, short-lived private runner and external
+client verification are selected by `target_host.mode: aws_private`. Normal
+LAN and public EC2 releases continue to use their existing host configurations.
+
 ## Source Of Truth
 
 This skill is intended to live in the `appliance-release` repository and be

@@ -55,6 +55,15 @@ An application refresh uses the target's installed version when no explicit
 version is supplied. The child runner checks and mirrors missing locked
 Zonapp artifacts before offline app-stack builds.
 
+For `target_host.mode: aws_private`, use the same three role files with the
+[private AWS qualification procedure](../../../infra/aws/README.md). Build and
+collect a signed export separately, review its exact release ID and digest,
+then select the approved operation and a unique change ID in the devhost
+config. The wrapper hands off to the private deployment coordinator before
+the development retry/seed loop. Infrastructure plan and apply require their
+own explicit approvals. Private deployments retain the failed job lease and
+evidence for reconciliation.
+
 ## Failure and repair contract
 
 The release runner returns success only after build/publish, installation, and

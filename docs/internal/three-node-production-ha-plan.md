@@ -3192,3 +3192,88 @@ The same workflow covers all supported server inventories and preserves the
 installed deployment policy when it is omitted from the install config. Local
 qualification uses the installer tests and isolated release-runner fixtures;
 physical clean reinstall on the EC2 and LAN appliances remains to be verified.
+
+### Private AWS qualification implementation (2027-01-01)
+
+The first private AWS infrastructure and signed-deployment implementation is
+available in `appliance-release`. See the [operator procedure](../../infra/aws/README.md)
+and the AWS devhost and install examples linked there. The release loop retains
+its three role configurations. An explicit target mode selects the AWS path.
+The build/publish phase collects a portable signed release separately. An
+approved deployment consumes its release ID, exact export digest and trusted
+public key, and uses a one-time change ID and conditional per-cluster S3 lease.
+
+- The state, shared regional and per-cluster Terraform roots use reviewed plans,
+  separate state scopes and state locks. The regional root creates the public
+  HTTPS ALB, three public and private subnet pairs, restricted S3 gateway
+  endpoint and private EC2 Instance Connect Endpoint. Each cluster has three
+  stable private AMD64 members, independent target group and hostname rule,
+  retained encrypted XFS volumes and a pinned on-demand runner template.
+  Optional NAT egress is explicitly selected. ALB routing retains the hostname;
+  it uses TLS to Traefik, an independent node readiness port and Cloudflare
+  origin authentication at the public listener.
+- Private qualification accepts a fresh install, compatible signed version
+  upgrade, same-version application refresh and recovery-backed reinstall.
+  It stages immutable S3 object versions, verifies their signed manifests,
+  uses checked SSH host fingerprints, and runs the shared installer and
+  installed checks. External Cloudflare/DNS/TLS verification is independent
+  of the private runner. A failure retains the deployment lease and evidence.
+- The AWS node startup and readiness gates check the actual EBS volume identities
+  at the two configured mountpoints before K3s can start. Upgrade, refresh and
+  recovery-backed reinstall require independently verified encrypted recovery
+  sets off the runner, with the key retained separately. Reinstall additionally
+  pauses at the existing writer fence before storage retirement until its exact
+  cutover set and immutable journal are verified and saved. `zonctl
+  verify-recovery-set` authenticates the portable archive and its receipt-pinned
+  metadata; backup now checks the same required enabled assets as restore.
+
+The initial implementation is explicitly restricted to `purpose: qualification`.
+Before production acceptance, complete permanent-member replacement including
+fencing of the retired member, recoverable cluster-wide backup writer-fence
+ownership, periodic off-cluster backups and tested full restore, MinIO healing
+gates, Geo snapshot lock-loss handling, and the remaining independent-review
+findings above. Qualify the physical three-AZ topology, signed image refresh,
+recovery-backed reinstall, network and AZ loss, independent authenticated
+transactions, Cloudflare origin policy, backup and restore, customer-facing
+latency and two-survivor capacity. Establish production alerting, RPO/RTO,
+retention, key custody and incident procedures. No real AWS apply or private
+cluster qualification is implied by the local implementation or mocked plans.
+
+### Production safety implementation update (local qualification)
+
+The production-safety fixes now cover the following release and installer
+contracts. The AWS configuration remains qualification-only.
+
+| Finding | Implementation and local evidence |
+| --- | --- |
+| Geo snapshot ownership | Persist a committed, nonexpiring database owner; bind zone transactions to the same owner and authorize every object-store mutation. Preserve ownership after an ambiguous store response. A disposable PostGIS test killed the owner connection, prevented the competing owner and rejected stale pointer publication, deletion and zone restore. Operator recovery requires external fencing and exact UUID reconciliation. |
+| Provider redundancy | Require enrolled CNPG members, live synchronous replication and JetStream membership, plus a complete MinIO drive and deep shard audit before and after a deliberate K3s policy restart. Distributed storage template changes use OnDelete and an incomplete revision fails installed checks. |
+| MinIO read-only audit | The original pinned 2025-05-24 server deleted the last metadata file of a synthetic dangling object even with dry-run and remove=false. The approved pinned-source patch preserves dangling data, reports bucket drive state, requires all drives during the traversal and includes persistent bucket metadata in the audit. All servers must advertise the reviewed patch ID before an audit starts. Both AMD64 and ARM64 OCI archives rebuilt byte-for-byte and were imported through the local OCI tooling with their pinned manifests intact. The shared builder is used for online packaging; offline packaging consumes the exact seeded files-API archive and validates its checksum and digest. A loopback HTTPS files-API fixture verified both architecture-specific seed/upload/download paths and rejected a corrupted archive. A disposable three-member test rejected missing shards with all drives healthy, preserved the last surviving metadata and verified the recovered data after sequential loss, write acknowledgement and healing of every member. The deep scan is bounded to 30 minutes; representative data volume and scan duration remain qualification measurements. |
+| Retained storage | Bind startup to the exact host XFS mount UUID and verify the enrolled filesystem identity in the provider init check. Terraform requires Nitro NVMe storage and EC2 termination protection. Wrong, missing and duplicate storage identities fail local verification. |
+| Lost backup coordinator | Persist cluster-wide writer-fence ownership and exact deployment UIDs/replica counts in etcd. Guard competing lifecycle operations, reconcile only after externally fencing the prior owner, and refuse implicit cutover recovery. Test coordinator loss and retry using surviving-member fixtures. Track protected staging directories by device/inode and clean abandoned plaintext on safe retry. |
+| Scheduled recovery points | Provide a backup-only private runner path with the exact prior signed source publication, separate recovery keys, measured staging space, independently verified encrypted S3 versions, unique daily change ID and a monitoring command that fails for stale, missing or failed backups. Local regression fixtures check immutable object versions and missing or substituted keys. No external scheduler has been enabled. |
+| Broker incident ownership | Keep an ambiguous eviction fenced until the original pod UID has retired and replication is safe. An incident older than ten minutes returns a failed recovery job for monitoring. Test both stale replication and healthy same-UID observations. Physical ambiguous-response qualification is pending. |
+| AWS day-2 identity | Validate every enrolled Kubernetes node UID, actual private InternalIP, cluster ID, inventory fingerprint and installed control endpoint against the approved three-member infrastructure receipt before backup or deployment. Test actual installed receipt shape and reject replacement UIDs. |
+
+An existing distributed installation running the unpatched MinIO provider
+cannot pass the new audit or automatically roll a changed storage template.
+A clean qualification install selects the patched signed foundation pack.
+Retained production installations require a coordinated provider maintenance
+or verified recovery-backed transition before another member can be restarted.
+
+Before enabling production use, qualify the signed release end to end and
+measure availability, capacity, backup window, actual IAM/Cloudflare controls,
+and RPO/RTO on the private three-AZ environment. Permanent replacement of an
+irretrievably lost embedded-etcd member (including the coordinator, enrolled
+UID, storage inventory, receipt and provider membership transition) is still
+a separate lifecycle implementation. The existing signed lifecycle and
+Terraform plan checks reject implicit replacement. The qualification fault
+suite must exercise that transition and the latest-release disaster restore.
+The exact Linux ARM64 binary extracted from its pinned OCI archive also passed
+the complete disposable three-member migration and sequential fault test.
+The local AMD64 OCI manifest and archive were verified, but executing the
+pinned Linux AMD64 binary in the workstation's ARM virtual machine was
+blocked by its x86 emulator's Go runtime address-space failure. Physical
+AMD64 provider and signed deployment qualification therefore remains required.
+Cloud provisioning, signed release publication, and physical LAN or AWS
+validation were not performed in this local safety-fix pass.

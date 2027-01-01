@@ -1,0 +1,113 @@
+--- a/cmd/erasure-healing.go
++++ b/cmd/erasure-healing.go
+@@ -46,13 +46,23 @@
+ )
+ 
+ // List a prefix or a single object versions and heal
+-func (er erasureObjects) listAndHeal(ctx context.Context, bucket, prefix string, recursive bool, scanMode madmin.HealScanMode, healEntry func(string, metaCacheEntry, madmin.HealScanMode) error) error {
++func (er erasureObjects) listAndHeal(ctx context.Context, bucket, prefix string, recursive bool, scanMode madmin.HealScanMode, dryRun bool, healEntry func(string, metaCacheEntry, madmin.HealScanMode) error) error {
+ 	ctx, cancel := context.WithCancel(ctx)
+ 	defer cancel()
+ 
+ 	disks, _ := er.getOnlineDisksWithHealing(false)
+ 	if len(disks) == 0 {
+ 		return errors.New("listAndHeal: No non-healing drives found")
++	}
++
++	// A read-only redundancy audit must walk every expected drive and
++	// fail if any drive cannot complete the walk.
++	minDisks := 1
++	if dryRun {
++		if len(disks) != er.setDriveCount {
++			return errors.New("dry-run audit requires all non-healing drives")
++		}
++		minDisks = len(disks)
+ 	}
+ 
+ 	// How to resolve partial results.
+@@ -76,7 +86,7 @@
+ 		filterPrefix:   filterPrefix,
+ 		recursive:      recursive,
+ 		forwardTo:      "",
+-		minDisks:       1,
++		minDisks:       minDisks,
+ 		reportNotFound: false,
+ 		agreed: func(entry metaCacheEntry) {
+ 			if !recursive && prefix != entry.name {
+@@ -344,6 +354,10 @@
+ 
+ 	readQuorum, _, err := objectQuorumFromMeta(ctx, partsMetadata, errs, er.defaultParityCount)
+ 	if err != nil {
++		// An audit must not delete dangling objects or modify their shards.
++		if dryRun {
++			return er.defaultHealResult(FileInfo{}, storageDisks, storageEndpoints, errs, bucket, object, versionID), err
++		}
+ 		m, derr := er.deleteIfDangling(ctx, bucket, object, partsMetadata, errs, nil, ObjectOptions{
+ 			VersionID: versionID,
+ 		})
+--- a/cmd/erasure-server-pool.go
++++ b/cmd/erasure-server-pool.go
+@@ -2486,7 +2486,7 @@
+ 			go func(idx int, set *erasureObjects) {
+ 				defer wk.Give()
+ 
+-				errs[idx] = set.listAndHeal(ctx, bucket, prefix, opts.Recursive, opts.ScanMode, healEntry)
++				errs[idx] = set.listAndHeal(ctx, bucket, prefix, opts.Recursive, opts.ScanMode, opts.DryRun, healEntry)
+ 			}(idx, set)
+ 		}
+ 		wk.Wait()
+--- a/cmd/peer-s3-server.go
++++ b/cmd/peer-s3-server.go
+@@ -94,8 +94,16 @@
+ 		SetCount:  -1, // explicitly set an invalid value -1, for bucket heal scenario
+ 	}
+ 
+-	// mutate only if not a dry-run
++	// Report the inspected volumes without creating or removing them.
+ 	if opts.DryRun {
++		for i, state := range beforeState {
++			drive := madmin.HealDriveInfo{State: state}
++			if localDrives[i] != nil {
++				drive.Endpoint = localDrives[i].Endpoint().String()
++			}
++			res.Before.Drives = append(res.Before.Drives, drive)
++			res.After.Drives = append(res.After.Drives, drive)
++		}
+ 		return res, nil
+ 	}
+ 
+--- a/cmd/admin-heal-ops.go
++++ b/cmd/admin-heal-ops.go
+@@ -803,7 +803,14 @@
+ 
+ func (h *healSequence) healDiskMeta(objAPI ObjectLayer) error {
+ 	// Start healing the config prefix.
+-	return h.healMinioSysMeta(objAPI, minioConfigPrefix)()
++	if err := h.healMinioSysMeta(objAPI, minioConfigPrefix)(); err != nil {
++		return err
++	}
++	if h.settings.DryRun {
++		// Include persistent per-bucket metadata in redundancy audits.
++		return h.healMinioSysMeta(objAPI, bucketMetaPrefix)()
++	}
++	return nil
+ }
+ 
+ func (h *healSequence) healItems(objAPI ObjectLayer) error {
+@@ -847,11 +854,11 @@
+ 				return errHealStopSignalled
+ 			}
+ 
+-			err := h.queueHealTask(healSource{
+-				bucket:    bucket,
+-				object:    object,
+-				versionID: versionID,
+-			}, madmin.HealItemBucketMetadata)
++			source := healSource{bucket: bucket, object: object, versionID: versionID}
++			if h.settings.DryRun {
++				source.opts = &h.settings
++			}
++			err := h.queueHealTask(source, madmin.HealItemBucketMetadata)
+ 			return err
+ 		})
+ 	}

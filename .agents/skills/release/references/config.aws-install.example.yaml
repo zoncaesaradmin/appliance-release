@@ -1,0 +1,65 @@
+# Private AWS initial qualification uses the existing install role.
+# Replace all example hostnames and protected file paths. Set release.version
+# and release.update_source_pins: false in the separate build/publish role.
+install:
+  appliance_name: zon-qual
+  dns_zone: appliance.internal
+  appliance_profile: application-core
+  bootstrap_admin: true
+  bootstrap_operator: true
+  enable_default_license: true
+  bundle_transport: devhost_scp
+  public_origin: https://app.qual.example.com
+  channel_integration_origin: https://channels.qual.example.com
+  auth_service_otp_delivery_mode: event
+  tls_termination: traefik
+  channel_integration_runtime_file: /secure/whatsapp-runtime.json
+  # Optional backend certificates. ALB terminates Cloudflare HTTPS with ACM.
+  # tls_cert_file: /secure/backend.crt
+  # tls_key_file: /secure/backend.key
+  deployment:
+    environment: aws
+    profile: cnpg-postgres-v1
+    availability: ha
+    database:
+      storage_class: zon-local-ha
+      storage_size: 24Gi
+    messaging:
+      mode: clustered
+      storage_size: 2Gi
+    blob_storage:
+      mode: distributed
+      storage_size: 24Gi
+    ingress:
+      replicas: 3
+
+verification:
+  status_command: sudo zonctl status --output json
+  verify_command: sudo zonctl verify --output json
+  service_health_command: sudo kubectl get pods -A
+  app_version_command: sudo zonctl status --output json
+  failure_log_command: sudo zonctl support-bundle --output json
+  smoke_test_command: curl -fsS --max-time 5 http://$(hostname -I | cut -d ' ' -f 1):8444/ready
+  smoke_test_retries: 5
+  smoke_test_retry_delay_seconds: 3
+  allow_ingress_warning: false
+  allow_verify_schema_bug: false
+  ui_home_command: body=$(curl -kfsS --resolve app.qual.example.com:443:$(hostname -I | cut -d ' ' -f 1) https://app.qual.example.com/) && printf "%s" "$body" | grep -Eiq "<!doctype html|<html"
+  artifact:
+    enabled: false
+    readiness_command: sudo kubectl -n artifacts wait --for=condition=Available deployment/artifact-server --timeout=120s
+  dns:
+    enabled: false
+    readiness_command: sudo kubectl -n dns wait --for=condition=Available deployment/dns-server --timeout=120s
+
+client_verification:
+  base_url: https://app.qual.example.com
+  strict_tls: true
+  mini_apps:
+    # Fresh qualification precedes creation of dedicated test users. Enable
+    # the authenticated gate and supply protected sessions for later checks.
+    require_authenticated: false
+    # sessions_file: /secure/mini-app-sessions.json
+  artifact:
+    enabled: false
+    expect_denied_scope: false

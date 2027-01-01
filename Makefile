@@ -38,7 +38,7 @@ verify-api:
 # script-only remnants (for example git-runtime-container and workflows) must
 # not enter the build/clean loops as if they were seed packages.
 DEPS := $(sort $(patsubst deps/%/Makefile,%,$(wildcard deps/*/Makefile)))
-SEED_IN_TOOLING_DEPS := artifact-server-bases service-build-bases kube-vip
+SEED_IN_TOOLING_DEPS := artifact-server-bases service-build-bases kube-vip blob-storage
 
 .PHONY: list-deps seed-build-deps seed-build-deps-build seed-build-deps-push seed-build-deps-login freeze-third-party
 list-deps:
@@ -165,6 +165,7 @@ verify-json:
 
 .PHONY: verify-release-artifacts
 verify-release-artifacts:
+	@python3 scripts/test-aws-private.py
 	@bash scripts/test-pinned-source.sh
 	@bash scripts/test-release-signing.sh
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/test-stage-zonapps.py
@@ -197,6 +198,18 @@ verify-release-artifacts:
 	@python3 "$(RELEASE_SKILL_SCRIPT_DIR)/test_target_host_cluster.py"
 	@python3 "$(RELEASE_SKILL_SCRIPT_DIR)/test_run_release_loop.py"
 	@python3 "$(RELEASE_SKILL_SCRIPT_DIR)/test_repair_release_failure.py"
+
+.PHONY: verify-aws-infra
+verify-aws-infra:
+	@terraform fmt -check -recursive infra/aws
+	@set -e; scratch=$$(mktemp -d); trap 'rm -rf -- "$$scratch"' EXIT; \
+	mkdir "$$scratch/providers"; export TF_PLUGIN_CACHE_DIR="$$scratch/providers"; \
+	for scope in state regional cluster; do \
+		export TF_DATA_DIR="$$scratch/$$scope"; \
+		terraform -chdir=infra/aws/$$scope init -backend=false -input=false -lockfile=readonly -no-color && \
+		terraform -chdir=infra/aws/$$scope validate -no-color && \
+		terraform -chdir=infra/aws/$$scope test -no-color || exit 1; \
+	done
 
 .PHONY: verify
 verify:

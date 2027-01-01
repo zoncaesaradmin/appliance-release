@@ -1,0 +1,2 @@
+# Preserve unified-diff context bytes in the checksum-pinned MinIO source patch.
+deps/blob-storage/patches/0001-dry-run-preserve-dangling.patch whitespace=-blank-at-eol,-space-before-tab

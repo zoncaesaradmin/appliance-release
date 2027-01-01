@@ -97,7 +97,7 @@ Host tooling: **podman** is required on PATH. No skopeo/buildah fallback paths.
 | `dns` | `build-cache/coredns:v1.14.4-${TARGET_ARCH}` | dns wrap |
 | `inference` | `build-cache/ollama:…-${TARGET_ARCH}` plus arch-specific vLLM (`vllm-openai-cpu:…-x86_64` / `vllm-openai:…-arm64`) | `std-llm` / `acc-llm` |
 | `open-webui` | files API `build-deps/open-webui/<locked-commit>/open-webui-source.tar.gz`; OCI `build-cache/open-webui-node:22-alpine3.20-${HOST_ARCH}` (frontend/BUILDPLATFORM), `build-cache/open-webui-python:3.11-slim-bookworm-${TARGET_ARCH}`, and `build-cache/open-webui-uv:0.12.10-${TARGET_ARCH}` | Verified upstream source + Dockerfile bases for the optional `open-webui` pack (requires `std-llm` or `acc-llm`); never foundation or bare LLM packs. Cross-arch freezes require both arch seeds. |
-| `blob-storage` | `build-cache/minio:…-${TARGET_ARCH}` built from the pinned GitHub MinIO binary | foundation blob-storage wrap |
+| `blob-storage` | `blob-storage/${MINIO_RELEASE}/${TARGET_ARCH}/blob-storage-image.tar` (pinned source, reviewed dry-run patch and exact OCI archive) | foundation blob-storage wrap |
 | `service-build-bases` | `golang`/`node`/`alpine-3.24.1-runtime` with `-${TARGET_ARCH}`; `controlplane-ui-web-deps:lockfile-<package-lock-sha12>-${TARGET_ARCH}` (or host-arch for compile) | CP/UI/hostagent |
 | `host-packages` | files `host-packages/ubuntu-…/${TARGET_ARCH}/…` | host-packages unpack |
 | `platform-inputs` | files `k3s/${TARGET_ARCH}/…`, `helm/…-linux-${TARGET_ARCH}` | K3s + Helm |

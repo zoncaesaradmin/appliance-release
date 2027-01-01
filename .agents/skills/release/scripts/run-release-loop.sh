@@ -233,6 +233,20 @@ for path in "$DEVHOST_CONFIG" "$BUILD_PUBLISH_CONFIG" "$INSTALL_CONFIG"; do
   [[ -f "$path" ]] || die "release config not found: $path"
 done
 
+# Production AWS dispatch is one approved deployment job. It consumes a
+# reviewed export and owns a durable cluster lease; the development retry and
+# dependency-seeding loop must never replay a production mutation.
+target_mode="$(config_get_optional "$DEVHOST_CONFIG" target_host.mode || true)"
+case "$target_mode" in ""|ssh|aws_private) ;; *) die "unknown target_host.mode: $target_mode" ;; esac
+if [[ "$target_mode" == aws_private ]]; then
+  aws_args=(deploy --config "$DEVHOST_CONFIG" --build-publish-config "$BUILD_PUBLISH_CONFIG" --install-config "$INSTALL_CONFIG")
+  if bool_true "$VERIFY_LOCAL"; then aws_args+=(--verify-local); fi
+  if bool_true "$FORCE_APPLICATION_REFRESH"; then aws_args+=(--force-application-refresh); fi
+  if bool_true "$CLEAN_REINSTALL_PRESERVE_DATA"; then aws_args+=(--clean-reinstall-preserve-data); fi
+  if bool_true "$CLEAN_REINSTALL_DISCARD_DATA"; then aws_args+=(--clean-reinstall-discard-data); fi
+  exec python3 "$(skill_release_repo_root "$SCRIPT_DIR")/scripts/aws-private-release.py" "${aws_args[@]}"
+fi
+
 require_devhost_release_checkout "$SCRIPT_DIR"
 REPO_ROOT="$(zon_workspace_root)"
 RELEASE_ROOT="$(zon_workspace_repo appliance-release)"

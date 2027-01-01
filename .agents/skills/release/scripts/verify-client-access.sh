@@ -126,12 +126,15 @@ fi
 if [[ ${#CLIENT_CURL_EXTRA[@]} -gt 0 ]]; then
   log "client verify: mapping ${CLIENT_RESOLVE_HOST} → ${CLIENT_CONNECT_IP} via curl --resolve (Mac may not use appliance landns)"
 fi
+STRICT_TLS="$(config_get_optional "${INSTALL_CONFIG}" client_verification.strict_tls || true)"
+CLIENT_CURL_FLAGS=-skS
+if bool_true "${STRICT_TLS}"; then CLIENT_CURL_FLAGS=-sS; fi
 client_curl() {
   # bash 3.2 + set -u: empty "${arr[@]}" is unbound.
   if [[ ${#CLIENT_CURL_EXTRA[@]} -gt 0 ]]; then
-    curl -skS "${CLIENT_CURL_EXTRA[@]}" "$@"
+    curl "${CLIENT_CURL_FLAGS}" "${CLIENT_CURL_EXTRA[@]}" "$@"
   else
-    curl -skS "$@"
+    curl "${CLIENT_CURL_FLAGS}" "$@"
   fi
 }
 
@@ -548,7 +551,8 @@ PRODUCT_PROVIDER_ORIGIN="$(verification_target_origin "${PRODUCT_PROVIDER_ORIGIN
 PRODUCT_OPERATOR_ORIGIN="$(verification_target_origin "${PRODUCT_OPERATOR_ORIGIN}" "${CLIENT_TLS_TERMINATION}" "${DIRECT_TARGET_CONNECT_IP}")"
 log "running product API checks against ${PRODUCT_BASE_URL} (target IP: ${CLIENT_CONNECT_IP:-DNS})"
 product_args=(--code-dir "${code_repo_dir}" --run-dir "${RUN_DIR}" --base-url "${PRODUCT_BASE_URL}"
-  --expected-profile "${APPLIANCE_PROFILE}" --insecure)
+  --expected-profile "${APPLIANCE_PROFILE}")
+if ! bool_true "${STRICT_TLS}"; then product_args+=(--insecure); fi
 if [[ -n "$(config_get_optional "${INSTALL_CONFIG}" install.recovery_set_path || true)" ]]; then
   recovery_archive="$(config_get_optional "${INSTALL_CONFIG}" install.recovery_bundle_export_dir || true)"
   if [[ -n "${recovery_archive}" ]]; then

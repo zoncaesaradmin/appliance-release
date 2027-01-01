@@ -1,13 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-source "$(cd "$(dirname "$0")/../../.." && pwd)/scripts/deps-common.sh"
+REPO_ROOT="$(cd "${ROOT}/../.." && pwd)"
+source "${REPO_ROOT}/scripts/deps-common.sh"
+source "${REPO_ROOT}/scripts/lib/target-arch.sh"
 source "${ROOT}/pins.env"
-source "$(cd "$(dirname "$0")/../../.." && pwd)/scripts/lib/target-arch.sh"
 target_arch_resolve
-deps_require_var DEV_REGISTRY
-CACHE_TAG="${CACHE_TAG_BASE}-${TARGET_ARCH}"
-LOCAL_REF="localhost/build-cache/${CACHE_NAME}:${CACHE_TAG}"
-dest="$(deps_build_cache_ref "${CACHE_NAME}" "${CACHE_TAG}")"
-deps_push_oci "${LOCAL_REF}" "${dest}"
-echo "published ${dest}"
+case "${TARGET_ARCH}" in
+  amd64) expected="${MINIO_OCI_DIGEST_AMD64}" archive_sha="${MINIO_ARCHIVE_SHA256_AMD64}" ;;
+  arm64) expected="${MINIO_OCI_DIGEST_ARM64}" archive_sha="${MINIO_ARCHIVE_SHA256_ARM64}" ;;
+esac
+archive="${ROOT}/.staging/blob-storage-${TARGET_ARCH}.tar"
+deps_verify_pinned_oci_archive "${archive}" "${expected}"
+python3 - "${archive}" "${archive_sha}" <<'PY'
+import hashlib, sys
+with open(sys.argv[1], 'rb') as stream:
+    value = hashlib.sha256()
+    for block in iter(lambda: stream.read(1024 * 1024), b''):
+        value.update(block)
+if value.hexdigest() != sys.argv[2]:
+    raise SystemExit('blob-storage: seed archive checksum mismatch')
+PY
+deps_files_upload "${archive}" "blob-storage/${MINIO_RELEASE}/${TARGET_ARCH}/blob-storage-image.tar"

@@ -234,6 +234,16 @@ rm -rf -- $(shell_quote "${stage}")"
     clean_reinstall_remote "${alias}" "preflight-${node}" "$(clean_reinstall_reset_command --dry-run)"
   done
   # Every remaining member has verified the encrypted backup and enrollment.
+  # An ephemeral AWS worker must retain the original fenced checkpoint and
+  # separate key off the worker before touching any member storage. The
+  # normal workstation cutover keeps its existing independent local copy.
+  if [[ "${ZON_AWS_PRIVATE_WORKER:-}" == 1 ]]; then
+    [[ "${ZON_AWS_CUTOVER_COORDINATION:-}" == /* ]] || fail "private AWS cutover coordination directory is required"
+    python3 "$(skill_release_repo_root "${SCRIPT_DIR}")/scripts/aws-cutover-checkpoint.py" \
+      --recovery-set "${RECOVERY_SET_LOCAL}" --key-file "${RECOVERY_KEY_LOCAL}" \
+      --journal "${CLEAN_REINSTALL_RECOVERY_METADATA}" --coordination "${ZON_AWS_CUTOVER_COORDINATION}" \
+      || fail "private AWS cutover checkpoint is not durably retained off the runner"
+  fi
   # No destructive operation can precede the complete preflight loop above.
   clean_reinstall_record resetting || fail "could not journal reset phase"
   for alias in "${remaining[@]:-}"; do

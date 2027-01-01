@@ -29,7 +29,6 @@ REQUIRED_CACHE_TAG_BASE = {
     "dns": "CACHE_TAG_BASE",
     "message-broker": "CACHE_TAG_BASE",
 	"postgis": "CACHE_TAG_BASE",
-    "blob-storage": "CACHE_TAG_BASE",
     "inference": "CACHE_TAG_BASE",  # ollama; vLLM tags already encode arch
 }
 
@@ -46,7 +45,6 @@ REQUIRED_ARTIFACT_DEBIAN = "DEBIAN_CACHE_TAG_BASE"
 REQUIRED_LAN_CACHE_SNIPPETS = [
     'lan_cache_ref nats "2.10.26-alpine-${TARGET_ARCH}"',
     'lan_cache_ref coredns "v${DNS_VERSION}-${TARGET_ARCH}"',
-    'lan_cache_ref "${BLOB_STORAGE_CACHE_NAME}" "${BLOB_STORAGE_CACHE_TAG_BASE}-${TARGET_ARCH}"',
     'lan_cache_ref ollama "${INFERENCE_VERSION}-${TARGET_ARCH}"',
     'lan_cache_ref golang "1.26-${HOST_ARCH}"',
     'lan_cache_ref alpine-3.24.1-runtime "3.24.1-${TARGET_ARCH}"',
@@ -134,6 +132,20 @@ def main() -> None:
     for snippet in REQUIRED_LAN_CACHE_SNIPPETS:
         if snippet not in bundle:
             fail(f"build-full-bundle.sh missing offline remap: {snippet}")
+
+    # Blob storage seeds the exact architecture-specific OCI archive. Online
+    # and offline packaging must consume the same reviewed source artifact.
+    blob_push = (DEPS / "blob-storage" / "scripts" / "push.sh").read_text(encoding="utf-8")
+    if 'blob-storage/${MINIO_RELEASE}/${TARGET_ARCH}/blob-storage-image.tar' not in blob_push:
+        fail("blob-storage seed must publish an architecture-specific file")
+    if 'files_api_download "blob-storage/${BLOB_STORAGE_VERSION}/${TARGET_ARCH}/blob-storage-image.tar"' not in bundle:
+        fail("blob-storage offline packaging must fetch the exact seeded archive")
+    if 'zon-minio-builder/scripts/build-archive.sh' not in bundle:
+        fail("blob-storage online packaging must use the shared source builder")
+    if 'verify_patched_blob_archive' not in bundle or 'BLOB_STORAGE_ARCHIVE_SHA256' not in bundle:
+        fail("blob-storage consumers must verify the pinned archive")
+    if 'BLOB_STORAGE_BINARY_URL=' in bundle or 'BLOB_STORAGE_SOURCE_IMAGE=' in bundle:
+        fail("blob-storage packaging still accepts an unpatched binary or tag")
 
     # Forbid legacy non-arch offline remaps that used to collide.
     forbidden = [
