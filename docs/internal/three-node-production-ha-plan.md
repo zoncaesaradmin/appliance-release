@@ -1,9 +1,12 @@
 # Production multi-node deployment and PostgreSQL HA
 
-Status: repository assessment and proposed implementation sequence. The existing
-one-/three-server installer is implemented. The initial qualification target
-is three nodes; the future deployment contract is inventory-driven, including
-five-node deployments. PostgreSQL and application HA remain to be qualified.
+Status: the current signed `application-core` release has passed the three-node
+LAN application-layer failover qualification, including asymmetric partitions.
+The [production readiness review](#2027-01-01-production-readiness-review) records
+five follow-up items, deferred until production preparation and qualification.
+The inventory-driven deployment contract covers
+the qualified one- and three-node sizes; other sizes require their own
+qualification. Three-AZ AWS production qualification remains outstanding.
 This extends [the embedded-etcd transition plan](../three-server-etcd-transition-plan.md)
 and [the PostgreSQL deployment-profile plan](postgresql-deployment-profile-plan.md).
 For the next topology contract, the inventory-driven design below supersedes
@@ -3010,3 +3013,94 @@ Evidence (protected local qualification directories):
   `changed-table-row-audit.json`, `backup-content-comparison.json`,
   `production-consumer-ack-floor-comparison.json`, `final-nats-convergence.json`,
   `final-zonctl-status.json` and `final-zonctl-verify.json`.
+
+#### 2027-01-01 public connectivity diagnosis and closure
+
+The remaining public connectivity timeout was reproduced without any node
+failure or release activity. Historical qualification samples show that the
+devhost's TCP timeout frequency was similar during and between outages. The
+build host, on the same LAN and WAN connection, recorded zero TCP timeouts.
+
+| Observation | Devhost | LAN build host |
+| --- | ---: | ---: |
+| TCP timeouts during fault windows | 65 / 1,875 | 0 / 1,995 |
+| TCP timeouts between fault windows | 33 / 1,040 | 0 / 1,095 |
+| Healthy-cluster probes using the original two-second connection budget | 7 / 390 | 0 / 400 |
+| Direct TCP socket connections to the two Cloudflare IPv4 addresses taking at least two seconds | 3 / 112 | 0 / 120 |
+
+The healthy-cluster comparison also pinned each of the two public IPv4
+addresses and requested `/cdn-cgi/trace`, an endpoint
+[served by Cloudflare](https://developers.cloudflare.com/fundamentals/reference/cdn-cgi-endpoint/).
+Four of 196 devhost edge-only connections took at least two seconds to
+establish TCP; all 200 corresponding build-host connections established in
+under 33 milliseconds. With a six-second connection budget, all 588 devhost
+HTTP samples and all 600 build-host samples completed successfully, including
+the application and independent control endpoints. The TCP-only probe bypassed
+DNS resolution for the Cloudflare addresses, curl, TLS, and application HTTP;
+the longest successful devhost connection took 3.014 seconds. Connections to
+the non-Cloudflare control were consistently fast in both observations.
+
+The evidence localizes the intermittent delay to the devhost's path to the
+Cloudflare edge, with the specific device, network or routing cause still
+unconfirmed. The six corrected failover scenarios had stable application HTTP
+and synchronous SQL recovery below 60 seconds across both observers, and the
+second observer also met the raw public target. Close the platform ingress
+failover gap on this evidence. Retain the devhost raw client measurements and
+track client-to-edge availability separately from origin/application recovery.
+On production, sample public access from at least two independent networks
+and retain an internal health check plus phase-specific connection timing.
+Further connector or ingress modifications require evidence of an origin-side
+failure. No product changes or additional node outages were needed for this
+diagnosis.
+
+Evidence: `/Users/zoncaesar/.run/zon-public-connectivity-diagnosis-20270101T011207Z`
+(`summary.json`, the original-monitor, edge HTTP and TCP-only samples).
+
+### 2027-01-01 production readiness review
+
+**Tracking status: deferred.** The five items below are the recorded production
+readiness backlog. Pause further HA implementation and disruptive qualification
+at the current LAN milestone. Revisit this backlog when preparing an actual
+production deployment and a suitable production-shaped qualification target is
+available. The technical findings and proposed acceptance evidence are retained
+for that review; the items remain pending until their applicable production
+gates are satisfied. Development and other product work can continue using the
+current qualified LAN baseline.
+
+The qualified baseline is the signed `0.1.25-ha-partition.20270101003226`
+`application-core` LAN release. All three individual server outages and three
+partition scenarios satisfy the observed application recovery target; all
+1,897 acknowledged SQL transactions survived, and JetStream, object data,
+ingress, application workloads and mini-app storage recovered. Single-/three-node
+portable recovery was physically exercised in earlier signed releases; current
+portable backup artifacts independently verify. These are strong N-1 results for
+temporary outages where the failed server and its volumes eventually return.
+Production acceptance also needs evidence for a permanently lost server, an
+independent disaster recovery point, actual application transactions and the
+chosen production environment. Use the existing profile and signed inventory
+architecture for each of these gates.
+
+| Priority | Remaining gate and evidence | Minimum production acceptance |
+| --- | --- | --- |
+| 1 | **Permanent server loss and replacement.** All physical drills restored the original server and its storage. `appliance-ctl/cmd/zonctl/cluster_commands.go` and `three_server_lifecycle.go` explicitly block embedded-etcd node removal and independent node lifecycle changes. While a failed server is absent the deployment lacks its original redundancy. | An explicit, inventory-driven, resumable replacement workflow from a surviving server. Fence the failed member and withdraw its routing, retain the surviving quorum and confirmed data, enroll a replacement from the signed release, reconcile the membership/receipt and storage placement, rebuild CNPG, JetStream and object replicas, then restore ingress eligibility. Qualify non-bootstrap and bootstrap replacement with a blank disk and verify the old member cannot rejoin. Test interrupted replacement and another outage only after full redundancy is restored. The normal release loop consumes the resulting inventory. |
+| 2 | **Operational disaster recovery.** The verified portable backup is a point-in-time logical recovery set taken with writers quiesced and all members healthy. `appliance-ctl/docs/backup-restore.md` documents the on-demand export and separate key. The current qualification does not establish recurring off-appliance backup delivery, alerting on missed recovery points, or a restore of the latest signed release with its current managed Zonapp databases onto a fresh production-shaped inventory. | Agree the disaster RPO/RTO and acceptable backup maintenance window. Start with a scheduled, verified encrypted recovery set off the cluster, protected retention, separately held keys and original signed release inputs, plus pre-upgrade backup and missed-backup alerts. Perform a clean latest-release recovery drill with Bills, Water Can and real test data, recording time/data recovered. The existing product ADR 0006 proposes 24-hour RPO and four-hour RTO for initial single-node recovery; agree whether these are acceptable for production and payment-related data. Continuous PostgreSQL WAL/PITR and coordinated recovery of other providers become necessary if the agreed RPO or backup window requires them. Distinguish this disaster RPO from zero lost acknowledged transactions during tolerated N-1 failures. |
+| 3 | **Authenticated application failover.** The signed release report explicitly records five authenticated mini-app checks as unrun. The outage probes proved public entrypoints, real expired OTP worker acknowledgement and database/provider persistence. | Seed test operator/Zonity admin, customer and provider identities with representative Bills and Water Can data. Exercise login/session, provider and customer actions, recurring billing and payment references, Water Can orders, and channel delivery across a primary/broker/ingress outage. Verify authorization, transaction effects, retry/deduplication, and all records after recovery. Test quorum loss separately with disposable fixtures to demonstrate that unsafe writes stop. Fix only reproduced product defects. |
+| 4 | **Production environment and capacity qualification.** The approved private three-AZ AWS provisioning, regional ALB and release delivery plan is still proposed; the release checkout has no Terraform module. LAN tests used local XFS storage and one shared WAN. | Implement the approved minimum private AWS provisioning and signed-release delivery path using the common profile; exercise an isolated three-AZ target with actual network/volume/ingress settings, authorized private management, independent public observers and off-cluster backup destination. Run the same fault suite for node/AZ loss, replacement and recovery. Measure latency, replication and resource/disk headroom on two survivors under representative traffic and background jobs, including backup operation; keep the 60-second application objective and zero lost acknowledged N-1 data. Separate optional capabilities from the planned application-core profile. |
+| 5 | **Safe day-2 operations and observability.** Same-K3s coordinated signed upgrades have passed real LAN release loops. The installer rejects changing the K3s version or CNPG operator/operand pins by that path. Current evidence is mainly active probes and command-driven checks. | Document and rehearse pre-upgrade backup, interrupted coordinated application upgrade/resume and recovery-based rollback on the chosen profile. Establish a documented maintenance/recovery route for substrate upgrades before an upgrade is required. Add simple independent alerts for lost quorum/member, under-replicated database/broker/storage, failed backups, unhealthy ingress and insufficient capacity, using existing health evidence. A specific alerting stack, selective service deployment or zero-downtime substrate upgrades can be chosen later when required. |
+
+When this backlog is reopened, the proposed sequence is permanent server
+replacement first, then scheduled
+off-appliance backup and recovery. Qualify the authenticated app workflows
+alongside these tasks, and implement the planned cloud environment and validate
+all gates together against its real failure domains. Carry forward the current
+normal release loop and use the separate, explicitly authorized fault tests.
+The minimum go-live scope is the selected application-core profile and its
+enabled Zonapps. Five-node/two-failure availability, additional profile-specific
+capabilities, optional LAN VIP, external data providers, native same-cluster
+etcd restore when fresh portable recovery meets the agreed RTO, finer-grained
+service releases and further ingress timing optimization are outside the initial
+go-live gate unless selected or required by the agreed recovery targets.
+
+This review changes the plan and acceptance priorities only. It leaves current
+release pins, deployment configuration and code intact. The LAN platform
+ingress gap is closed; production go-live remains conditional on the gates above.
