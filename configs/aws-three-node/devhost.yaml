@@ -58,19 +58,19 @@ aws:
       nodes:
         zon-1:
           az_id: aps1-az1
-          instance_type: t3.medium
+          instance_type: t3.small
           root_gib: 32
           data_gib: 64
           blob_gib: 32
         zon-2:
           az_id: aps1-az2
-          instance_type: t3.medium
+          instance_type: t3.small
           root_gib: 32
           data_gib: 64
           blob_gib: 32
         zon-3:
           az_id: aps1-az3
-          instance_type: t3.medium
+          instance_type: t3.small
           root_gib: 32
           data_gib: 64
           blob_gib: 32

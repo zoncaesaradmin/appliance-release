@@ -12,12 +12,13 @@ Use these three role files with the existing appliance release workflow.
 The first planned cluster is `aws-qual-01` in `ap-south-1`. Its proposed
 separate hostnames are `app-aws-qual.zonited.com` and
 `channels-aws-qual.zonited.com`. Each AZ has an ALB public subnet, a private
-subnet and one `t3.medium` AMD64 EC2 server (2 vCPU, 4 GiB nominal RAM).
+subnet and one `t3.small` AMD64 EC2 server (2 vCPU, 2 GiB nominal RAM).
 Each server has a 32 GiB root volume, 64 GiB retained data volume and 32 GiB
 retained XFS blob volume. The on-demand deployment runner is `m6i.large`
-with a 60 GiB root disk. These are initial qualification sizes. Measure CPU
-credits, memory, peak storage and surviving two-node capacity before
-selecting production instance types.
+with a 60 GiB root disk. The node size is the initial minimum qualification
+tier; the installer requires at least 1792 MiB of usable RAM per server.
+Measure CPU credits, memory, peak storage and surviving two-node capacity
+before selecting production instance types.
 
 The default regional network has an IPv6 public ALB entrypoint for Cloudflare,
 private IPv4 nodes, EC2 Instance Connect Endpoint (EICE), an S3 gateway endpoint
@@ -62,7 +63,7 @@ aws ec2 describe-availability-zones --region ap-south-1 \
   --query 'AvailabilityZones[].[ZoneId,ZoneName]' --output table
 aws ec2 describe-instance-type-offerings --region ap-south-1 \
   --location-type availability-zone-id \
-  --filters Name=instance-type,Values=t3.medium,m6i.large \
+  --filters Name=instance-type,Values=t3.small,m6i.large \
   --query 'InstanceTypeOfferings[].[InstanceType,Location]' --output table
 ```
 
@@ -72,6 +73,7 @@ aws ec2 describe-instance-type-offerings --region ap-south-1 \
 | --- | --- |
 | AWS account | Replace the 12-digit zero placeholder in `aws.regional.account_id`, ACM and trust-store ARNs, and the receipt path. |
 | Three available Mumbai AZ IDs | Confirm the proposed `aps1-az1`, `aps1-az2`, `aps1-az3`; adjust zones, management AZ, each node's AZ and runner AZ together if necessary. |
+| EC2 On-Demand quota | In Mumbai, ensure at least eight unused Standard On-Demand vCPUs are available for the three `t3.small` members and the temporary `m6i.large` runner. Existing instances also count against the regional quota. Request a quota increase if required. [AWS EC2 On-Demand quotas](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-on-demand-instances.html#ec2-on-demand-instances-limits) |
 | CIDRs | Confirm `10.40.0.0/16` and its six subnets do not overlap networks you may connect. |
 | AWS state and data buckets | Choose four globally unique names for `aws.state_bucket`, `aws.regional.release_bucket`, `report_bucket` and `backup_bucket`. The wrappers create them. |
 | ACM TLS | Supply an issued Mumbai certificate ARN covering both exact public hostnames. Additional certificates can be added to the regional listener. |
