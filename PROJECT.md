@@ -51,8 +51,9 @@ revision and generated API contract against the pinned platform checkout.
 ## API and UI rules
 
 - OpenAPI is the stable product boundary for UI, clients and services.
-- Domain OpenAPI sources live under `appliance-code/docs/openapi/source/` and
-  share definitions through `source/shared.yaml`.
+- Public OpenAPI sources live in `zon-api`. Appliance-code imports pinned
+  contracts and owns private definitions and implementation bindings under
+  `docs/openapi/source/`.
 - API routing uses stable service/domain prefixes, not endpoint-suffix
   exceptions.
 - UI mutations refresh only the affected card/resource or bounded collection;
