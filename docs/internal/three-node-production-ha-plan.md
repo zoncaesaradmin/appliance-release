@@ -2869,3 +2869,45 @@ References: [Kubernetes Downward API](https://kubernetes.io/docs/concepts/worklo
 [client-go in-cluster API configuration](https://github.com/kubernetes/client-go/blob/master/rest/config.go),
 [CNPG 1.31 failover policy](https://cloudnative-pg.io/docs/1.31/failover/),
 and [CNPG 1.31 instance configuration](https://cloudnative-pg.io/docs/1.31/cluster_conf/).
+
+#### 2027-01-01 qualification finding and ingress correction
+
+The first signed candidate, `0.1.24-ha-partition.20270101001332`,
+completed the normal retained-data release loop. Runtime inspection
+confirmed the local API environment on both CNPG controllers and all
+three PostgreSQL instances. During the host-path partition of the
+PostgreSQL primary on node 152, its primary lease stopped renewing and
+a surviving instance acquired the lease. Both continuous synchronous
+commit probes first recovered about 47 seconds after the trigger. A
+later isolated connection failure on one observer extended its raw
+stable-sample time to 125 seconds. The acknowledged records survived.
+
+The independent public clients nevertheless continued to receive
+intermittent HTTP 503 responses while the partition was held. On the
+isolated server, K3s was activating and direct UI/auth requests returned
+503, yet the host Cloudflare connector and its localhost readiness
+file continued to report a usable Traefik socket. Both surviving LAN
+server endpoints returned the expected responses. This is an origin
+availability defect during the asymmetric partition, distinct from the
+previously observed client TCP connection timeouts before TLS.
+
+The existing host origin bridge must require both a running local K3s
+service and a successful local Kubernetes API `/readyz` response
+before considering its last known Traefik route eligible. The local
+API readiness includes its datastore health. EndpointSlice discovery
+and UID-scoped transport probing use the same existing route
+configuration. A brief discovery failure while the local API remains
+ready can retain its previous reachable endpoint. The existing three
+consecutive failure debounce governs connector withdrawal, and a
+healthy API and ready endpoint automatically reconnect the connector
+after rejoin. This adds no new service, configuration or external
+dependency.
+
+The local shell fixture must cover an API that loses readiness while
+the Traefik TCP socket continues to accept connections, K3s
+activation, withdrawal after consecutive failures, and automatic
+recovery. It also verifies that healthy peers, transient discovery
+failures and short local API interruptions retain the existing
+connector behavior. Repeat the full physical and asymmetric
+qualification on the corrected signed release; preserve both observers'
+raw measurements and the original recovery checkpoints.
