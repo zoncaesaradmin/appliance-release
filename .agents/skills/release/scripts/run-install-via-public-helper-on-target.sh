@@ -303,6 +303,10 @@ print(str(value or "").strip())
 PY
 )"
 fi
+STAGED_RELEASE_REPLACEMENT_ID="$(approved_staged_release_replacement "${INSTALL_CONFIG}" "${RUN_DIR}")" || fail "invalid staged release replacement approval"
+if [[ -n "${STAGED_RELEASE_REPLACEMENT_ID}" ]] && { bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}" || bool_true "${CLEAN_REINSTALL_DISCARD_DATA}" || bool_true "${FORCE_APPLICATION_REFRESH}"; }; then
+  fail "staged release replacement only applies to an unfinished fresh stage"
+fi
 BUNDLE_EXPORT_DIR=""
 REMOTE_BUNDLE_ROOT=""
 if [[ "${BUNDLE_TRANSPORT}" == "devhost_scp" ]]; then
@@ -526,6 +530,9 @@ PYCONFIG
   TARGET_INSTALLED_VERSION="${target_installed_version}"
   TARGET_INSTALLED_RELEASE_ID="${target_installed_release_id}"
   TARGET_ZONCTL_PRESENT="${target_zonctl_present}"
+  if [[ -n "${STAGED_RELEASE_REPLACEMENT_ID}" && -n "${TARGET_INSTALLED_VERSION}" && "${TARGET_INSTALLED_RELEASE_ID}" != "${STAGED_RELEASE_REPLACEMENT_ID}" ]]; then
+    fail "staged release replacement cannot approve an installed appliance upgrade"
+  fi
   if bool_true "${CLEAN_REINSTALL_DISCARD_DATA}"; then
     [[ "${target_clustered_storage}" != "true" ]] || fail "clustered infrastructure requires coordinated recovery or volume retirement before clean reinstall"
   fi
@@ -551,7 +558,7 @@ PYCONFIG
   elif [[ "${target_bootstrap_phase}" == "server-ready" ]]; then
     APPLICATION_ONLY_REFRESH="0"
     if [[ -z "${target_installed_version}" ]]; then
-      if [[ "${target_finalization_interrupted}" == "true" ]]; then
+      if [[ "${target_finalization_interrupted}" == "true" && -z "${STAGED_RELEASE_REPLACEMENT_ID}" ]]; then
         # Finalization already passed the peer gate. zonctl can resume its own
         # journaled operation under the installer lock.
         EMBEDDED_ETCD_OPERATION="finalize"
@@ -954,7 +961,7 @@ echo \"running embedded-etcd install helper via non-interactive sudo\"
 # for that shape even when the helper exits successfully. Capture the real
 # helper status and make it the explicit status of the outer shell instead.
 set +e
-printf '%s\\n' ${quoted_sudo_password} | sudo -S -p ''${sudo_preserve} bash \"\${script_path}\" --appliance-name \"\${name}\" --appliance-profile \"\${profile}\"
+printf '%s\\n' ${quoted_sudo_password} | sudo -S -p ''${sudo_preserve} env STAGED_RELEASE_REPLACEMENT_ID=$(shell_quote "${STAGED_RELEASE_REPLACEMENT_ID}") bash \"\${script_path}\" --appliance-name \"\${name}\" --appliance-profile \"\${profile}\"
 helper_status=\$?
 set -e
 ${protected_cleanup_command}

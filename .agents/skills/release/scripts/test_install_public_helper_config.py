@@ -146,12 +146,57 @@ def test_fresh_stage_requires_original_release_id() -> None:
             assert (result.returncode == 0) == allowed, result.stderr
             if not allowed:
                 assert "resume the original signed release" in result.stderr
+        # Explicit approval permits only the exact same-version replacement
+        # for an unfinished enrolled stage. Different releases, recovery
+        # journals and finalized stages retain the original failure gate.
+        ready = {"releaseId": "original", "bundleVersion": "0.1.0",
+                 "topology": "embedded-etcd-v1", "phase": "server-ready"}
+        for phase, version, operation, approval, pending, allowed in (
+            ("server-ready", "0.1.0", "stage", "other-build", False, True),
+            ("joined", "0.1.0", "stage", "other-build", False, True),
+            ("server-ready", "0.1.1", "stage", "other-build", False, False),
+            ("server-ready", "0.1.0", "stage", "wrong-build", False, False),
+            ("server-ready", "0.1.0", "finalize", "other-build", False, False),
+            ("finalized", "0.1.0", "stage", "other-build", False, False),
+            ("server-ready", "0.1.0", "stage", "other-build", True, False),
+        ):
+            receipt.write_text(json.dumps({**ready, "phase": phase}))
+            manifest.write_text(json.dumps({"releaseId": "other-build", "bundleVersion": version}))
+            journal = state / "ha-backup.json"
+            if pending:
+                journal.write_text("{}")
+            result = _bash("set -e\n" + gate, {**env, "EMBEDDED_ETCD_OPERATION": operation,
+                                                   "STAGED_RELEASE_REPLACEMENT_ID": approval})
+            assert (result.returncode == 0) == allowed, result.stderr
+            if pending:
+                journal.unlink()
         # An enrolled server may preload a signed successor candidate. Its
         # immutable enrollment is validated by zonctl rather than this
         # fresh-stage release-ID check.
         manifest.write_text(json.dumps({"releaseId": "other-build"}))
         result = _bash("set -e\n" + gate, {**env, "EMBEDDED_ETCD_OPERATION": "preload"})
         assert result.returncode == 0, result.stderr
+
+
+def test_approved_staged_release_replacement() -> None:
+    with tempfile.TemporaryDirectory() as raw:
+        root = Path(raw)
+        (root / "metadata").mkdir()
+        (root / "metadata/build-publish.json").write_text(json.dumps({"releaseId": "verified-build"}))
+        config = root / "install.json"
+        command = f'source "{COMMON_SH}"; approved_staged_release_replacement "$CONFIG" "$RUN_DIR"'
+        env = {"CONFIG": str(config), "RUN_DIR": str(root)}
+        for transport, approval, allowed in (
+            ("devhost_scp", "verified-build", True),
+            ("devhost_scp", "other-build", False),
+            ("distributor", "verified-build", False),
+            ("devhost_scp", "", True),
+        ):
+            config.write_text(json.dumps({"install": {"bundle_transport": transport, "resume_staged_release_id": approval}}))
+            result = _bash(command, env)
+            assert (result.returncode == 0) == allowed, result.stderr
+            if allowed:
+                assert result.stdout.strip() == approval
 
 
 def test_install_probe_reads_interrupted_finalization() -> None:
@@ -408,7 +453,7 @@ def test_run_install_patches_image_pull_and_dns() -> None:
     assert "finalized embedded-etcd bootstrap receipt but no installed receipt" in text
     fresh_resume = text.split('elif [[ "${target_bootstrap_phase}" == "server-ready" ]]; then', 1)[1].split('elif [[ "${target_bootstrap_phase}" == "finalized"', 1)[0]
     assert 'EMBEDDED_ETCD_OPERATION="stage"' in fresh_resume
-    assert 'if [[ "${target_finalization_interrupted}" == "true" ]]' in fresh_resume
+    assert 'if [[ "${target_finalization_interrupted}" == "true" && -z "${STAGED_RELEASE_REPLACEMENT_ID}" ]]' in fresh_resume
     assert 'EMBEDDED_ETCD_OPERATION="finalize"' in fresh_resume
     join_text = (SCRIPT_DIR / "join-cluster-nodes-from-devhost.sh").read_text(encoding="utf-8")
     assert 'PORTABLE_RECOVERY_PATH="${RECOVERY_SET_REMOTE}"' in join_text
@@ -723,6 +768,7 @@ def main() -> None:
     test_real_target_patcher_preserves_audience_origins_and_metadata()
     test_architecture_preflight_and_scp_layout()
     test_fresh_stage_requires_original_release_id()
+    test_approved_staged_release_replacement()
     test_install_probe_reads_interrupted_finalization()
     test_resolve_install_image_pull_registry_disabled()
     test_resolve_install_image_pull_registry_from_env()

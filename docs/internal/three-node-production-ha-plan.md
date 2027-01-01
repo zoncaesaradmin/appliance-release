@@ -3310,3 +3310,14 @@ unchanged. The direct clustered discard shortcut continues to require
 explicit coordinated retirement; the standard and HA configurations are
 separate and the HA test selects clustered messaging and distributed blob
 storage explicitly.
+
+An unfinished fresh-stage retry normally requires the original signed release
+ID. For an intentional same-version rebuild after a qualification defect,
+the operator may set `install.resume_staged_release_id` to the exact reviewed
+replacement ID from the collected build/publish receipt, with
+`bundle_transport: devhost_scp`. The helper authorizes only that ID for a
+server-ready or joined stage of the same product version. The signed installer
+still validates the existing enrollment and K3s substrate, and preloads every
+selected image in the rebuilt signed export. Installed-appliance upgrades,
+portable cutovers and another-version replacements remain subject to their
+existing lifecycle gates.

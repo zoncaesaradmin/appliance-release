@@ -134,6 +134,7 @@ CONFIRM="${CONFIRM:-}"
 # by the release runner: the signed bundle selects the topology and zonctl
 # verifies the inventory before mutation. Empty is rejected.
 EMBEDDED_ETCD_OPERATION="${EMBEDDED_ETCD_OPERATION:-}"
+STAGED_RELEASE_REPLACEMENT_ID="${STAGED_RELEASE_REPLACEMENT_ID:-}"
 APPLICATION_ONLY_REFRESH="${APPLICATION_ONLY_REFRESH:-0}"
 CLUSTER_INVENTORY_FILE="${CLUSTER_INVENTORY_FILE:-}"
 SERVER_ENROLLMENT_FILE="${SERVER_ENROLLMENT_FILE:-}"
@@ -800,18 +801,35 @@ echo "[3/5] Bundle extracted to ${BUNDLE_DIR}."
 
 chmod +x "${ZONCTL}"
 
-# A fresh retry with a durable bootstrap receipt must use the same release,
-# even when the distributor's version alias now points to another signed build.
-# zonctl verifies the selected manifest and its signature before staging.
+# A fresh retry normally reuses the original release ID. Only an explicit
+# approval of an exact, verified replacement can authorize a rebuilt bundle
+# for the same unfinished product version. zonctl still verifies signatures,
+# inventory, enrolled membership and the pinned K3s substrate.
 if [[ "${EMBEDDED_ETCD_OPERATION}" != "preload" && ! -f "${STATE_DIR}/installed-state.json" && -f "${STATE_DIR}/cluster-bootstrap-state.json" ]]; then
-  python3 - "${STATE_DIR}/cluster-bootstrap-state.json" "${BUNDLE_DIR}/release-manifest.json" <<'PY'
+  python3 - "${STATE_DIR}/cluster-bootstrap-state.json" "${BUNDLE_DIR}/release-manifest.json" "${EMBEDDED_ETCD_OPERATION}" "${STAGED_RELEASE_REPLACEMENT_ID:-}" <<'PY'
 import json
 from pathlib import Path
 import sys
 
-state, manifest = (json.loads(Path(path).read_bytes()) for path in sys.argv[1:])
-if not state.get("releaseId") or state["releaseId"] != manifest.get("releaseId"):
+state_path, manifest_path, operation, approved = sys.argv[1:]
+state, manifest = (json.loads(Path(path).read_bytes()) for path in (state_path, manifest_path))
+source_id, candidate_id = state.get("releaseId"), manifest.get("releaseId")
+state_dir = Path(state_path).parent
+pending = any((state_dir / name).exists() for name in ("ha-backup.json", "ha-restore.json", "ha-migration.json", "portable-cutover.json"))
+same_release = bool(source_id and source_id == candidate_id)
+replacement = (
+    bool(source_id and candidate_id and approved == candidate_id)
+    and operation == "stage"
+    and state.get("topology") == "embedded-etcd-v1"
+    and state.get("phase") in ("server-ready", "joined")
+    and bool(state.get("bundleVersion"))
+    and state["bundleVersion"] == manifest.get("bundleVersion")
+    and not pending
+)
+if not (same_release or replacement):
     raise SystemExit("install-release: fresh staged release differs from the selected bundle; resume the original signed release")
+if replacement and not same_release:
+    print("install-release: approved same-version staged release replacement")
 PY
 fi
 

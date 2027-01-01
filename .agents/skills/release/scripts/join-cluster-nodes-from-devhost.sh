@@ -253,6 +253,7 @@ if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then
   PORTABLE_RECOVERY_PATH="${RECOVERY_SET_REMOTE}"
   PORTABLE_RECOVERY_KEY_FILE="${RECOVERY_KEY_REMOTE}"
 fi
+STAGED_RELEASE_REPLACEMENT_ID="$(approved_staged_release_replacement "${INSTALL_CONFIG}" "${RUN_DIR}")" || fail "invalid staged release replacement approval"
 log "embedded-etcd stage/finalize kind=${TARGET_CLUSTER_KIND} bootstrap=${TARGET_BOOTSTRAP_HOST}"
 log "bundle-transport=${BUNDLE_TRANSPORT}"
 emit_embedded_etcd_stage_plan | tee -a "${embedded_etcd_log}"
@@ -331,7 +332,7 @@ run_embedded_etcd_flow() {
     rm -f "${enrollment_local}"
     scp -q "${inventory_local}" "${alias}:${inventory_remote}" </dev/null
     scp -q "${LOCAL_HELPER}" "${alias}:${SCRIPT_PATH}" </dev/null
-	node_helper_env="$(append_env_assignments "${helper_env}" NODE_NAME "${node_name}" EMBEDDED_ETCD_OPERATION stage CLUSTER_INVENTORY_FILE "${inventory_remote}" SERVER_ENROLLMENT_FILE "${enrollment_remote}" CLUSTER_SIGNER_FINGERPRINT "${fingerprint}")"
+	node_helper_env="$(append_env_assignments "${helper_env}" NODE_NAME "${node_name}" EMBEDDED_ETCD_OPERATION stage STAGED_RELEASE_REPLACEMENT_ID "${STAGED_RELEASE_REPLACEMENT_ID}" CLUSTER_INVENTORY_FILE "${inventory_remote}" SERVER_ENROLLMENT_FILE "${enrollment_remote}" CLUSTER_SIGNER_FINGERPRINT "${fingerprint}")"
     enrollment_file_q="$(shell_quote "${enrollment_remote}")"
     # Always remove the remote token envelope, including a failed stage. The
     # stage receipt/K3s token-file are the only durable, protected state; a

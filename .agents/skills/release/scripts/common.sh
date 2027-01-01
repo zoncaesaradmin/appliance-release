@@ -356,6 +356,28 @@ deployment_config_json() {
   python3 "${CONFIG_QUERY}" --optional-json "$1" install.deployment
 }
 
+# Bind an explicit fresh-stage replacement approval to the collected
+# signed export receipt. Public distributor aliases cannot authorize this.
+approved_staged_release_replacement() {
+  local config="$1" run_dir="$2" requested
+  requested="$(config_get_optional "${config}" install.resume_staged_release_id || true)"
+  if [[ -z "${requested}" ]]; then
+    return 0
+  fi
+  [[ "$(resolve_install_bundle_transport "${config}")" == devhost_scp ]] ||
+    fail "staged release replacement requires the exact devhost_scp signed export"
+  python3 - "${run_dir}/metadata/build-publish.json" "${requested}" <<'PYAPPROVAL'
+import json
+import sys
+from pathlib import Path
+receipt = json.loads(Path(sys.argv[1]).read_text())
+requested = sys.argv[2]
+if not receipt.get("releaseId") or receipt["releaseId"] != requested:
+    raise SystemExit("staged replacement approval does not match verified build receipt")
+print(requested)
+PYAPPROVAL
+}
+
 # Omitted deployment configuration retains the installed policy on every
 # enrolled server. An explicit object always remains the operator's request.
 deployment_config_for_receipt() {
