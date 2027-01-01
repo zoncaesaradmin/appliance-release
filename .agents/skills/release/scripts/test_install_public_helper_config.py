@@ -389,61 +389,32 @@ def test_run_install_patches_image_pull_and_dns() -> None:
     assert "--clean-reinstall-discard-data" in text
     assert "--force-data-loss" in text
     assert "--force-geo-data-loss" not in text
-    assert "backup --output json" in text
-    assert "--recovery-data-only" in text
-    assert "prepare_recovery_zonctl" in text
-    assert "stage_bundle_for_target" in text
-    assert "recovery-zonctl" in text
-    assert "help_output=" in text
-    assert "backup --help 2>&1 || true" in text
-    assert "signed bundle zonctl does not provide the clean-reinstall recovery capability" in text
-    assert "target zonctl is too old for --clean-reinstall-preserve-data" in text
-    assert "complete pending recovery set from a prior failed clean reinstall" in text
-    assert "target-clean-reinstall-recovery-discovery.log" in text
-    assert '"mode": "resume-pending-recovery-set"' in text
-    assert "clean-reinstall-recovery.json" in text
-    assert '"bootstrapPhase"' in text
-    assert 'PENDING_RECOVERY_RESUMED="true"' in text
-    assert 'TARGET_ZONCTL_PRESENT="false"' in text
-    assert '"zonctlPresent"' in text
-    assert "target is already clean; proceeding with fresh install" in text
-    assert 'if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then' in text
-    assert 'EMBEDDED_ETCD_OPERATION="finalize"' in text
-    assert 'EMBEDDED_ETCD_OPERATION="stage"' in text
-    assert "could not inspect pending clean-reinstall recovery sets" in text
-    assert "could not read the target lifecycle receipts" in text
-    assert "factory-reset removes the bootstrap receipt and K3s" in text
-    clean_branch = text.split('if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then', 1)[1].split('elif [[ "${target_bootstrap_phase}" == "server-ready" ]]', 1)[0]
-    assert 'EMBEDDED_ETCD_OPERATION="stage"' in clean_branch
-    assert 'EMBEDDED_ETCD_OPERATION="finalize"' not in clean_branch
+    cutover = (SCRIPT_DIR / "clean-reinstall.sh").read_text(encoding="utf-8")
+    assert "--portable-recovery --keep-writers-fenced" in cutover
+    assert "--recovery-data-only" not in cutover
+    assert "--confirm portable-recovery-reset" in cutover
+    assert "--configuration-archive-key-file" in cutover
+    assert "--force-data-loss" not in cutover
+    assert "run_clean_reinstall_recovery" in text
+    assert 'BUNDLE_TRANSPORT=devhost_scp' in text
+    assert 'PORTABLE_RECOVERY_PATH="${RECOVERY_SET_REMOTE}"' in text
+    assert 'PORTABLE_RECOVERY_KEY_FILE="${RECOVERY_KEY_REMOTE}"' in text
     assert 'BOOTSTRAP_MODE="restore-recovery-set"' in text
-    assert 'set_assign(text, \\\"RECOVERY_SET_PATH\\\"' in text
-    fresh_resume = text.split('elif [[ "${target_bootstrap_phase}" == "server-ready" ]]', 1)[1].split('elif [[ "${target_bootstrap_phase}" == "finalized"', 1)[0]
+    assert "target has a pending portable clean reinstall" in text
+    assert "could not read the target lifecycle receipts" in text
+    assert "target is already clean; proceeding with fresh install" in text
+    assert "target-clean-reinstall-discard-reset-${node_name}.log" in text
+    assert "appliance data discarded after explicit clean-reinstall-discard-data request" in text
+    assert "finalized embedded-etcd bootstrap receipt but no installed receipt" in text
+    fresh_resume = text.split('elif [[ "${target_bootstrap_phase}" == "server-ready" ]]; then', 1)[1].split('elif [[ "${target_bootstrap_phase}" == "finalized"', 1)[0]
     assert 'EMBEDDED_ETCD_OPERATION="stage"' in fresh_resume
     assert 'if [[ "${target_finalization_interrupted}" == "true" ]]' in fresh_resume
     assert 'EMBEDDED_ETCD_OPERATION="finalize"' in fresh_resume
-    assert 'discover_pending_clean_recovery' in fresh_resume
-    assert 'verified pending recovery set; retry with --clean-reinstall-preserve-data' in fresh_resume
-    assert 'resuming the staged release' in fresh_resume
-    assert "finalized embedded-etcd bootstrap receipt but no installed receipt" in text
-    assert '\\\"finalize\\\" ]]' in text
-    assert "factory-reset --output json" in text
-    assert "target-clean-reinstall-discard-reset-${node_name}.log" in text
-    assert "appliance data discarded after explicit clean-reinstall-discard-data request" in text
-    discard_branch = text.split('if bool_true "${CLEAN_REINSTALL_DISCARD_DATA}"; then', 1)[1].split('elif bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"', 1)[0]
-    assert 'EMBEDDED_ETCD_OPERATION="stage"' in discard_branch
-    assert 'APPLICATION_ONLY_REFRESH="0"' in discard_branch
-    assert "verified recovery set" in text
-    assert "RECOVERY_SET_TRANSFER_REMOTE" in text
-    assert "recovery-transfer-cleanup" in text
-    assert "target-clean-reinstall-recovery-finalize.log" in text
     join_text = (SCRIPT_DIR / "join-cluster-nodes-from-devhost.sh").read_text(encoding="utf-8")
-    assert "using pending clean-reinstall recovery set" in join_text
-    assert "clean-reinstall-recovery.json" in join_text
-    assert 'resume-pending-recovery-set' in join_text
-    assert 'releaseVersion' in join_text
-    assert "target-clean-reinstall-recovery-cleanup-${node_name}.log" in join_text
-    assert "mv --" in text
+    assert 'PORTABLE_RECOVERY_PATH="${RECOVERY_SET_REMOTE}"' in join_text
+    assert 'PORTABLE_RECOVERY_KEY_FILE="${RECOVERY_KEY_REMOTE}"' in join_text
+    assert "clean_reinstall_finish" in join_text
+    assert 'CONFIGURATION_ARCHIVE_KEY_FILE "${PORTABLE_RECOVERY_KEY_FILE}"' in join_text
     assert "RECOVERY_CONFIGURATION_ENDPOINT" not in text
     assert "RECOVERY_CONFIGURATION_TOKEN_FILE" not in text
     assert "RECOVERY_CONFIGURATION_ARCHIVE_KEY_FILE" not in text

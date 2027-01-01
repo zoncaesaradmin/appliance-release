@@ -41,8 +41,9 @@ install:
   # fail closed and require a separately qualified migration.
   #
   # The clean-reinstall-preserve-data option requires no extra install
-  # settings. It creates a verified PostgreSQL/blob recovery set internally
-  # before the destructive reset and restores it during finalization.
+  # settings. It aligns the source with the signed release, fences writers,
+  # captures and independently verifies an encrypted portable recovery set,
+  # then restores the same signed release after reset preflight on all nodes.
   # Fresh disaster recovery only: copy the encrypted recovery set and its
   # separately stored 32-byte key to protected absolute paths on the bootstrap
   # target. Select the original signed release and the desired node inventory.

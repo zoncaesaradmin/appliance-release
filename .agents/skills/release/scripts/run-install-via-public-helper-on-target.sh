@@ -18,9 +18,8 @@
 # The target receipt selects fresh stage/resume or the coordinated upgrade
 # path. The sole reset exception is the explicit
 # --clean-reinstall-preserve-data workflow, which creates and verifies a
-# recovery set before resetting the embedded-etcd hosts. If finalization
-# fails after that reset, a later run reuses the newest complete pending set
-# instead of requiring an installed receipt that the reset intentionally removed.
+# portable recovery set before resetting the embedded-etcd hosts. If finalization
+# fails, the durable cutover journal resumes the same signed export and set.
 # --clean-reinstall-discard-data uses the same coordinated reset sequence but
 # intentionally supplies the data-loss confirmations and does not create a
 # recovery set.
@@ -175,6 +174,9 @@ fi
 readonly PATH_PREFIX="appliance"
 BUNDLE_MODE="$(resolve_bundle_store_mode "${BUILD_PUBLISH_CONFIG}")"
 BUNDLE_TRANSPORT="$(resolve_install_bundle_transport "${INSTALL_CONFIG}")"
+# The appliance may itself host the distributor being reset. Retain and relay
+# the exact signed export from the devhost throughout a portable cutover.
+if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}" || bool_true "${RELEASE_CLEAN_REINSTALL_RELAY:-false}"; then BUNDLE_TRANSPORT=devhost_scp; fi
 APPLIANCE_NAME="$(config_get "${INSTALL_CONFIG}" "install.appliance_name")"
 APPLIANCE_PROFILE="$(config_get_optional "${INSTALL_CONFIG}" "install.appliance_profile" || true)"
 if [[ -z "${APPLIANCE_PROFILE}" ]]; then
@@ -380,14 +382,6 @@ EMBEDDED_ETCD_OPERATION="stage"
 CLUSTER_INVENTORY_LOCAL="${RUN_DIR}/metadata/embedded-etcd-inventory.json"
 CLUSTER_INVENTORY_REMOTE="/tmp/appliance-embedded-etcd-inventory-${RELEASE_VERSION}.json"
 write_embedded_etcd_inventory "${CLUSTER_INVENTORY_LOCAL}"
-RECOVERY_RUN_ID="$(basename "${RUN_DIR}" | tr -cd 'A-Za-z0-9._-')"
-[[ -n "${RECOVERY_RUN_ID}" ]] || fail "could not derive a safe recovery run identifier"
-RECOVERY_SET_LOCAL="${RUN_DIR}/recovery-set"
-RECOVERY_SET_REMOTE="/var/lib/zon/recovery/clean-reinstall-${RELEASE_VERSION}-${RECOVERY_RUN_ID}"
-RECOVERY_SET_TRANSFER_REMOTE="/tmp/zon-recovery-set-${RELEASE_VERSION}-${RECOVERY_RUN_ID}"
-RECOVERY_SET_PARENT_REMOTE="$(dirname "${RECOVERY_SET_REMOTE}")"
-CLEAN_REINSTALL_RECOVERY_METADATA="${RUN_DIR}/metadata/clean-reinstall-recovery.json"
-PENDING_RECOVERY_RESUMED="false"
 
 log "target-host=${TARGET_HOST} cluster-kind=${TARGET_CLUSTER_KIND} advertised-node=${BOOTSTRAP_NODE_NAME}"
 log "bundle-transport=${BUNDLE_TRANSPORT}"
@@ -420,7 +414,6 @@ target_sudo_password="$(resolve_secret "APPLIANCE_TARGET_SUDO_PASSWORD" "Target 
 quoted_sudo_password="$(shell_quote "${target_sudo_password}")"
 
 bundle_staged="0"
-recovery_zonctl_path="/usr/local/bin/zonctl"
 
 stage_bundle_for_target() {
   [[ "${BUNDLE_TRANSPORT}" == "devhost_scp" ]] || return 0
@@ -432,217 +425,6 @@ stage_bundle_for_target() {
   fi
   bundle_staged="1"
   trap 'if [[ "${bundle_staged:-0}" == 1 ]]; then cleanup_target_bundle_export "${TARGET_HOST}" "${REMOTE_BUNDLE_ROOT}" "${target_sudo_password}" >/dev/null 2>&1 || true; fi' EXIT
-}
-
-prepare_recovery_zonctl() {
-  [[ "${BUNDLE_TRANSPORT}" == "devhost_scp" ]] || return 0
-  stage_bundle_for_target
-
-  local foundation_archive_local=""
-  local foundation_archive_count=""
-  local foundation_archive_name=""
-  local foundation_dirname=""
-  local remote_archive=""
-  local remote_tool_dir=""
-  local remote_tool=""
-  local prepare_cmd=""
-
-  foundation_archive_count="$(find "${BUNDLE_EXPORT_DIR}" -maxdepth 1 -type f -name '*-foundation-*.tar.gz' -print | wc -l | tr -d '[:space:]')"
-  [[ "${foundation_archive_count}" == "1" ]] || fail "devhost_scp requires exactly one foundation pack archive for recovery compatibility"
-  foundation_archive_local="$(find "${BUNDLE_EXPORT_DIR}" -maxdepth 1 -type f -name '*-foundation-*.tar.gz' -print | LC_ALL=C sort | sed -n '1p')"
-  foundation_archive_name="${foundation_archive_local##*/}"
-  foundation_dirname="appliance-${RELEASE_VERSION}-foundation"
-  remote_archive="${REMOTE_BUNDLE_ROOT}/appliance/${RELEASE_VERSION}/${RELEASE_ARCH}/${foundation_archive_name}"
-  remote_tool_dir="${REMOTE_BUNDLE_ROOT}/recovery-zonctl"
-  remote_tool="${remote_tool_dir}/zonctl"
-  prepare_cmd="set -euo pipefail
-test -f $(shell_quote "${remote_archive}")
-mkdir -p $(shell_quote "${remote_tool_dir}")
-tar -C $(shell_quote "${remote_tool_dir}") -xzf $(shell_quote "${remote_archive}") --strip-components=1 $(shell_quote "${foundation_dirname}/zonctl") $(shell_quote "${foundation_dirname}/bin/zonctl-real")
-chmod 0755 $(shell_quote "${remote_tool}") $(shell_quote "${remote_tool_dir}/bin/zonctl-real")
-test -x $(shell_quote "${remote_tool}")
-help_output=\"\$($(shell_quote "${remote_tool}") backup --help 2>&1 || true)\"
-printf '%s\\n' \"\$help_output\" | grep -F -- 'recovery-data-only' >/dev/null"
-  if ! run_ssh_captured "${TARGET_BOOTSTRAP_HOST}" "${RUN_DIR}/logs/target-clean-reinstall-zonctl-stage.log" "${prepare_cmd}"; then
-    fail "signed bundle zonctl does not provide the clean-reinstall recovery capability"
-  fi
-  recovery_zonctl_path="${remote_tool}"
-}
-
-discover_pending_clean_recovery() {
-  # Directory names are only a candidate index. The manifest, every declared
-  # checksum, and the copied installed receipt must all agree before a retry
-  # can reuse a recovery set.
-  local pending_recovery_log="${RUN_DIR}/logs/target-clean-reinstall-recovery-discovery.log"
-  local recovery_discovery_python=""
-  local release_version_q=""
-  local pending_recovery_cmd=""
-  local pending_recovery_path=""
-  recovery_discovery_python='import hashlib,json,pathlib,sys
-v=sys.argv[1]
-root=pathlib.Path("/var/lib/zon/recovery")
-state_root=pathlib.Path("/var/lib/zon/state")
-try:
-    current=json.loads((state_root/"installed-state.json").read_text(encoding="utf-8")) if (state_root/"installed-state.json").is_file() else {}
-    bootstrap=json.loads((state_root/"cluster-bootstrap-state.json").read_text(encoding="utf-8")) if (state_root/"cluster-bootstrap-state.json").is_file() else {}
-except (OSError,TypeError,ValueError):
-    current,bootstrap={},{}
-if current.get("installedVersion")==v and bootstrap.get("phase")=="finalized":
-    print("{}")
-    raise SystemExit(0)
-def digest(path):
-    h=hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda:f.read(1024*1024),b""):
-            h.update(chunk)
-    return h.hexdigest()
-def valid(path):
-    try:
-        manifest=json.loads((path/"manifest.json").read_text(encoding="utf-8"))
-        if manifest.get("format")!="zon.recovery-set/v1" or manifest.get("platformVersion")!=v:
-            return False
-        entries=[manifest["database"]]+manifest.get("artifacts",[])
-        if manifest.get("configurationArchive"):
-            entries.append({"path":manifest["configurationArchive"],"sha256":manifest.get("configurationSha256","")})
-        for entry in entries:
-            relative=pathlib.PurePosixPath(str(entry.get("path", "")))
-            if not entry.get("path") or relative.is_absolute() or ".." in relative.parts:
-                return False
-            artifact=path.joinpath(*relative.parts)
-            if artifact.is_symlink() or not artifact.is_file() or digest(artifact)!=entry.get("sha256"):
-                return False
-        receipt=json.loads((path/"installed-state.json").read_text(encoding="utf-8"))
-        return receipt.get("installedVersion")==v
-    except (OSError,KeyError,TypeError,ValueError):
-        return False
-candidates=[path for path in root.glob("clean-reinstall-"+v+"-*") if path.is_dir() and valid(path)]
-if candidates:
-    candidate=max(candidates,key=lambda path:path.name)
-    receipt=json.loads((candidate/"installed-state.json").read_text(encoding="utf-8"))
-    print(json.dumps({"path":str(candidate),"installedDeployment":receipt.get("deployment")}))
-else:
-    print("{}")'
-  release_version_q="$(shell_quote "${RELEASE_VERSION}")"
-  pending_recovery_cmd="set -euo pipefail
-printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' python3 -c $(shell_quote "${recovery_discovery_python}") ${release_version_q}"
-  if ! run_ssh_captured "${TARGET_BOOTSTRAP_HOST}" "${pending_recovery_log}" "${pending_recovery_cmd}"; then
-    fail "could not inspect pending clean-reinstall recovery sets; no lifecycle operation selected"
-  fi
-  pending_recovery_path="$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("path",""))' < "${pending_recovery_log}")"
-  if [[ "${pending_recovery_path}" == "/var/lib/zon/recovery/clean-reinstall-${RELEASE_VERSION}-"* ]]; then
-    RECOVERY_SET_REMOTE="${pending_recovery_path}"
-    DEPLOYMENT_CONFIG_JSON="$(deployment_config_for_receipt "${DEPLOYMENT_CONFIG_JSON}" "${pending_recovery_log}")" || fail "invalid pending recovery deployment receipt"
-    PENDING_RECOVERY_RESUMED="true"
-    python3 - "${CLEAN_REINSTALL_RECOVERY_METADATA}" "${RELEASE_VERSION}" "${RECOVERY_SET_REMOTE}" <<'PY'
-import json
-import sys
-from pathlib import Path
-
-out_path, release_version, recovery_path = sys.argv[1:]
-Path(out_path).parent.mkdir(parents=True, exist_ok=True)
-Path(out_path).write_text(
-    json.dumps(
-        {
-            "mode": "resume-pending-recovery-set",
-            "releaseVersion": release_version,
-            "remotePath": recovery_path,
-        },
-        indent=2,
-        sort_keys=True,
-    )
-    + "\n",
-    encoding="utf-8",
-)
-PY
-    log "resuming pending clean-reinstall recovery set at ${RECOVERY_SET_REMOTE}; no second backup or reset will be attempted"
-    return 0
-  fi
-  return 1
-}
-
-run_clean_reinstall_recovery() {
-  # Prefer a complete protected recovery set whenever one exists. This makes
-  # retries deterministic even if the prior run removed installed-state before
-  # failing during coordinated finalization.
-  if bool_true "${PENDING_RECOVERY_RESUMED}"; then
-    return 0
-  fi
-  if discover_pending_clean_recovery; then
-    return 0
-  fi
-  # A previous retry may have recorded a recovery path that was consumed or
-  # removed during reset/finalization. Discovery is authoritative; never let
-  # stale metadata override the fresh recovery set created below.
-  rm -f -- "${CLEAN_REINSTALL_RECOVERY_METADATA}"
-  [[ -n "${TARGET_INSTALLED_VERSION}" ]] || fail "--clean-reinstall-preserve-data requires an existing installed embedded-etcd receipt or a complete pending recovery set from a prior failed clean reinstall"
-  [[ "${TARGET_INSTALLED_VERSION}" == "${RELEASE_VERSION}" ]] || fail "--clean-reinstall-preserve-data requires the incoming bundle version (${RELEASE_VERSION}) to match the installed version (${TARGET_INSTALLED_VERSION}); use a normal coordinated upgrade for a version change"
-  [[ ! -e "${RECOVERY_SET_LOCAL}" ]] || fail "recovery-set destination already exists: ${RECOVERY_SET_LOCAL}"
-  mkdir -p "${RECOVERY_SET_LOCAL}"
-  chmod 0700 "${RECOVERY_SET_LOCAL}"
-  log "creating and verifying a PostgreSQL/blob recovery set before reset"
-  if [[ "${BUNDLE_TRANSPORT}" == "devhost_scp" ]]; then
-    # The target may still have a zonctl from a release predating
-    # --recovery-data-only. Use the already validated, signed foundation pack
-    # that this run will install, without replacing the target's command yet.
-    prepare_recovery_zonctl
-  else
-    recovery_capability_cmd="set -euo pipefail
-help_output=\"\$(printf '%s\\\\n' ${quoted_sudo_password} | sudo -S -p '' /usr/local/bin/zonctl backup --help 2>&1 || true)\"
-printf '%s\\n' \"\$help_output\" | grep -F -- 'recovery-data-only' >/dev/null"
-    if ! run_ssh_captured "${TARGET_BOOTSTRAP_HOST}" "${RUN_DIR}/logs/target-clean-reinstall-zonctl-capability.log" "${recovery_capability_cmd}"; then
-      fail "target zonctl is too old for --clean-reinstall-preserve-data; run a normal signed upgrade first"
-    fi
-  fi
-  scp -q "${CLUSTER_INVENTORY_LOCAL}" "${TARGET_BOOTSTRAP_HOST}:${CLUSTER_INVENTORY_REMOTE}"
-  recovery_backup_cmd="set -euo pipefail
-if printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' test -e $(shell_quote "${RECOVERY_SET_TRANSFER_REMOTE}"); then echo 'clean reinstall recovery transfer destination already exists' >&2; exit 2; fi
-printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' $(shell_quote "${recovery_zonctl_path}") backup --output json --node-name $(shell_quote "${BOOTSTRAP_NODE_NAME}") --cluster-inventory $(shell_quote "${CLUSTER_INVENTORY_REMOTE}") --recovery-set $(shell_quote "${RECOVERY_SET_TRANSFER_REMOTE}") --recovery-data-only
-printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' chown -R \"\$(id -un):\$(id -gn)\" $(shell_quote "${RECOVERY_SET_TRANSFER_REMOTE}")
-printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' chmod -R u=rwX,go= $(shell_quote "${RECOVERY_SET_TRANSFER_REMOTE}")"
-  if ! run_ssh_captured "${TARGET_BOOTSTRAP_HOST}" "${RUN_DIR}/logs/target-clean-reinstall-recovery.log" "${recovery_backup_cmd}"; then
-    run_ssh_captured "${TARGET_BOOTSTRAP_HOST}" "${RUN_DIR}/logs/target-clean-reinstall-recovery-transfer-cleanup.log" "printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' rm -rf -- $(shell_quote "${RECOVERY_SET_TRANSFER_REMOTE}")" >/dev/null 2>&1 || true
-    fail "could not create the verified target recovery set; no reset was attempted"
-  fi
-  if ! scp -q -r "${TARGET_BOOTSTRAP_HOST}:${RECOVERY_SET_TRANSFER_REMOTE}/." "${RECOVERY_SET_LOCAL}/"; then
-    run_ssh_captured "${TARGET_BOOTSTRAP_HOST}" "${RUN_DIR}/logs/target-clean-reinstall-recovery-transfer-cleanup.log" "printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' rm -rf -- $(shell_quote "${RECOVERY_SET_TRANSFER_REMOTE}")" >/dev/null 2>&1 || true
-    fail "could not copy the verified target recovery set; no reset was attempted"
-  fi
-  if [[ ! -f "${RECOVERY_SET_LOCAL}/manifest.json" ]]; then
-    run_ssh_captured "${TARGET_BOOTSTRAP_HOST}" "${RUN_DIR}/logs/target-clean-reinstall-recovery-transfer-cleanup.log" "printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' rm -rf -- $(shell_quote "${RECOVERY_SET_TRANSFER_REMOTE}")" >/dev/null 2>&1 || true
-    fail "target recovery set copy is missing manifest.json; no reset was attempted"
-  fi
-  recovery_finalize_cmd="set -euo pipefail
-printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' install -d -m 0700 -o root -g root $(shell_quote "${RECOVERY_SET_PARENT_REMOTE}")
-if printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' test -e $(shell_quote "${RECOVERY_SET_REMOTE}"); then echo 'clean reinstall recovery destination already exists' >&2; exit 2; fi
-printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' mv -- $(shell_quote "${RECOVERY_SET_TRANSFER_REMOTE}") $(shell_quote "${RECOVERY_SET_REMOTE}")
-printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' chown -R root:root $(shell_quote "${RECOVERY_SET_REMOTE}")
-printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' chmod -R u=rwX,go= $(shell_quote "${RECOVERY_SET_REMOTE}")"
-  if ! run_ssh_captured "${TARGET_BOOTSTRAP_HOST}" "${RUN_DIR}/logs/target-clean-reinstall-recovery-finalize.log" "${recovery_finalize_cmd}"; then
-    fail "could not protect the verified target recovery set; no reset was attempted"
-  fi
-  snapshot_newline_list "${TARGET_PEER_SERVER_ALIASES:-}" recovery_peers
-  for alias in "${recovery_peers[@]:-}" "${TARGET_BOOTSTRAP_HOST}"; do
-    [[ -n "${alias}" ]] || continue
-    node_name="$(target_node_name_for_alias "${alias}")"
-    if [[ "${alias}" != "${TARGET_BOOTSTRAP_HOST}" ]]; then
-      stage_remote="/tmp/zon-recovery-set-${RELEASE_VERSION}-${RECOVERY_RUN_ID}"
-      copy_prepare_cmd="set -euo pipefail; test ! -e $(shell_quote "${RECOVERY_SET_REMOTE}"); mkdir -p $(shell_quote "${stage_remote}")"
-      if ! run_ssh_captured "${alias}" "${RUN_DIR}/logs/target-clean-reinstall-copy-${node_name}.log" "${copy_prepare_cmd}"; then
-        fail "could not prepare recovery-set staging on ${alias}"
-      fi
-      scp -q -r "${RECOVERY_SET_LOCAL}/." "${alias}:${stage_remote}/"
-      copy_finalize_cmd="set -euo pipefail; printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' install -d -m 0700 -o root -g root $(shell_quote "$(dirname "${RECOVERY_SET_REMOTE}")"); printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' mv -- $(shell_quote "${stage_remote}") $(shell_quote "${RECOVERY_SET_REMOTE}"); printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' chown -R \"\$(id -un):\$(id -gn)\" $(shell_quote "${RECOVERY_SET_REMOTE}"); printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' chmod -R u=rwX,go= $(shell_quote "${RECOVERY_SET_REMOTE}")"
-      if ! run_ssh_captured "${alias}" "${RUN_DIR}/logs/target-clean-reinstall-copy-finalize-${node_name}.log" "${copy_finalize_cmd}"; then
-        fail "could not install recovery set on ${alias}"
-      fi
-    fi
-    log "resetting ${alias} after verified recovery set creation"
-    reset_cmd="set -euo pipefail; printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' /usr/local/bin/zonctl factory-reset --output json --confirm clean-reinstall-preserve-data --acknowledge-data-loss --recovery-set $(shell_quote "${RECOVERY_SET_REMOTE}")"
-    if ! run_ssh_captured "${alias}" "${RUN_DIR}/logs/target-clean-reinstall-reset-${node_name}.log" "${reset_cmd}"; then
-      fail "clean reinstall reset failed on ${alias}; the verified recovery set remains available at ${RECOVERY_SET_REMOTE}"
-    fi
-  done
-  log "verified recovery set captured at ${RECOVERY_SET_LOCAL}; continuing with clean embedded-etcd lifecycle"
 }
 
 # Read only the durable receipt to select the lifecycle path. The signed
@@ -733,7 +515,10 @@ PYCONFIG
   fi
   target_recovery_pending="$(python3 -c 'import json,sys; print("true" if json.load(sys.stdin).get("recoveryPending") else "false")' < "${target_upgrade_probe_log}")"
   target_migration_pending="$(python3 -c 'import json,sys; print("true" if json.load(sys.stdin).get("haMigrationPending") else "false")' < "${target_upgrade_probe_log}")"
-  [[ "${target_recovery_pending}" != "true" ]] || fail "target has a pending recovery operation; resume it with zonctl before running a release"
+  if ! bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then
+    [[ "${target_recovery_pending}" != "true" ]] || fail "target has a pending recovery operation; resume it with zonctl before running a release"
+    python3 -c 'import json,sys; sys.exit(1 if json.load(sys.stdin).get("cleanReinstallPending") else 0)' < "${target_upgrade_probe_log}" || fail "target has a pending portable clean reinstall; retry with --clean-reinstall-preserve-data"
+  fi
   if [[ "${target_migration_pending}" == "true" ]] && { bool_true "${CLEAN_REINSTALL_DISCARD_DATA}" || bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; }; then
     fail "target has a pending infrastructure migration; resume the coordinated upgrade before clean reinstall"
   fi
@@ -741,7 +526,7 @@ PYCONFIG
   TARGET_INSTALLED_VERSION="${target_installed_version}"
   TARGET_INSTALLED_RELEASE_ID="${target_installed_release_id}"
   TARGET_ZONCTL_PRESENT="${target_zonctl_present}"
-  if bool_true "${CLEAN_REINSTALL_DISCARD_DATA}" || bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then
+  if bool_true "${CLEAN_REINSTALL_DISCARD_DATA}"; then
     [[ "${target_clustered_storage}" != "true" ]] || fail "clustered infrastructure requires coordinated recovery or volume retirement before clean reinstall"
   fi
   if bool_true "${CLEAN_REINSTALL_DISCARD_DATA}"; then
@@ -749,23 +534,23 @@ PYCONFIG
     EMBEDDED_ETCD_OPERATION="stage"
     APPLICATION_ONLY_REFRESH="0"
   elif bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then
-    if discover_pending_clean_recovery; then
-      PENDING_RECOVERY_RESUMED="true"
+    source "${SCRIPT_DIR}/clean-reinstall.sh"
+    clean_reinstall_paths
+    if [[ -f "${CLEAN_REINSTALL_RECOVERY_METADATA}" ]]; then
+      DEPLOYMENT_CONFIG_JSON="$(deployment_config_for_receipt "${DEPLOYMENT_CONFIG_JSON}" "${CLEAN_REINSTALL_RECOVERY_METADATA}")" || fail "invalid portable recovery deployment receipt"
     fi
-    requested_clustered_storage="$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]) if sys.argv[1] else {}; print("true" if d.get("messaging") or d.get("blob_storage") else "false")' "${DEPLOYMENT_CONFIG_JSON}")"
-    [[ "${requested_clustered_storage}" != "true" ]] || fail "enable clustered infrastructure through the normal retained-data upgrade, rather than clean reinstall"
     run_clean_reinstall_recovery
-    # factory-reset removes the bootstrap receipt and K3s. Recreate the
-    # substrate first; the coordinator finalizes it afterwards and restores
-    # the pending recovery set during that finalization.
+    PORTABLE_RECOVERY_PATH="${RECOVERY_SET_REMOTE}"
+    PORTABLE_RECOVERY_KEY_FILE="${RECOVERY_KEY_REMOTE}"
     EMBEDDED_ETCD_OPERATION="stage"
     APPLICATION_ONLY_REFRESH="0"
+    # A retry may already have staged or finalized the replacement cluster.
+    if [[ "${target_bootstrap_phase}" == "server-ready" && ( "${target_finalization_interrupted}" == "true" || -n "${target_installed_version}" ) ]] || [[ "$(clean_reinstall_phase)" == completed ]] || python3 -c 'import json,sys; sys.exit(0 if (json.load(sys.stdin).get("portableRecoveryCompleted") or {}).get("setId")==sys.argv[1] else 1)' "$(clean_reinstall_verify_copy)" < "${target_upgrade_probe_log}"; then
+      EMBEDDED_ETCD_OPERATION="finalize"
+    fi
   elif [[ "${target_bootstrap_phase}" == "server-ready" ]]; then
     APPLICATION_ONLY_REFRESH="0"
     if [[ -z "${target_installed_version}" ]]; then
-      if discover_pending_clean_recovery; then
-        fail "target has a verified pending recovery set; retry with --clean-reinstall-preserve-data"
-      fi
       if [[ "${target_finalization_interrupted}" == "true" ]]; then
         # Finalization already passed the peer gate. zonctl can resume its own
         # journaled operation under the installer lock.
@@ -886,11 +671,6 @@ BOOTSTRAP_MODE="fresh"
 RECOVERY_SET_PATH=""
 RECOVERY_KEY_PATH=""
 RECOVERY_CONFIRM=""
-if bool_true "${PENDING_RECOVERY_RESUMED}"; then
-  BOOTSTRAP_MODE="restore-recovery-set"
-  RECOVERY_SET_PATH="${RECOVERY_SET_REMOTE}"
-  RECOVERY_CONFIRM="restore-recovery-set"
-fi
 if [[ -n "${PORTABLE_RECOVERY_PATH}" && "${EMBEDDED_ETCD_OPERATION}" == "finalize" ]]; then
   BOOTSTRAP_MODE="restore-recovery-set"
   RECOVERY_SET_PATH="${PORTABLE_RECOVERY_PATH}"

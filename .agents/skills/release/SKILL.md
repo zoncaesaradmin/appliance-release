@@ -127,6 +127,14 @@ factory-reset operation with its required confirmations internally, then
 reinstalls the signed bundle. This option discards appliance data and is
 mutually exclusive with `--clean-reinstall-preserve-data` and
 `--force-application-refresh`.
+For a planned clean reinstall preserving data, use `--clean-reinstall-preserve-data`.
+Both entrypoints select the installed version when no version is configured,
+collect the signed export, align the installed source with that exact release
+through the normal upgrade, and create a verified encrypted portable recovery
+set with writers fenced. Every enrolled server must pass reset preflight before
+any reset. The exact export, recovery set and protected key remain on the
+devhost, and an interrupted run resumes the same cutover journal. The installed
+identities are recovered, so account and license bootstrap are skipped.
 For application refresh, when the caller supplies no `PRODUCT_VERSION` or
 `release.version`, the devhost uses the installed version from the durable
 receipt. A configured mismatched version fails before build/publish.

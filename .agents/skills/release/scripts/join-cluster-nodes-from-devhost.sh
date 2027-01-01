@@ -94,6 +94,7 @@ fi
 readonly PATH_PREFIX="appliance"
 BUNDLE_MODE="$(resolve_bundle_store_mode "${BUILD_PUBLISH_CONFIG}")"
 BUNDLE_TRANSPORT="$(resolve_install_bundle_transport "${INSTALL_CONFIG}")"
+if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then BUNDLE_TRANSPORT=devhost_scp; fi
 # The SSH alias may be a public/NAT address. Always discover the target-local
 # address so the inventory and zonctl's local lifecycle check agree.
 TARGET_REMOTE_ADDRESS_DISCOVERY="true"
@@ -238,47 +239,19 @@ fi
 LOCAL_HELPER="$(skill_release_repo_root "${SCRIPT_DIR}")/scripts/install-release.sh"
 [[ -f "${LOCAL_HELPER}" ]] || fail "local install helper missing: ${LOCAL_HELPER}"
 SCRIPT_PATH="/tmp/install-release-${RELEASE_VERSION}.sh"
-RECOVERY_RUN_ID="$(basename "${RUN_DIR}" | tr -cd 'A-Za-z0-9._-')"
-[[ -n "${RECOVERY_RUN_ID}" ]] || fail "could not derive a safe recovery run identifier"
-RECOVERY_SET_REMOTE="/var/lib/zon/recovery/clean-reinstall-${RELEASE_VERSION}-${RECOVERY_RUN_ID}"
-resumed_recovery_path=""
-if [[ -f "${RUN_DIR}/metadata/clean-reinstall-recovery.json" ]]; then
-  resumed_recovery_path="$(python3 - "${RUN_DIR}/metadata/clean-reinstall-recovery.json" "${RELEASE_VERSION}" <<'PY'
-import json
-import sys
-from pathlib import Path
-
-try:
-    data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-except (OSError, ValueError):
-    data = {}
-if data.get("mode") != "resume-pending-recovery-set" or data.get("releaseVersion") != sys.argv[2]:
-    print("")
-else:
-    print(str(data.get("remotePath", "") or "").strip())
-PY
-)"
-  if [[ "${resumed_recovery_path}" != "/var/lib/zon/recovery/clean-reinstall-${RELEASE_VERSION}-"* ]]; then
-    fail "clean reinstall recovery metadata contains an invalid target path"
-  fi
-fi
-
 if [[ -z "${DEPLOYMENT_CONFIG_JSON}" && -f "${RUN_DIR}/metadata/install.json" ]]; then
   DEPLOYMENT_CONFIG_JSON="$(python3 -c 'import json,sys; d=json.load(sys.stdin).get("deployment"); print(json.dumps(d) if d is not None else "")' < "${RUN_DIR}/metadata/install.json")"
 fi
 target_sudo_password="$(resolve_secret "APPLIANCE_TARGET_SUDO_PASSWORD" "Target host sudo password")"
 quoted_sudo_password="$(shell_quote "${target_sudo_password}")"
-if [[ -n "${resumed_recovery_path}" ]]; then
-  recovery_metadata_validation_log="${RUN_DIR}/logs/target-clean-reinstall-recovery-metadata-validation.log"
-  recovery_metadata_validation_cmd="set -euo pipefail
-printf '%s\n' ${quoted_sudo_password} | sudo -S -p '' test -f $(shell_quote "${resumed_recovery_path}/manifest.json")"
-  if run_ssh_captured "${TARGET_BOOTSTRAP_HOST}" "${recovery_metadata_validation_log}" "${recovery_metadata_validation_cmd}"; then
-    CLEAN_REINSTALL_PRESERVE_DATA="true"
-    RECOVERY_SET_REMOTE="${resumed_recovery_path}"
-    log "using pending clean-reinstall recovery set ${RECOVERY_SET_REMOTE}"
-  else
-    log "ignoring stale clean-reinstall recovery metadata at ${resumed_recovery_path}; target manifest is absent"
-  fi
+if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then
+  source "${SCRIPT_DIR}/clean-reinstall.sh"
+  clean_reinstall_paths
+  CANDIDATE_RELEASE_ID="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["releaseId"])' < "${RUN_DIR}/metadata/build-publish.json")"
+  DEPLOYMENT_CONFIG_JSON="$(deployment_config_for_receipt "${DEPLOYMENT_CONFIG_JSON}" "${CLEAN_REINSTALL_RECOVERY_METADATA}")" || fail "invalid portable recovery deployment receipt"
+  [[ "$(clean_reinstall_phase)" == restoring || "$(clean_reinstall_phase)" == completed ]] || fail "clean reinstall has not completed reset preflight"
+  PORTABLE_RECOVERY_PATH="${RECOVERY_SET_REMOTE}"
+  PORTABLE_RECOVERY_KEY_FILE="${RECOVERY_KEY_REMOTE}"
 fi
 log "embedded-etcd stage/finalize kind=${TARGET_CLUSTER_KIND} bootstrap=${TARGET_BOOTSTRAP_HOST}"
 log "bundle-transport=${BUNDLE_TRANSPORT}"
@@ -296,6 +269,9 @@ run_embedded_etcd_flow() {
   local -a peers=()
 
 	write_embedded_etcd_inventory "${inventory_local}"
+  if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then
+    clean_reinstall_record "$(clean_reinstall_phase)" || fail "clean reinstall inventory or identity changed"
+  fi
   bootstrap_node="$(target_node_name_for_alias "${TARGET_BOOTSTRAP_HOST}")"
   bootstrap_zonctl="${OUT_DIR}/appliance-${RELEASE_VERSION}-foundation/zonctl"
   if [[ -n "${TARGET_PEER_SERVER_ALIASES:-}" ]]; then
@@ -431,9 +407,6 @@ run_embedded_etcd_flow() {
 	if [[ "${BUNDLE_TRANSPORT}" == "devhost_scp" ]]; then
 	  secret_cleanup+="printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' rm -rf -- $(shell_quote "${REMOTE_BUNDLE_ROOT}"); "
 	fi
-	if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then
-	  helper_env="$(append_env_assignments "${helper_env}" BOOTSTRAP_MODE restore-recovery-set RECOVERY_SET_PATH "${RECOVERY_SET_REMOTE}" CONFIRM restore-recovery-set)"
-	fi
     if [[ -n "${PORTABLE_RECOVERY_PATH}" ]]; then
       helper_env="$(append_env_assignments "${helper_env}" BOOTSTRAP_MODE restore-recovery-set RECOVERY_SET_PATH "${PORTABLE_RECOVERY_PATH}" CONFIGURATION_ARCHIVE_KEY_FILE "${PORTABLE_RECOVERY_KEY_FILE}" CONFIRM restore-recovery-set)"
     fi
@@ -444,17 +417,7 @@ run_embedded_etcd_flow() {
     fail "embedded-etcd finalization failed; see ${finalize_log}"
   fi
   if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then
-    # The recovery set is copied to every embedded-etcd server before reset so
-    # a member can be recovered locally if the coordinated operation stops.
-    # Once bootstrap finalization succeeds, remove the temporary copy from
-    # every server rather than leaving stale protected artifacts on peers.
-    for alias in "${peers[@]:-}" "${TARGET_BOOTSTRAP_HOST}"; do
-      [[ -n "${alias}" ]] || continue
-      node_name="$(target_node_name_for_alias "${alias}")"
-      if ! run_ssh_captured "${alias}" "${RUN_DIR}/logs/target-clean-reinstall-recovery-cleanup-${node_name}.log" "set -euo pipefail; printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' rm -rf -- $(shell_quote "${RECOVERY_SET_REMOTE}")"; then
-        fail "clean reinstall completed but the temporary recovery set could not be removed from ${alias}"
-      fi
-    done
+    clean_reinstall_finish
   fi
   if [[ "${BUNDLE_TRANSPORT}" == "devhost_scp" ]]; then
     if ! cleanup_target_bundle_export "${TARGET_BOOTSTRAP_HOST}" "${REMOTE_BUNDLE_ROOT}" "${target_sudo_password}" >/dev/null 2>&1; then

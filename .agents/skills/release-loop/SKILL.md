@@ -69,7 +69,10 @@ retries through the normal commit step. Other failures stop with their logs;
 the agent/operator fixes the source and reruns this same command.
 
 An install-stage failure may reuse its verified build/publish artifacts for a
-bounded install retry. Once `targetVerify` or `clientVerify` starts, failure
+bounded install retry. With `--clean-reinstall-preserve-data`, an interrupted
+cutover must reuse its original signed export, encrypted recovery set and
+recorded phases. The loop never repairs sources, seeds dependencies or rebuilds
+another release after that cutover begins. Once `targetVerify` or `clientVerify` starts, failure
 stops the loop with logs and installed state preserved. A post-install check
 cannot cause another reset/reinstall or dependency seed automatically.
 

@@ -193,6 +193,7 @@ verify-release-artifacts:
 	@python3 "$(RELEASE_SKILL_SCRIPT_DIR)/test_appliance_files_bundle_store.py"
 	@python3 "$(RELEASE_SKILL_SCRIPT_DIR)/test_shell_quote_env.py"
 	@python3 "$(RELEASE_SKILL_SCRIPT_DIR)/test_install_public_helper_config.py"
+	@python3 "$(RELEASE_SKILL_SCRIPT_DIR)/test_clean_reinstall.py"
 	@python3 "$(RELEASE_SKILL_SCRIPT_DIR)/test_target_host_cluster.py"
 	@python3 "$(RELEASE_SKILL_SCRIPT_DIR)/test_run_release_loop.py"
 	@python3 "$(RELEASE_SKILL_SCRIPT_DIR)/test_repair_release_failure.py"

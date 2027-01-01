@@ -284,11 +284,31 @@ bash .agents/skills/release/scripts/run-release-from-devhost.sh \
   --clean-reinstall-preserve-data
 ```
 
-No additional install settings are required. The runner automatically creates
-and verifies a PostgreSQL/blob recovery set, then resets the embedded-etcd
-hosts and restores that data during signed bundle finalization. This is a
-destructive reset followed by verified restore; it is not a promise that the
-underlying storage is never temporarily erased.
+No additional install settings are required. The same flag is available on
+`run-release-loop.sh`. The runner selects the installed release version when
+no version is configured, builds the latest signed source inputs (or uses
+explicitly pinned sources), and uses the normal coordinated upgrade if the
+installed release ID differs. This ensures the portable checkpoint and its
+restore bundle have the same authenticated release identity. If the upgrade
+cannot complete, the reset cannot begin.
+
+The runner collects the complete signed export on the devhost, creates an
+encrypted portable recovery set with application writers fenced, verifies the
+independent copy and key, verifies restore compatibility against the actual
+signed bundle, and runs a reset dry run on every enrolled server.
+Only after all checks pass does it reset the peers and bootstrap, stage the
+same signed release and restore all declared data before application startup.
+Existing accounts and licenses are recovered from the checkpoint. Both bundle
+transports use the collected export during the cutover, including when the
+appliance itself is the artifact distributor.
+
+The encrypted recovery set, protected key in a separate directory, signed
+export and cutover journal are retained in the run directory. Keep the key
+separately for long-term recovery. Rerun the same three-config command after
+an interruption to resume the recorded release and recovery set. The normal
+release loop reuses the verified build during install retries. Recovery
+involves a maintenance window while application writers are fenced. The
+portable backup scope and limitations are documented in `appliance-ctl/docs/backup-restore.md`.
 
 For a fully destructive clean reinstall, use the release runner's explicit
 discard-data option:

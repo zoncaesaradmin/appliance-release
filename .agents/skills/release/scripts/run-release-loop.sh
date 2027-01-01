@@ -150,7 +150,7 @@ reusable_build_run_dir() {
   candidate="$(awk -F= '/run-dir=/{value=$2} END {print value}' "$log_path" | tr -d '\r')"
   [[ -n "$candidate" ]] || return 1
   [[ -f "$candidate/metadata/build-publish.json" ]] || return 1
-  if [[ "$(resolve_install_bundle_transport "$INSTALL_CONFIG")" == "devhost_scp" ]]; then
+  if bool_true "$CLEAN_REINSTALL_PRESERVE_DATA" || [[ "$(resolve_install_bundle_transport "$INSTALL_CONFIG")" == "devhost_scp" ]]; then
     [[ -d "$candidate/artifacts/export" ]] || return 1
   fi
   printf '%s\n' "$candidate"
@@ -329,6 +329,17 @@ for ((ATTEMPT=1; ATTEMPT<=MAX_ATTEMPTS; ATTEMPT++)); do
   fi
   if ((ATTEMPT == MAX_ATTEMPTS)); then
     die "release failed on final attempt; inspect $RELEASE_LOG"
+  fi
+
+  # After a portable cutover starts, retries must reuse its signed export
+  # and journal. Never repair sources, seed, or build a different release here.
+  if bool_true "$CLEAN_REINSTALL_PRESERVE_DATA" && grep -Fq '── install' "$RELEASE_LOG"; then
+    if candidate_run_dir="$(reusable_build_run_dir "$RELEASE_LOG")"; then
+      REUSE_BUILD_RUN_DIR="$candidate_run_dir"
+      log "attempt $ATTEMPT: resuming portable clean reinstall with ${REUSE_BUILD_RUN_DIR}"
+      continue
+    fi
+    die "clean reinstall interrupted; original signed export and recovery journal are required; inspect $RELEASE_LOG"
   fi
 
   if run_repair "$RELEASE_LOG" "$ATTEMPT_DIR/repair.log"; then

@@ -278,6 +278,13 @@ print(json.dumps({
     "installedReleaseId": installed.get("installedReleaseId", ""),
     "installedK3sVersion": installed.get("components", {}).get("k3sVersion", ""),
     "installedDeployment": installed.get("deployment"),
+    "installedApplianceName": installed.get("applianceName", ""),
+    "installedApplianceProfile": installed.get("applianceProfile", ""),
+    "installedDNSZone": installed.get("dnsZone", ""),
+    "cleanReinstallPending": json.loads(Path("/var/lib/zon/recovery/clean-reinstall-pending.json").read_bytes()) if Path("/var/lib/zon/recovery/clean-reinstall-pending.json").is_file() else None,
+    "portableCutoverSetId": read("portable-cutover.json") or "",
+    "portableRecoveryCompleted": read("portable-recovery-completed.json"),
+    "k3sPresent": Path("/usr/local/bin/k3s").is_file(),
     "preparedInfrastructurePolicy": bootstrap.get("infrastructurePolicy", ""),
     "haMigrationPending": (root / "ha-migration.json").is_file(),
     "recoveryPending": any((root / name).is_file() for name in ("ha-backup.json", "ha-restore.json")),
@@ -495,6 +502,11 @@ prune_appliance_release_run_root() {
       if [[ "${child_resolved}" == "${keep_resolved}" ]]; then
         continue
       fi
+    fi
+    # A clean-reinstall archive, key and its exact signed export are recovery
+    # inputs. Ordinary release housekeeping must never delete them.
+    if [[ -e "${child}/metadata/clean-reinstall-recovery.json" || -d "${child}/recovery-set" ]]; then
+      continue
     fi
     rm -rf "${child}"
   done

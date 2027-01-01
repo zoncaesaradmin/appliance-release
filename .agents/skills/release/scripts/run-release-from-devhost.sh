@@ -54,12 +54,12 @@ Export on this Mac as needed:
   --verify-local          → opt in to the full local tests/coverage suite before
                             deployment. Off by default; standalone: make verify-api.
   --clean-reinstall-preserve-data
-                          → create and verify a recovery set, reset the
-                            existing embedded-etcd hosts, reinstall K3s and
-                            the complete signed bundle, then restore the
-                            PostgreSQL database and blob storage.
-                            Recovery inputs are created internally; never uses
-                            --force-data-loss.
+                          → align the signed release, capture a fenced encrypted
+                            portable recovery set and verify the restore inputs,
+                            reset the enrolled hosts, and restore the complete
+                            declared appliance data through signed finalization.
+                            Recovery inputs are created internally; retries use
+                            the same checkpoint and signed export.
   --clean-reinstall-discard-data
                           → explicitly discard appliance data, reset the
                             existing embedded-etcd hosts, and reinstall the
@@ -77,6 +77,7 @@ EOF
 # with "syntax error near unexpected token `('". Keep the flow in one
 # function so it is parsed once before any remote work.
 run_release_from_devhost() {
+local original_args=("$@")
 DEVHOST_CONFIG=""
 BUILD_PUBLISH_CONFIG=""
 INSTALL_CONFIG=""
@@ -192,11 +193,65 @@ require_devhost_release_checkout "${SCRIPT_DIR}"
 code_repo_dir="$(zon_workspace_repo appliance-code)"
 zon_workspace_repo appliance-ctl >/dev/null
 
+# A portable cutover is bound to the selected signed release and devhost copy.
+# Discover an interrupted cutover before pruning or building another release.
+if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then
+  source "${SCRIPT_DIR}/clean-reinstall.sh"
+  # Serialize clean reinstalls for this target on the devhost. An inherited
+  # advisory lock is automatically released on exit, including interrupted runs.
+  if [[ "${ZON_CUTOVER_LOCK_HELD:-}" != "${TARGET_BOOTSTRAP_HOST}" ]]; then
+    exec python3 -c 'import fcntl, hashlib, os, sys
+from pathlib import Path
+host, script, *args = sys.argv[1:]
+root = Path.home() / ".run/appliance-clean-reinstall-locks"
+root.mkdir(mode=0o700, parents=True, exist_ok=True)
+fd = os.open(root / hashlib.sha256(host.encode()).hexdigest(), os.O_CREAT | os.O_RDWR, 0o600)
+try: fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError: sys.exit("a clean reinstall is already running for this target")
+os.set_inheritable(fd, True)
+os.environ["ZON_CUTOVER_LOCK_HELD"] = host
+os.execvp("bash", ["bash", script, *args])' "${TARGET_BOOTSTRAP_HOST}" "${SCRIPT_DIR}/run-release-from-devhost.sh" "${original_args[@]}"
+  fi
+  if bool_true "${VERIFY_LOCAL}" && [[ -z "${RELEASE_VERIFIED_LOCAL_RUN_DIR:-}" ]]; then
+    clean_local_verification="$(mktemp -d)"
+    verify_local_if_requested true "${code_repo_dir}" "${clean_local_verification}"
+    export RELEASE_VERIFIED_LOCAL_RUN_DIR="${clean_local_verification}"
+  fi
+  clean_probe="$(mktemp)"
+  clean_password="$(resolve_secret APPLIANCE_TARGET_SUDO_PASSWORD "Target host sudo password")"
+  probe_target_release_state "${TARGET_BOOTSTRAP_HOST}" "${clean_probe}" "${clean_password}" || fail "cannot inspect clean reinstall source; ${clean_probe}"
+  pending_run="$(python3 -c 'import json,sys; print((json.load(sys.stdin).get("cleanReinstallPending") or {}).get("runDir", ""))' < "${clean_probe}")"
+  if [[ -n "${pending_run}" ]]; then
+    [[ -z "${REUSE_BUILD_RUN_DIR}" || "${REUSE_BUILD_RUN_DIR}" == "${pending_run}" ]] || fail "clean reinstall must resume its original run ${pending_run}"
+    REUSE_BUILD_RUN_DIR="${pending_run}"
+  fi
+  requested_version="${PRODUCT_VERSION:-$(config_get_optional "${BUILD_PUBLISH_CONFIG}" release.version || true)}"
+  if [[ -n "${REUSE_BUILD_RUN_DIR}" ]]; then
+    recovery_version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["releaseVersion"])' "${REUSE_BUILD_RUN_DIR}/metadata/build-publish.json")" || fail "original build metadata is required to resume clean reinstall"
+    [[ -z "${requested_version}" || "${requested_version}" == "${recovery_version}" ]] || fail "clean reinstall must resume version ${recovery_version}"
+    export PRODUCT_VERSION="${recovery_version}"
+    if [[ -n "${pending_run}" ]]; then
+      python3 - "${clean_probe}" "${REUSE_BUILD_RUN_DIR}/metadata/build-publish.json" <<'PYREUSE'
+import json, sys
+pending = json.load(open(sys.argv[1]))['cleanReinstallPending']
+build = json.load(open(sys.argv[2]))
+if any(pending[k] != build[k] for k in ('releaseId', 'releaseVersion')):
+    sys.exit('original signed release metadata does not match the pending cutover')
+PYREUSE
+    fi
+  else
+    installed_version="$(python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("installedReleaseId") and d.get("zonctlPresent") and d.get("bootstrapPhase") == "finalized" and not d.get("recoveryPending") and not d.get("haMigrationPending"), "clean reinstall requires a finalized source without pending recovery"; print(d["installedVersion"])' < "${clean_probe}")" || fail "clean reinstall requires a finalized installed appliance"
+    export PRODUCT_VERSION="${requested_version:-${installed_version}}"
+  fi
+  rm -f "${clean_probe}"
+  log "portable clean reinstall selected release ${PRODUCT_VERSION}"
+fi
+
 if [[ -n "${REUSE_BUILD_RUN_DIR}" ]]; then
   [[ "${REUSE_BUILD_RUN_DIR}" == /* ]] || fail "RELEASE_REUSE_BUILD_RUN_DIR must be an absolute path"
   [[ -d "${REUSE_BUILD_RUN_DIR}" ]] || fail "reusable build run directory not found: ${REUSE_BUILD_RUN_DIR}"
   [[ -f "${REUSE_BUILD_RUN_DIR}/metadata/build-publish.json" ]] || fail "reusable build run is missing build metadata: ${REUSE_BUILD_RUN_DIR}"
-  if [[ "$(resolve_install_bundle_transport "${INSTALL_CONFIG}")" == "devhost_scp" ]]; then
+  if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}" || [[ "$(resolve_install_bundle_transport "${INSTALL_CONFIG}")" == "devhost_scp" ]]; then
     [[ -d "${REUSE_BUILD_RUN_DIR}/artifacts/export" ]] || fail "reusable build run is missing collected bundle export: ${REUSE_BUILD_RUN_DIR}/artifacts/export"
   fi
   RUN_DIR="${REUSE_BUILD_RUN_DIR}"
@@ -207,8 +262,23 @@ else
   RUN_DIR="$(config_get_optional "${DEVHOST_CONFIG}" "report.run_dir" || true)"
 fi
 
+# Recovery artifacts must outlive make clean, source preparation, and future
+# releases. The direct entrypoint uses an independent directory just like the loop.
+if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}" && [[ -z "${REUSE_BUILD_RUN_DIR}" ]]; then
+  cutover_workspace="$(zon_workspace_root)"
+  if [[ -z "${RUN_DIR}" || -f "${RUN_DIR}/metadata/clean-reinstall-recovery.json" ]] || python3 - "${RUN_DIR}" "${cutover_workspace}" <<'PYPATH'
+from pathlib import Path
+import sys
+run, workspace = map(lambda p: Path(p).resolve(), sys.argv[1:])
+sys.exit(0 if any(run == workspace / name or workspace / name in run.parents for name in ('appliance-release', 'appliance-ctl', 'appliance-code', 'appliance-ui')) else 1)
+PYPATH
+  then
+    RUN_DIR="${HOME}/.run/appliance-clean-reinstall/$(date -u +%Y%m%dT%H%M%SZ)-$$-${RANDOM}"
+  fi
+fi
+
 COLLECT_BUNDLE_EXPORT="false"
-if [[ -n "${INSTALL_CONFIG}" && "$(resolve_install_bundle_transport "${INSTALL_CONFIG}")" == "devhost_scp" ]]; then
+if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}" || [[ -n "${INSTALL_CONFIG}" && "$(resolve_install_bundle_transport "${INSTALL_CONFIG}")" == "devhost_scp" ]]; then
   COLLECT_BUNDLE_EXPORT="true"
 fi
 
@@ -247,6 +317,7 @@ else
   release_stage_skip localVerification 'not requested; --verify-local is optional'
 fi
 verify_local_if_requested "${VERIFY_LOCAL}" "${code_repo_dir}" "${RUN_DIR}"
+if [[ -n "${clean_local_verification:-}" ]]; then rm -rf -- "${clean_local_verification}"; fi
 
 if bool_true "${FORCE_APPLICATION_REFRESH}"; then
   release_stage_begin applicationRefreshPreflight 'read installed receipt and select same-version signed build'
@@ -312,6 +383,32 @@ if [[ -n "${INSTALL_CONFIG}" ]]; then
     --install-config "${INSTALL_CONFIG}"
     --run-dir "${RUN_DIR}"
   )
+  if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then
+    verify_clean_reinstall_export || fail "cannot safely reinstall without a verified signed export"
+  fi
+  if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}" && [[ ! -f "${RUN_DIR}/metadata/clean-reinstall-recovery.json" ]]; then
+    # The portable format restores an exact signed release. Bring the source
+    # onto that release using the existing retained-data upgrade before taking
+    # the final fenced checkpoint. If the upgrade fails, no reset is attempted.
+    source_probe="${RUN_DIR}/logs/clean-reinstall-source.json"
+    probe_target_release_state "${TARGET_BOOTSTRAP_HOST}" "${source_probe}" "${clean_password}" || fail "cannot inspect clean reinstall source"
+    python3 - "${source_probe}" "$(config_get "${INSTALL_CONFIG}" install.appliance_name)" "$(config_get_optional "${INSTALL_CONFIG}" install.appliance_profile || printf core)" "$(config_get "${INSTALL_CONFIG}" install.dns_zone)" <<'PYIDENTITY'
+import json,sys
+source=json.load(open(sys.argv[1]))
+if source.get('cleanReinstallPending') or not source.get('installedVersion') or any(source.get(k)!=v for k,v in zip(('installedApplianceName','installedApplianceProfile','installedDNSZone'),sys.argv[2:])):
+    sys.exit('clean reinstall requires the installed appliance identity and no other pending cutover')
+PYIDENTITY
+    if ! python3 - "${source_probe}" "${RUN_DIR}/metadata/build-publish.json" "$(deployment_config_json "${INSTALL_CONFIG}")" <<'PYMATCH'
+import json,sys
+source,build=map(lambda p: json.load(open(p)),sys.argv[1:3])
+requested=json.loads(sys.argv[3]) if sys.argv[3] else None
+sys.exit(0 if source['installedReleaseId']==build['releaseId'] and source['installedVersion']==build['releaseVersion'] and (requested is None or requested==source['installedDeployment']) else 1)
+PYMATCH
+    then
+      log "aligning the source with the selected signed release before portable backup"
+      RELEASE_CLEAN_REINSTALL_RELAY=true bash "${SCRIPT_DIR}/run-install-via-public-helper-on-target.sh" "${install_args[@]}"
+    fi
+  fi
   if bool_true "${FORCE_APPLICATION_REFRESH}"; then
     install_args+=(--force-application-refresh)
   fi
@@ -356,7 +453,7 @@ PY
   if [[ -n "$(config_get_optional "${INSTALL_CONFIG}" "install.enable_default_license" || true)" ]]; then
     ENABLE_DEFAULT_LICENSE="$(config_require_bool "${INSTALL_CONFIG}" "install.enable_default_license")"
   fi
-  if [[ -n "$(config_get_optional "${INSTALL_CONFIG}" "install.recovery_set_path" || true)" ]]; then
+  if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}" || [[ -n "$(config_get_optional "${INSTALL_CONFIG}" "install.recovery_set_path" || true)" ]]; then
     BOOTSTRAP_ADMIN="false"
     BOOTSTRAP_OPERATOR="false"
     ENABLE_DEFAULT_LICENSE="false"
@@ -435,6 +532,11 @@ PY
     --appliance-profile "${APPLIANCE_PROFILE}"
 
   release_stage_finish 0
+  if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then
+    target_sudo_password="${clean_password}"
+    quoted_sudo_password="$(shell_quote "${target_sudo_password}")"
+    clean_reinstall_cleanup
+  fi
   log "── report"
   python3 "${SCRIPT_DIR}/summarize-release-run.py" \
     --run-dir "${RUN_DIR}" \

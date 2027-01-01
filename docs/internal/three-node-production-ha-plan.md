@@ -3176,3 +3176,19 @@ Independent local verification evidence is stored in
 the original stalled native recovery test stack, the corrected native test,
 `geo-lock-loss-proof.json`, the PostgreSQL portable round trip, native SDK NATS
 failover and shared OTP replay, and both Zonapp test logs.
+
+### Recovery-backed release reinstall
+
+The `--clean-reinstall-preserve-data` option now uses the same encrypted
+portable recovery format as fresh inventory restore. The regular release
+build collects the exact signed export on the devhost and the existing upgrade
+path aligns the source to its release ID. A successful portable backup holds
+the application writer fence for the cutover. The runner checks the independent
+copy and key, validates actual signed restore inputs with the finalization dry
+run, and verifies every enrolled member with the portable reset dry run before
+any reset. A durable cutover journal retains the immutable restore inputs and
+resumes reset or finalization without a new backup after storage retirement.
+The same workflow covers all supported server inventories and preserves the
+installed deployment policy when it is omitted from the install config. Local
+qualification uses the installer tests and isolated release-runner fixtures;
+physical clean reinstall on the EC2 and LAN appliances remains to be verified.

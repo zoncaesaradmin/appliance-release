@@ -18,7 +18,7 @@ def write_executable(path: Path, text: str) -> None:
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
 
-def run_case(failure_stage="dependency", verify_local=False, target_arch="amd64") -> None:
+def run_case(failure_stage="dependency", verify_local=False, target_arch="amd64", preserve=False) -> None:
     with tempfile.TemporaryDirectory(prefix="release-loop-test-") as raw:
         root = Path(raw)
         repos = root / "ws"
@@ -139,7 +139,7 @@ echo release-success
             "REUSE_DIRS": str(state / "reuse.dirs"),
         }
         verification_failure = failure_stage in ("targetVerify", "clientVerify")
-        install_flag = "--clean-reinstall-discard-data" if verification_failure else "--force-application-refresh"
+        install_flag = "--clean-reinstall-preserve-data" if preserve else ("--clean-reinstall-discard-data" if verification_failure else "--force-application-refresh")
         result = subprocess.run(
             ["bash", str(copied_script_dir / SCRIPT.name),
                 "--config",
@@ -172,7 +172,7 @@ echo release-success
         assert (len(suite_calls.read_text().splitlines()) if suite_calls.exists() else 0) == (int(attempts) if verify_local else 0)
         assert seeded.exists() == (failure_stage == "dependency")
         if failure_stage == "install":
-            assert "same signed bundle" in result.stdout
+            assert ("resuming portable clean reinstall" if preserve else "same signed bundle") in result.stdout
             reuse_dirs = (state / "reuse.dirs").read_text().splitlines()
             assert reuse_dirs[0] == ""
             assert reuse_dirs[1].endswith("attempt-1/release-run"), reuse_dirs
@@ -423,6 +423,8 @@ if __name__ == "__main__":
     run_case(verify_local=True, target_arch="arm64")
     for stage in ("install", "targetVerify", "clientVerify"):
         run_case(stage)
+    run_case("install", preserve=True)
+    run_case("targetVerify", preserve=True)
     test_install_retry_reuses_build_artifacts()
     test_discard_data_flag_is_forwarded_and_exclusive()
     test_four_repo_commits_and_pinned_source_transfer()

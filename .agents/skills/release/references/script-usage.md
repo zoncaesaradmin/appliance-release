@@ -95,10 +95,10 @@ Notes:
   `--force-application-refresh` only when an already-installed embedded-etcd
   appliance must reapply the signed workload images even though the bundle
   version and release ID are unchanged. Add
-  `--clean-reinstall-preserve-data` only for an explicit same-version clean
-  reinstall: it verifies a recovery set, resets the existing embedded-etcd
-  hosts, reinstalls the signed bundle, and restores the database, blob storage,
-  and desired platform data. It takes no additional install configuration and
+  `--clean-reinstall-preserve-data` for an explicit portable clean reinstall:
+  it aligns the running appliance with the selected signed release, captures a
+  fenced encrypted recovery set, verifies restore compatibility and all server
+  reset preflights, then reinstalls and restores the declared appliance data. It takes no additional install configuration and
   is mutually exclusive with application refresh. Stage selection is by which
   paths you pass (no `build_flow.skip` / `install.skip`). After
   public install, `install.bootstrap_admin` / `install.enable_default_license`
@@ -506,19 +506,19 @@ Helm releases, host infrastructure, and persistent data are preserved; it never 
 embedded-etcd installation; a missing or invalid lifecycle receipt still fails
 closed. `report.final_ok: true` prints `OK run` after verification succeeds.
 
-`--clean-reinstall-preserve-data` is the explicit recovery-backed clean
-reinstall path. It requires the incoming bundle version to match the installed
-version, calls `zonctl backup --recovery-set --recovery-data-only` against the
-healthy embedded-etcd inventory, and automatically captures PostgreSQL and
-blob-storage data. It then uses the existing destructive `factory-reset`
-mechanism on each host with that verified set. Finalization uses
-`--bootstrap-mode restore-recovery-set` and verifies the signed bundle,
-database image, database artifact, and blob artifact before restoring them. If
-backup or verification fails, no reset is attempted. If reset or reinstall
-fails, the recovery set remains in the run directory and on the targets for
-recovery. This protects the declared development data through a verified
-backup/restore sequence; it does not mean the underlying storage is never
-temporarily reset.
+`--clean-reinstall-preserve-data` is the explicit portable recovery-backed clean
+reinstall path. With no configured version it uses the installed version and
+builds the selected signed source inputs. If the signed release ID or version
+differs, the normal retained-data upgrade runs first so backup and restore use
+the same release. The runner collects the export on the devhost, captures the
+full portable recovery set with `--portable-recovery --keep-writers-fenced`,
+verifies the off-host copy and the actual signed restore inputs, and preflights
+`factory-reset` against every enrolled server before retiring storage. Finalize
+restores the verified set and identity keys before application writers start.
+The encrypted set, protected key, signed export and journal remain on the
+devhost. On interruption rerun the same command to resume the recorded release,
+recovery set and reset/finalize phase. Existing provider, customer, admin and
+operator identities are restored; normal account/license bootstrap is skipped.
 
 Before packaging, the runner checks that the selected source revisions exist.
 The signed-source file determines the platform and UI commits. The
