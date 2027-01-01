@@ -10,6 +10,8 @@ clean_reinstall_paths() {
   RECOVERY_KEY_REMOTE="${RECOVERY_SET_REMOTE}.key"
   RECOVERY_SET_LOCAL="${RUN_DIR}/recovery-set"
   RECOVERY_KEY_LOCAL="${RUN_DIR}/recovery-key/recovery.key"
+  RECOVERY_RESET_ZONCTL_LOCAL="${RUN_DIR}/reset-tools/zonctl-real"
+  RECOVERY_RESET_ZONCTL_REMOTE="${RECOVERY_SET_REMOTE}.zonctl"
 }
 
 clean_reinstall_phase() {
@@ -85,7 +87,68 @@ PY
 }
 
 clean_reinstall_reset_command() {
-  clean_reinstall_sudo "/usr/local/bin/zonctl factory-reset --output json --confirm portable-recovery-reset --acknowledge-data-loss --recovery-set $(shell_quote "${RECOVERY_SET_REMOTE}") --configuration-archive-key-file $(shell_quote "${RECOVERY_KEY_REMOTE}") $1"
+  clean_reinstall_sudo "$(shell_quote "${RECOVERY_RESET_ZONCTL_REMOTE}") factory-reset --output json --confirm portable-recovery-reset --acknowledge-data-loss --recovery-set $(shell_quote "${RECOVERY_SET_REMOTE}") --configuration-archive-key-file $(shell_quote "${RECOVERY_KEY_REMOTE}") $1"
+}
+
+# The enrolled peers may only have Kubernetes staged and no installed zonctl
+# launcher. Use the reset executable from the same already verified signed
+# foundation pack on every member, including the bootstrap.
+clean_reinstall_prepare_reset_tool() {
+  python3 - "${RUN_DIR}/metadata/build-publish.json" "${RUN_DIR}/artifacts/export" "${RECOVERY_RESET_ZONCTL_LOCAL}" <<'PYTOOL'
+import hashlib, json, os, tarfile, sys
+from pathlib import Path
+receipt, export, target = map(Path, sys.argv[1:])
+build = json.loads(receipt.read_text())
+matches = [entry for entry in build["artifactChecksums"] if "-foundation-" in entry["path"] and entry["path"].endswith(".tar.gz")]
+if len(matches) != 1:
+    sys.exit("expected one verified foundation archive")
+name = matches[0]["path"]
+if Path(name).name != name:
+    sys.exit("invalid foundation archive path")
+archive = export / name
+archive_hash = hashlib.sha256()
+with archive.open("rb") as source:
+    for chunk in iter(lambda: source.read(1024 * 1024), b""):
+        archive_hash.update(chunk)
+if archive_hash.hexdigest() != matches[0]["digest"].removeprefix("sha256:"):
+    sys.exit("foundation archive differs from verified build receipt")
+with tarfile.open(archive, "r:gz") as pack:
+    manifests = [member for member in pack.getmembers() if member.name.endswith("/release-manifest.json") and member.isfile()]
+    if len(manifests) != 1:
+        sys.exit("expected one foundation manifest")
+    manifest = json.load(pack.extractfile(manifests[0]))
+    if manifest["releaseId"] != build["releaseId"] or manifest["bundleVersion"] != build["releaseVersion"]:
+        sys.exit("reset tool belongs to a different release")
+    entry = next(row for row in manifest["entries"] if row["path"] == "bin/zonctl-real")
+    member = pack.getmember(str(Path(manifests[0].name).parent / entry["path"]))
+    if not member.isfile() or not entry["executable"]:
+        sys.exit("invalid reset executable")
+    data = pack.extractfile(member).read()
+    digest = hashlib.sha256(data).hexdigest()
+    if len(data) != entry["sizeBytes"] or entry["digest"] != "sha256:" + digest:
+        sys.exit("reset executable differs from the signed manifest")
+target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+temporary = target.with_suffix(".tmp")
+fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o700)
+with os.fdopen(fd, "wb") as output:
+    output.write(data)
+    output.flush()
+    os.fsync(output.fileno())
+os.replace(temporary, target)
+print(digest)
+PYTOOL
+}
+
+clean_reinstall_stage_reset_tool() {
+  local alias="$1" node="$2" digest="$3" stage actual
+  stage="$(clean_reinstall_stage_dir "${alias}" "reset-tool-stage-${node}")" || fail "could not stage reset tool"
+  scp -q "${RECOVERY_RESET_ZONCTL_LOCAL}" "${alias}:${stage}/zonctl-real" || fail "could not transfer verified reset tool"
+  clean_reinstall_remote "${alias}" "reset-tool-${node}" "$(clean_reinstall_sudo "install -d -m 0700 /var/lib/zon/recovery")
+$(clean_reinstall_sudo "install -m 0700 $(shell_quote "${stage}/zonctl-real") $(shell_quote "${RECOVERY_RESET_ZONCTL_REMOTE}")")
+$(clean_reinstall_sudo "sha256sum $(shell_quote "${RECOVERY_RESET_ZONCTL_REMOTE}")")
+rm -rf -- $(shell_quote "${stage}")"
+  actual="$(awk '{print $1}' "${RUN_DIR}/logs/clean-reinstall-reset-tool-${node}.log")"
+  [[ "${actual}" == "${digest}" ]] || fail "reset executable checksum differs on ${alias}"
 }
 
 # Check every retained export byte against the build/publish receipt before
@@ -124,9 +187,41 @@ clean_reinstall_signed_preflight() {
   stage_bundle_for_target
   scp -q "${LOCAL_HELPER}" "${TARGET_BOOTSTRAP_HOST}:${SCRIPT_PATH}" || fail "could not transfer signed recovery preflight helper"
   scp -q "${CLUSTER_INVENTORY_LOCAL}" "${TARGET_BOOTSTRAP_HOST}:${CLUSTER_INVENTORY_REMOTE}" || fail "could not transfer recovery preflight inventory"
-  local env_args
+  local env_args isolated_preflight
   env_args="$(append_env_assignments "" BASE_URL "${BASE_URL}" PRODUCT_VERSION "${RELEASE_VERSION}" PATH_PREFIX "${PATH_PREFIX}" OUT_DIR "${OUT_DIR}" DNS_ZONE "${DNS_ZONE}" NODE_NAME "${BOOTSTRAP_NODE_NAME}" EMBEDDED_ETCD_OPERATION finalize CLUSTER_INVENTORY_FILE "${CLUSTER_INVENTORY_REMOTE}" DEPLOYMENT_CONFIG_JSON "${DEPLOYMENT_CONFIG_JSON}" BOOTSTRAP_MODE restore-recovery-set RECOVERY_SET_PATH "${RECOVERY_SET_REMOTE}" CONFIGURATION_ARCHIVE_KEY_FILE "${RECOVERY_KEY_REMOTE}" CONFIRM restore-recovery-set DRY_RUN 1)"
-  clean_reinstall_remote "${TARGET_BOOTSTRAP_HOST}" signed-restore-preflight "$(clean_reinstall_sudo "env ${env_args} bash $(shell_quote "${SCRIPT_PATH}") --appliance-name $(shell_quote "${APPLIANCE_NAME}") --appliance-profile $(shell_quote "${APPLIANCE_PROFILE}")")"
+  # Validate the future fresh appliance, not the live source whose writer
+  # fence must remain held. The signed dry-run uses the same restore inputs,
+  # isolated from the live lifecycle state and Kubernetes network.
+  isolated_preflight="$(cat <<'BASHPREFLIGHT'
+set -euo pipefail
+address="$(python3 - "$CLUSTER_INVENTORY_FILE" "$NODE_NAME" <<'PYIP'
+import ipaddress, json, subprocess, sys
+with open(sys.argv[1]) as source:
+    inventory = json.load(source)
+expected = next(node["address"] for node in inventory["nodes"] if node["name"] == sys.argv[2])
+address = str(ipaddress.IPv4Address(expected))
+interfaces = json.loads(subprocess.check_output(["ip", "-j", "-4", "address", "show"]))
+if not any(info.get("local") == address for interface in interfaces for info in interface["addr_info"]):
+    sys.exit("restore preflight inventory address is not assigned to this host")
+print(address)
+PYIP
+)"
+umask 077
+STATE_DIR="$(mktemp -d /tmp/zon-restore-preflight.XXXXXXXX)"
+export STATE_DIR
+trap 'rmdir -- "$STATE_DIR" 2>/dev/null || true' EXIT
+# The helper also validates the enrolled local address. Mirror the address
+# verified above on the isolated loopback only, with no route to the cluster.
+unshare --net -- bash -c '
+set -euo pipefail
+ip address add "$1/32" dev lo
+ip link set lo up
+shift
+exec bash "$@"
+' zon-restore-network "$address" "$@"
+BASHPREFLIGHT
+)"
+  clean_reinstall_remote "${TARGET_BOOTSTRAP_HOST}" signed-restore-preflight "$(clean_reinstall_sudo "env ${env_args} bash -c $(shell_quote "${isolated_preflight}") zon-restore-preflight $(shell_quote "${SCRIPT_PATH}") --appliance-name $(shell_quote "${APPLIANCE_NAME}") --appliance-profile $(shell_quote "${APPLIANCE_PROFILE}")")"
 }
 
 # Only a captured, verified, fenced portable checkpoint can reach reset.
@@ -213,6 +308,8 @@ PYCOPY
   if [[ "${phase}" == backed-up ]]; then
     clean_reinstall_signed_preflight
   fi
+  local reset_tool_digest
+  reset_tool_digest="$(clean_reinstall_prepare_reset_tool)" || fail "could not extract the verified reset executable"
   for alias in "${targets[@]}"; do
     node="$(target_node_name_for_alias "${alias}")"
     probe="${RUN_DIR}/logs/clean-reinstall-probe-${node}.json"
@@ -221,6 +318,7 @@ PYCOPY
       continue # Storage retirement precedes receipt removal; the new stage also reinstalls zonctl.
     fi
     remaining+=("${alias}")
+    clean_reinstall_stage_reset_tool "${alias}" "${node}" "${reset_tool_digest}"
     if [[ "${alias}" != "${TARGET_BOOTSTRAP_HOST}" ]]; then
       stage="$(clean_reinstall_stage_dir "${alias}" "peer-stage-${node}")" || fail "could not stage member recovery copy"
       scp -q -r "${RECOVERY_SET_LOCAL}" "${alias}:${stage}/set" || fail "could not transfer protected recovery inputs"
@@ -280,7 +378,7 @@ if p.exists():
   for alias in "${peers[@]:-}" "${TARGET_BOOTSTRAP_HOST}"; do
     [[ -n "${alias}" ]] || continue
     node="$(target_node_name_for_alias "${alias}")"
-    if ! (clean_reinstall_remote "${alias}" "cleanup-${node}" "$(clean_reinstall_sudo "rm -rf -- $(shell_quote "${RECOVERY_SET_REMOTE}") $(shell_quote "${RECOVERY_KEY_REMOTE}")")"); then
+    if ! (clean_reinstall_remote "${alias}" "cleanup-${node}" "$(clean_reinstall_sudo "rm -rf -- $(shell_quote "${RECOVERY_SET_REMOTE}") $(shell_quote "${RECOVERY_KEY_REMOTE}") $(shell_quote "${RECOVERY_RESET_ZONCTL_REMOTE}")")"); then
       log "temporary target recovery copy retained on ${alias}; local verified recovery remains available"
     fi
   done

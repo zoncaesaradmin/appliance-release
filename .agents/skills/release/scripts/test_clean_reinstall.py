@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Execute the portable cutover state machine with isolated SSH/SCP fixtures."""
 import hashlib
+import io
 import json
 import os
 import shutil
 from pathlib import Path
 import subprocess
 import tempfile
+import tarfile
 import unittest
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -67,6 +69,11 @@ scp() {
 }
 clean_reinstall_signed_preflight() {
   clean_reinstall_remote "$TARGET_BOOTSTRAP_HOST" signed-restore-preflight fixture
+}
+clean_reinstall_prepare_reset_tool() { printf 'fixture-digest\n'; }
+clean_reinstall_stage_reset_tool() {
+  [[ "$3" == fixture-digest ]]
+  printf '%s verified-reset-tool\n' "$1" >> "$FIXTURE/events"
 }
 target_node_name_for_alias() { printf '%s\n' "$1"; }
 probe_target_release_state() {
@@ -138,6 +145,7 @@ class PortableCleanReinstall(unittest.TestCase):
         events = self.execute(peers="peer1\npeer2")
         first_reset = events.index("peer1 reset-peer1")
         for node in ("peer1", "peer2", "bootstrap"):
+            self.assertLess(events.index(f"{node} verified-reset-tool"), events.index(f"{node} preflight-{node}"))
             self.assertLess(events.index(f"{node} preflight-{node}"), first_reset)
         self.assertEqual(events[-3:], ["peer1 reset-peer1", "peer2 reset-peer2", "bootstrap reset-bootstrap"])
 
@@ -163,6 +171,119 @@ class PortableCleanReinstall(unittest.TestCase):
         events = self.execute(fail_step="signed-restore-preflight", expect_success=False)
         self.assertFalse(any(" reset-" in event for event in events))
         self.assertEqual(self.phase(), "backed-up")
+
+    def test_signed_restore_preflight_uses_isolated_fresh_state(self):
+        helper = self.root / "helper.sh"
+        helper.write_text(r'''#!/usr/bin/env bash
+set -eu
+[[ "$DRY_RUN" == 1 && "$BOOTSTRAP_MODE" == restore-recovery-set ]]
+[[ "$EMBEDDED_ETCD_OPERATION" == finalize && "$ISOLATED_NETWORK" == 1 ]]
+[[ "$RECOVERY_SET_PATH" == /saved/set && "$CONFIGURATION_ARCHIVE_KEY_FILE" == /saved/key ]]
+[[ "$DEPLOYMENT_CONFIG_JSON" == '{"profile":"cnpg-postgres-v1"}' ]]
+[[ "$STATE_DIR" != "$LIVE_STATE" && -d "$STATE_DIR" && -z "$(ls -A "$STATE_DIR")" ]]
+[[ "$*" == "--appliance-name test-appliance --appliance-profile application-core" ]]
+printf '%s\n' "$STATE_DIR" > "$FIXTURE/preflight-state"
+''')
+        fake_bin = self.root / "bin"
+        fake_bin.mkdir()
+        for name, contents in {
+            "sudo": '#!/usr/bin/env bash\nset -eu\nread -r password\nshift 3\nexec "$@"\n',
+            "unshare": '#!/usr/bin/env bash\nset -eu\n[[ "$1 $2" == "--net --" ]]\nshift 2\nexport ISOLATED_NETWORK=1\nexec "$@"\n',
+            "ip": r'''#!/usr/bin/env bash
+set -eu
+case "$*" in
+  "-j -4 address show") printf '%s\n' '[{"addr_info":[{"local":"192.0.2.10"}]}]' ;;
+  "address add 192.0.2.10/32 dev lo"|"link set lo up") [[ "$ISOLATED_NETWORK" == 1 ]] ;;
+  *) exit 1 ;;
+esac
+''',
+        }.items():
+            path = fake_bin / name
+            path.write_text(contents)
+            path.chmod(0o755)
+        live_state = self.root / "live-state"
+        live_state.mkdir()
+        (live_state / "installed-state.json").write_text("unchanged")
+        inventory = self.root / "inventory.json"
+        inventory.write_text('{"nodes":[{"name":"bootstrap","address":"192.0.2.10"}]}')
+        script = r'''
+set -euo pipefail
+source "$SCRIPTS/common.sh"
+source "$SCRIPTS/clean-reinstall.sh"
+stage_bundle_for_target() { :; }
+scp() { :; }
+clean_reinstall_remote() { bash -c "$3"; }
+TARGET_BOOTSTRAP_HOST=bootstrap
+LOCAL_HELPER="$FIXTURE/helper.sh"
+SCRIPT_PATH="$LOCAL_HELPER"
+CLUSTER_INVENTORY_LOCAL="$FIXTURE/inventory.json"
+CLUSTER_INVENTORY_REMOTE="$CLUSTER_INVENTORY_LOCAL"
+BASE_URL=file:///saved/bundle
+RELEASE_VERSION=2.0
+PATH_PREFIX=appliance
+OUT_DIR="$FIXTURE/export"
+DNS_ZONE=test.internal
+BOOTSTRAP_NODE_NAME=bootstrap
+DEPLOYMENT_CONFIG_JSON='{"profile":"cnpg-postgres-v1"}'
+RECOVERY_SET_REMOTE=/saved/set
+RECOVERY_KEY_REMOTE=/saved/key
+APPLIANCE_NAME=test-appliance
+APPLIANCE_PROFILE=application-core
+quoted_sudo_password=fixture
+export STATE_DIR="$LIVE_STATE"
+clean_reinstall_signed_preflight
+'''
+        result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env={
+            **os.environ, "SCRIPTS": str(SCRIPTS), "FIXTURE": str(self.root),
+            "PATH": f"{fake_bin}:{os.environ['PATH']}", "LIVE_STATE": str(live_state),
+        })
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(Path((self.root / "preflight-state").read_text().strip()).exists())
+        self.assertEqual((live_state / "installed-state.json").read_text(), "unchanged")
+
+    def test_reset_tool_is_extracted_from_verified_foundation_entry(self):
+        export = self.run / "artifacts/export"
+        archive = export / "appliance-2.0-foundation-amd64.tar.gz"
+        executable = b"fixture signed reset binary"
+        digest = hashlib.sha256(executable).hexdigest()
+        manifest = {"releaseId": "release-new", "bundleVersion": "2.0", "entries": [
+            {"path": "bin/zonctl-real", "executable": True, "sizeBytes": len(executable),
+             "digest": "sha256:" + digest},
+        ]}
+
+        def write_archive(binary):
+            with tarfile.open(archive, "w:gz") as pack:
+                for name, value in (("release-manifest.json", json.dumps(manifest).encode()),
+                                    ("bin/zonctl-real", binary)):
+                    member = tarfile.TarInfo("foundation/" + name)
+                    member.size = len(value)
+                    pack.addfile(member, io.BytesIO(value))
+            receipt = self.run / "metadata/build-publish.json"
+            build = json.loads(receipt.read_text())
+            for entry in build["artifactChecksums"]:
+                if entry["path"] == archive.name:
+                    entry["digest"] = hashlib.sha256(archive.read_bytes()).hexdigest()
+            receipt.write_text(json.dumps(build))
+
+        write_archive(executable)
+        script = r'''
+set -euo pipefail
+source "$SCRIPTS/clean-reinstall.sh"
+RUN_DIR="$FIXTURE/run"
+clean_reinstall_paths
+clean_reinstall_prepare_reset_tool
+'''
+        env = {**os.environ, "SCRIPTS": str(SCRIPTS), "FIXTURE": str(self.root)}
+        result = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), digest)
+        tool = self.run / "reset-tools/zonctl-real"
+        self.assertEqual(tool.read_bytes(), executable)
+        self.assertEqual(tool.stat().st_mode & 0o777, 0o700)
+        write_archive(b"invalid")
+        result = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(tool.read_bytes(), executable)
 
     def test_corrupt_copy_prevents_reset(self):
         events = self.execute(corrupt=True, expect_success=False)

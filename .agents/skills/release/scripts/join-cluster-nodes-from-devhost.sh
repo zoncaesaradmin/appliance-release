@@ -275,6 +275,15 @@ run_embedded_etcd_flow() {
   fi
   bootstrap_node="$(target_node_name_for_alias "${TARGET_BOOTSTRAP_HOST}")"
   bootstrap_zonctl="${OUT_DIR}/appliance-${RELEASE_VERSION}-foundation/zonctl"
+  if bool_true "${CLEAN_REINSTALL_PRESERVE_DATA}"; then
+    # The bootstrap stage may remove its extracted bundle before enrollment.
+    # Reuse the verified, recovery-scoped executable from the exact export.
+    local reset_tool_digest
+    verify_clean_reinstall_export || fail "cannot enroll peers without the original verified signed export"
+    reset_tool_digest="$(clean_reinstall_prepare_reset_tool)" || fail "could not extract the signed enrollment executable"
+    clean_reinstall_stage_reset_tool "${TARGET_BOOTSTRAP_HOST}" "${bootstrap_node}" "${reset_tool_digest}"
+    bootstrap_zonctl="${RECOVERY_RESET_ZONCTL_REMOTE}"
+  fi
   if [[ -n "${TARGET_PEER_SERVER_ALIASES:-}" ]]; then
     snapshot_newline_list "${TARGET_PEER_SERVER_ALIASES}" peers
   fi
@@ -308,7 +317,7 @@ run_embedded_etcd_flow() {
     enroll_log="${RUN_DIR}/logs/target-embedded-etcd-enroll-${node_name}.log"
     stage_log="${RUN_DIR}/logs/target-embedded-etcd-stage-${node_name}.log"
     log "creating signed server enrollment for ${alias} as ${node_name}"
-    if ! run_ssh_captured "${TARGET_BOOTSTRAP_HOST}" "${enroll_log}" "set -euo pipefail; test -x $(shell_quote "${bootstrap_zonctl}"); rm -f -- $(shell_quote "${enrollment_remote}"); printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' $(shell_quote "${bootstrap_zonctl}") cluster-server-enrollment-create --output json --cluster-inventory $(shell_quote "${inventory_remote}") --node-name $(shell_quote "${bootstrap_node}") --server-name $(shell_quote "${node_name}") --enrollment-out $(shell_quote "${enrollment_remote}"); printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' chown \"\$(id -un):\$(id -gn)\" $(shell_quote "${enrollment_remote}"); printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' chmod 0600 $(shell_quote "${enrollment_remote}")"; then
+    if ! run_ssh_captured "${TARGET_BOOTSTRAP_HOST}" "${enroll_log}" "set -euo pipefail; printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' test -x $(shell_quote "${bootstrap_zonctl}"); rm -f -- $(shell_quote "${enrollment_remote}"); printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' $(shell_quote "${bootstrap_zonctl}") cluster-server-enrollment-create --output json --cluster-inventory $(shell_quote "${inventory_remote}") --node-name $(shell_quote "${bootstrap_node}") --server-name $(shell_quote "${node_name}") --enrollment-out $(shell_quote "${enrollment_remote}"); printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' chown \"\$(id -un):\$(id -gn)\" $(shell_quote "${enrollment_remote}"); printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' chmod 0600 $(shell_quote "${enrollment_remote}")"; then
       fail "embedded-etcd enrollment failed for ${node_name}; see ${enroll_log}"
     fi
     fingerprint="$(python3 -c 'import json,sys; lines=open(sys.argv[1], encoding="utf-8").read().splitlines(); hits=[json.loads(x).get("data",{}).get("signerFingerprint","") for x in lines if x.strip().startswith("{") and "signerFingerprint" in x]; print(next((x for x in reversed(hits) if x), ""))' "${enroll_log}")"
