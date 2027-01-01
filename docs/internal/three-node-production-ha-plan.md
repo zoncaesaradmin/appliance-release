@@ -3321,3 +3321,52 @@ still validates the existing enrollment and K3s substrate, and preloads every
 selected image in the rebuilt signed export. Installed-appliance upgrades,
 portable cutovers and another-version replacements remain subject to their
 existing lifecycle gates.
+
+### Physical LAN qualification result (2027-01-01)
+
+The final AMD64 signed candidate was
+`local-0.1.26-ha-safety.20270101072507-20270101T084542Z`. Its four packs
+(foundation, app-stack, provider-stack and geo-stack) were verified, published
+and collected from the LAN build host. The three authorized LAN servers
+were factory-reset following a verified portable checkpoint, independently
+preflighted, and enrolled using the explicit HA configuration. The corrected
+same-version candidate completed the unfinished fresh stages and cluster
+finalization. Each server retained its original distinct XFS UUID.
+
+Two further physical findings were corrected:
+
+- Kubelet's shared fsGroup reconciliation changed the installer-owned UUID
+  marker to mode 0664 with the expected shared group. The installer now
+  validates the root-owned regular inode and exact UUID, then restores mode
+  0444 when it sees this specific permission transition. The final signed
+  retry restored the read-only marker on all three hosts.
+- The generic replica placement verifier attempted Kubernetes rollout status
+  on the OnDelete MinIO StatefulSet. The corrected check requires the
+  observed generation, desired replica count, ready and updated members,
+  matching nonempty revisions and distinct enrolled hosts. Tests reject
+  pending revisions, stale generations, unready or co-located members.
+
+All three embedded-etcd servers were Ready. CNPG, JetStream and distributed
+MinIO each had three ready members on distinct enrolled hosts. Installed
+health, smoke, DNS, cluster API and HTTPS checks passed. Client login, session,
+operator and public product API checks passed. The release runner reported
+a warning for five optional authenticated Bills and Water Can scenarios
+because dedicated test sessions were unavailable.
+
+The exact patched Linux AMD64 provider completed the read-only deep shard
+audit against all three running LAN members, including after a successful
+portable recovery backup. The new HA checkpoint
+`recovery-20270101T085349Z-57c066afd3826a76` was copied off the appliance
+and independently authenticated against the installed release identity,
+cluster identity and receipt-pinned metadata. The cluster-wide writer fence
+reported the released phase with ten deployment scale records. All three
+storage and messaging members remained ready afterward.
+
+All four repositories passed their mandatory verification targets during
+the qualification. The state, regional and cluster Terraform modules
+passed nine mocked plan tests. The LAN installation and actual AMD64
+provider checks satisfy the physical installation gate for proceeding to
+a separately authorized private AWS qualification cluster. Actual AWS
+IAM/SSM access, ALB and Cloudflare routing, S3 endpoint delivery, on-demand
+runner lifecycle, three-AZ failure behavior, capacity and disaster restore
+remain qualification requirements before production promotion.
