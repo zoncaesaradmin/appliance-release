@@ -2911,3 +2911,102 @@ failures and short local API interruptions retain the existing
 connector behavior. Repeat the full physical and asymmetric
 qualification on the corrected signed release; preserve both observers'
 raw measurements and the original recovery checkpoints.
+
+#### 2027-01-01 corrected signed LAN qualification
+
+The corrected retained-data release `0.1.25-ha-partition.20270101003226`
+completed the normal release loop on its first attempt. The signed
+platform/UI pins select `f405189643b5af1cf23823646d51cea5ae17248c`
+and `98ee90671151cceb42a3c7ac8094f319ece8b784` respectively. Installer
+commit `61f5a1be9b5c7248167a3b1fd9c1620df3c3d9` contains the connector
+correction. The existing signed Bills and Water Can releases were
+retained. The live installation matched the corrected origin bridge
+on each server; both CNPG controllers and all three PostgreSQL instance
+managers used their own node's Kubernetes API endpoint.
+
+All six fault scenarios completed with no errors in the drill reports,
+with the failed member restored and all data verified before starting
+the next scenario. Recovery is measured in seconds from the scheduled
+fault trigger to the first stable acknowledgement/expected response,
+including the time until the last failed sample. HTTP covers the UI,
+authentication, setup, Bills and Water Can routes across both public
+observers. Raw public timing also counts DNS/TCP/TLS failures before
+an HTTP response exists.
+
+| Scenario | Stable synchronous SQL writes | Public HTTP (both observers) | Second observer raw public | Devhost raw public |
+| --- | ---: | ---: | ---: | ---: |
+| Asymmetric PostgreSQL primary partition (152) | 48.313 | 49.023 | 48.127 | 75.130 |
+| Asymmetric CNPG leader partition (153) | 31.172 | 42.291 | 33.720 | 80.031 |
+| Full partition of PostgreSQL primary and CNPG leader (155) | 51.060 | 53.655 | 52.929 | 67.703 |
+| Physical outage of 153, controller-manager and CNPG leader | 0 | 35.271 | 35.271 | 97.481 |
+| Physical outage of 152, controller-manager and PostgreSQL primary | 52.809 | 55.145 | 54.881 | 126.154 |
+| Physical outage of 155, controller-manager, CNPG leader and PostgreSQL primary | 54.484 | 57.510 | 56.129 | 137.543 |
+
+- The asymmetric tests kept the affected node reachable from the test
+  host and public network while blocking the selected cluster paths.
+  The isolated connectors withdrew within 9.736–14.602 seconds in all
+  three partition scenarios, including the full partition. The old
+  PostgreSQL primary was observed fenced before the new writable primary
+  recovered. The CNPG leader transfer was observed within 23.692 seconds
+  in the full partition; the new primary lease was observed within
+  44.713 seconds. The connectors reconnected automatically at rejoin.
+- All three physical outages induced controller-manager leadership
+  transfer, observed in 13.68–14.49 seconds. When the old PostgreSQL
+  primary was lost, the new writable endpoint was observed in
+  52.38–52.53 seconds. The 153 outage preserved uninterrupted SQL commits.
+- Surviving auth and channel-integration clients connected to new NATS
+  brokers in 14.49–16.01 seconds when their broker was lost. Pod UIDs and
+  restart counts were unchanged. The real OTP worker acknowledged test
+  events while each physical node was offline. All replicated JetStream
+  groups became current again within 25.65–52.16 seconds from returning
+  broker rejoin, with zero recovery evictions. All five production
+  replication groups were current after fixture removal and durable
+  consumer acknowledgement floors were preserved.
+- There were 2,104 continuous SQL commit attempts on the corrected
+  release, including 1,897 acknowledged transactions. Every acknowledged
+  row and its payload were verified; six additional rows whose client
+  acknowledgement was indeterminate were also present and verified.
+  The first candidate separately preserved all 661 acknowledged rows.
+  Fresh SQL writes across all five databases, object writes and durable
+  stream writes succeeded during the corrected outages. All eight
+  synthetic object/stream records (two baseline and six outage records)
+  were verified before fixture removal. The pre/post production row
+  audit found no missing original rows, no reduced table row counts and
+  unchanged mini-app identities and claims. Changes to the eight
+  control-plane tables were audited as release, maintenance, audit and
+  session updates; all other audited tables were identical.
+- The encrypted portable recovery checkpoints before and after the
+  exercise independently authenticated all required artifacts, including
+  all five database dumps, original object contents, production streams,
+  durable consumer inventories, appliance and cluster identities. Final
+  `zonctl status` and `zonctl verify` both passed, all three nodes returned
+  to health and only the drill fixtures and staged tools were removed.
+  No factory reset was required. The mini-app qualification covered
+  workload availability, public entrypoints, retained storage and the
+  Bills database. Authenticated end-user/provider business transactions
+  were outside the authorized test scope.
+
+The application-layer recovery objective of less than 60 seconds was
+met for every corrected scenario. The strict public client objective
+remains open: the devhost recorded 65 intermittent TCP connection
+failures before TLS across the six outages, extending its raw sampling
+windows up to 137.543 seconds. The second observer (a separate LAN
+build host sharing the WAN connection) experienced zero such failures
+and all of its raw recovery measurements were under 60 seconds. Keep
+both metrics and phase-specific timeout monitoring. This evidence
+establishes the connector-origin correction and observed application
+recovery, while the source of the isolated devhost connection failures
+remains unproven. The LAN exercise alone cannot establish a universal
+end-to-end public client recovery guarantee.
+
+Evidence (protected local qualification directories):
+
+- Initial candidate: `/Users/zoncaesar/.run/zon-ha-partition-qualification-20270101T001332Z`.
+- Corrected candidate: `/Users/zoncaesar/.run/zon-ha-partition-qualification-20270101T003226Z`.
+- Corrected release report: `/Users/zoncaesar/.run/appliance-release-loop/20270101T003451Z/attempt-1/release-run/release-report.md`.
+- Corrected qualification records include `actual-recovery-metrics.json`,
+  `commit-verification.json`, `controller-broker-metrics.json`,
+  `nats-failover-metrics.json`, `post-drill-comparison.json`,
+  `changed-table-row-audit.json`, `backup-content-comparison.json`,
+  `production-consumer-ack-floor-comparison.json`, `final-nats-convergence.json`,
+  `final-zonctl-status.json` and `final-zonctl-verify.json`.
