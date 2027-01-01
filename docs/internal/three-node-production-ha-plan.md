@@ -2767,3 +2767,105 @@ gates and storage durability were exercised. Authenticated individual
 customer and provider transactions remain unrun without those sessions.
 
 Evidence: `/Users/zoncaesar/.run/zon-ha-latency-qualification-20261231T181410Z`.
+
+### Asymmetric network partition recovery
+
+The signed LAN qualification identified two different API paths during the
+host-path partition. The affected CNPG operator could continue reaching the
+shared Kubernetes API Service through pod-originated traffic and renewing
+its controller lease, while its instance-status requests failed. The
+surviving controller also experienced timeouts selecting the unavailable
+API endpoint. The old database primary became unavailable, no synchronous
+write was acknowledged during the 106-second isolation, and writes
+resumed only following reconnection. Complete host and pod isolation
+already exercised automatic controller and database failover successfully.
+
+Make local Kubernetes API connectivity part of CNPG lease ownership.
+Each enrolled embedded-etcd server has its own API listener at port 6443
+and a TLS SAN derived from the validated inventory. Use the supported Kubernetes
+downward API field `status.hostIP` for `KUBERNETES_SERVICE_HOST` and set
+`KUBERNETES_SERVICE_PORT` to `6443` in both the upstream CNPG operator
+deployment and the product CNPG Cluster's instance environment. The
+mounted service account and trusted cluster CA authenticate that connection
+normally. The controller deployment retains its distinct-host placement
+and adds required inventory-node affinity. The local-volume placement
+already binds the PostgreSQL instances to the enrolled servers, and
+the database network policy permits the inventory API endpoints.
+
+When the local embedded-etcd member loses its path to quorum, its API
+cannot commit lease renewals. The isolated operator's existing lease
+expires and a controller on a healthy server can acquire leadership.
+The isolated database instance manager also loses its local API lease
+renewal path, so CNPG's existing primary isolation and promotion rules
+can execute. A failure to reach the required database quorum must continue
+to block promotion. This policy avoids a separate controller or watchdog
+that could compete with CNPG for ownership. It applies to both standard
+and HA availability using the same inventory-based architecture, including
+a single enrolled server. A single-server loss still requires that server
+to recover.
+
+Apply the policy using the existing pinned CloudNativePG 1.31.0 operator
+chart and signed product chart in a full infrastructure release. The
+operator rolls one replica at a time with no required spare placement
+slot; the CNPG operator directs the database instance reconciliation and
+preserves the retained local volumes. Install and upgrade wait for the
+operator rollout and verify each ready controller's actual node, host IP,
+and API environment, followed by the same effective checks on every
+PostgreSQL instance, the observed ready primary and the existing WAL
+retry policy. Retain primary isolation, required synchronous durability,
+failover quorum and the existing lease timings.
+
+Local qualification must render the checksum-verified upstream operator
+chart for one and three servers, exercise the product Cluster render for
+standard and HA profiles, and reject stale, misplaced or incorrectly
+bound pods at the installer readiness gate. The normal release remains
+manifest-driven and air-gapped; this change adds no runtime inputs.
+
+After local verification, the next signed LAN qualification should:
+
+1. Exercise the three sequential physical failures and simultaneous
+   primary/controller loss with continuous acknowledged synchronous
+   writes, verified fixture integrity and full provider convergence after
+   each rejoin.
+2. Repeat the observed host-path partition with the PostgreSQL primary
+   and CNPG controller leader on the affected node if they are naturally
+   co-located. Keep the fault active until the surviving controller
+   acquires the lease and synchronous commits recover independently of
+   network restoration. Confirm the isolated operator and primary can no
+   longer renew through their local endpoints. Exercise comprehensive
+   host/pod isolation as well, and confirm a lost database quorum still
+   prevents unsafe promotion.
+3. Record the first and last failed public TCP/TLS/HTTP samples and stable
+   successful responses separately from confirmed database commits.
+   For fault types with reachable surviving quorum, the target remains
+   stable service recovery within 60 seconds. A partition that preserves
+   local API quorum but independently blocks database instance traffic is
+   a separate fault shape to observe during qualification.
+
+Keep public monitoring as a developer-side, finite GET sampler. The
+optional `scripts/monitor-public-ha.py` command captures the five-route
+qualification using the existing core UI/auth/setup checks and the named
+mini-app pages. It records HTTP status, content validity, DNS, TCP, TLS
+and response timing, the connect address and probe timestamps. It performs
+no automatic retries. A second observer on an independent network can
+run the same command with the same duration; a separate direct-origin
+observer can use `--resolve` if its DNS/TLS configuration supports that
+path. For example, with the desired public origin supplied through the
+local shell:
+
+```bash
+python3 scripts/monitor-public-ha.py \
+  --origin "$PUBLIC_ORIGIN" --duration 240 \
+  --mini-app bills=Bills --mini-app 'water-can=Water Can' \
+  > public-availability.jsonl
+```
+
+A TCP timeout before TLS is recorded as an observed client connection
+failure. Compare it with the independent public and direct-origin
+samples before attributing it to appliance recovery. Keep the existing
+normal release gates and application readiness checks.
+
+References: [Kubernetes Downward API](https://kubernetes.io/docs/concepts/workloads/pods/downward-api/),
+[client-go in-cluster API configuration](https://github.com/kubernetes/client-go/blob/master/rest/config.go),
+[CNPG 1.31 failover policy](https://cloudnative-pg.io/docs/1.31/failover/),
+and [CNPG 1.31 instance configuration](https://cloudnative-pg.io/docs/1.31/cluster_conf/).
