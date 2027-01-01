@@ -3277,3 +3277,36 @@ blocked by its x86 emulator's Go runtime address-space failure. Physical
 AMD64 provider and signed deployment qualification therefore remains required.
 Cloud provisioning, signed release publication, and physical LAN or AWS
 validation were not performed in this local safety-fix pass.
+
+### Physical LAN qualification: filesystem identity correction
+
+The first signed AMD64 candidate completed a fresh three-server installation
+with the standard availability policy and passed its installed checks. The
+patched MinIO binary reported the reviewed identity on a real Linux AMD64
+server. A subsequent ordinary portable backup succeeded, was authenticated
+off-appliance, and the new shared backup writer fence reached the released
+phase with its exact deployment scale receipt. Five authenticated mini-app
+scenarios remained unrun because dedicated test sessions were unavailable.
+
+The first fresh HA-profile finalization then rejected two valid local XFS
+volumes: the two machines had different filesystem UUIDs but the same Linux
+statfs ID because both used `/dev/loop0`. Device-derived statfs IDs are scoped
+to a machine and can also change on reboot, including with AWS NVMe storage.
+The installer now enrolls the verified XFS UUID, records an installer-owned
+read-only UUID marker on the actual retained filesystem, and publishes a
+node-specific immutable identity map. The MinIO init container checks XFS
+and that marker against the enrolled UUID. The exact-mount systemd UUID
+guard remains the startup gate. A fresh signed stage retry also records the
+identity on already-staged members. Old identity-map objects keep their
+original names and cannot silently authorize the new check.
+
+The LAN qualification used the existing separate artifact server and the
+exact approved seeded AMD64 OCI archive. Coordinated retirement authenticated
+a portable checkpoint and independently preflighted all three reset targets
+using the signed candidate CLI. The 8 GiB test loop filesystems had less
+than 8 GiB free after XFS overhead, so the operator grew each in place to
+12 GiB with its original UUID. The install-time free-capacity guard remains
+unchanged. The direct clustered discard shortcut continues to require
+explicit coordinated retirement; the standard and HA configurations are
+separate and the HA test selects clustered messaging and distributed blob
+storage explicitly.
