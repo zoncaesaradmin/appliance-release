@@ -132,8 +132,8 @@ when the source appliance is unavailable.
 
 Extend the existing `/api/v1/system-backups` model to create, list, and inspect
 backups, preview and start a restore, and report operation and component status
-for the three scopes. Console Backup & Restore, the Geo workspace, and the CLI
-use the same inventory and operation semantics. Store job state outside the
+for full and configuration recovery. Console Backup & Restore and the CLI
+use the same inventory and operation semantics. Geo-only publication and apply use the canonical Geo snapshot domain API; full checkpoints may reference the same immutable snapshot artifacts without introducing parallel publication endpoints. Store job state outside the
 databases being restored. Keep `zonctl` usable for local and install-time
 recovery when the API is unavailable.
 
@@ -147,13 +147,9 @@ capture, verify, and restore behavior with explicit dependencies. Adding a
 future component requires defining its scope and dependencies before it can be
 offered for restore.
 
-Keep the existing Geo list, export, and load routes as compatibility adapters
-while updating the Geo workspace and contract clients. Preserve access to
-existing snapshot IDs and their configured storage locations. Qualify those
-reads and loads before retiring legacy routes. Publish new snapshots through
-the common model without creating a second copy for compatibility. Update the
-domain OpenAPI sources, generated clients, authorization tests, and operator
-documentation together when implementing the change.
+Geo publication and application use the canonical `/api/v1/geo/snapshots` collection and `/api/v1/geo/snapshots/apply` action. The Operator workspace uses the existing operator session and the common verified snapshot serializer. Full recovery captures Geo as a component and keeps configuration and full-appliance permissions separately enforced. The publication history is an operator-managed durable source, and a consuming appliance captures its local geodata and applied publication receipt. Restoring a consumer requires its recorded source and supplied source credentials. Capturing external authoring history within a full recovery archive still requires its verified external recovery adapter.
+
+No Geo-only profile is introduced in this change. The existing profile selects GeoData and the deployment config selects local authoring or an explicitly published source. Retain modular service boundaries for future profile composition.
 
 ### Operator controls and recovery gates
 

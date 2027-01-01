@@ -169,7 +169,7 @@ Notes:
   and `install.tls_key_file` paths (plus optional `install.tls_secret_name`);
   the SAN setting does not modify that public certificate or provide its key,
   so it is not a substitute for those fields.
-- Geo-Zone snapshots are enabled at install time with `install.geo_snapshot`.
+- Geo-Zone snapshots are enabled at install time with `install.geo_snapshot`. Set `consumer: true` for the existing application-core profile to consume the configured published Geo prefix without local authoring. With consumer mode enabled, `sync_interval` defaults to `24h`; the appliance keeps its last applied local dataset when the source is unavailable.
   Supply the S3-compatible `endpoint`, `bucket`, `region`, optional `prefix`,
   and a protected mode-0600 `credentials_file` containing only
   `{"accessKey":"...","secretKey":"..."}`. The runner transfers that

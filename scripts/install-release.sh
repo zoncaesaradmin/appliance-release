@@ -62,6 +62,8 @@ Optional:
   GEO_SNAPSHOT_BUCKET          Bucket holding Geo-Zone snapshots.
   GEO_SNAPSHOT_REGION          S3 signing region.
   GEO_SNAPSHOT_PREFIX          Object prefix (default: geo/zones).
+  GEO_SNAPSHOT_CONSUMER        Consume an explicitly published dataset.
+  GEO_SNAPSHOT_SYNC_INTERVAL   Synchronization interval (default: 24h).
   GEO_SNAPSHOT_CREDENTIALS_FILE
                                Protected JSON with accessKey and secretKey.
   --help, -h                   Show this help
@@ -125,6 +127,8 @@ GEO_SNAPSHOT_ENDPOINT="${GEO_SNAPSHOT_ENDPOINT:-}"
 GEO_SNAPSHOT_BUCKET="${GEO_SNAPSHOT_BUCKET:-}"
 GEO_SNAPSHOT_REGION="${GEO_SNAPSHOT_REGION:-}"
 GEO_SNAPSHOT_PREFIX="${GEO_SNAPSHOT_PREFIX:-}"
+GEO_SNAPSHOT_CONSUMER="${GEO_SNAPSHOT_CONSUMER:-}"
+GEO_SNAPSHOT_SYNC_INTERVAL="${GEO_SNAPSHOT_SYNC_INTERVAL:-}"
 GEO_SNAPSHOT_CREDENTIALS_FILE="${GEO_SNAPSHOT_CREDENTIALS_FILE:-}"
 BOOTSTRAP_MODE="${BOOTSTRAP_MODE:-fresh}"
 RECOVERY_SET_PATH="${RECOVERY_SET_PATH:-}"
@@ -368,7 +372,10 @@ if [[ -n "${GEO_SNAPSHOT_ENABLED}" && "${GEO_SNAPSHOT_ENABLED}" != "true" && "${
   echo "install-release: GEO_SNAPSHOT_ENABLED must be true or false" >&2
   exit 2
 fi
-if [[ -n "${GEO_SNAPSHOT_ENDPOINT}" || -n "${GEO_SNAPSHOT_BUCKET}" || -n "${GEO_SNAPSHOT_REGION}" || -n "${GEO_SNAPSHOT_PREFIX}" || -n "${GEO_SNAPSHOT_CREDENTIALS_FILE}" || "${GEO_SNAPSHOT_ENABLED}" == "true" || "${GEO_SNAPSHOT_ENABLED}" == "1" ]]; then
+if [[ -n "${GEO_SNAPSHOT_CONSUMER}" && "${GEO_SNAPSHOT_CONSUMER}" != "true" && "${GEO_SNAPSHOT_CONSUMER}" != "false" && "${GEO_SNAPSHOT_CONSUMER}" != "1" && "${GEO_SNAPSHOT_CONSUMER}" != "0" ]]; then
+  echo "install-release: GEO_SNAPSHOT_CONSUMER must be true or false" >&2; exit 2
+fi
+if [[ -n "${GEO_SNAPSHOT_ENDPOINT}" || -n "${GEO_SNAPSHOT_BUCKET}" || -n "${GEO_SNAPSHOT_REGION}" || -n "${GEO_SNAPSHOT_PREFIX}" || -n "${GEO_SNAPSHOT_CONSUMER}" || -n "${GEO_SNAPSHOT_SYNC_INTERVAL}" || -n "${GEO_SNAPSHOT_CREDENTIALS_FILE}" || "${GEO_SNAPSHOT_ENABLED}" == "true" || "${GEO_SNAPSHOT_ENABLED}" == "1" ]]; then
   if [[ "${GEO_SNAPSHOT_ENABLED}" != "true" && "${GEO_SNAPSHOT_ENABLED}" != "1" ]]; then
     echo "install-release: GEO_SNAPSHOT_ENABLED must be true when Geo snapshot settings are supplied" >&2
     exit 2
@@ -907,6 +914,12 @@ if [[ "${GEO_SNAPSHOT_ENABLED}" == "true" || "${GEO_SNAPSHOT_ENABLED}" == "1" ]]
   lifecycle_args+=(--geo-snapshot-region "${GEO_SNAPSHOT_REGION}")
   if [[ -n "${GEO_SNAPSHOT_PREFIX}" ]]; then
     lifecycle_args+=(--geo-snapshot-prefix "${GEO_SNAPSHOT_PREFIX}")
+  fi
+  if [[ "${GEO_SNAPSHOT_CONSUMER}" == "true" || "${GEO_SNAPSHOT_CONSUMER}" == "1" ]]; then
+    lifecycle_args+=(--geo-snapshot-consumer)
+  fi
+  if [[ -n "${GEO_SNAPSHOT_SYNC_INTERVAL}" ]]; then
+    lifecycle_args+=(--geo-snapshot-sync-interval "${GEO_SNAPSHOT_SYNC_INTERVAL}")
   fi
   lifecycle_args+=(--geo-snapshot-credentials-file "${GEO_SNAPSHOT_CREDENTIALS_FILE}")
 fi

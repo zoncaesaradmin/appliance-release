@@ -214,11 +214,16 @@ GEO_SNAPSHOT_ENDPOINT="$(config_get_optional "${INSTALL_CONFIG}" "install.geo_sn
 GEO_SNAPSHOT_BUCKET="$(config_get_optional "${INSTALL_CONFIG}" "install.geo_snapshot.bucket" || true)"
 GEO_SNAPSHOT_REGION="$(config_get_optional "${INSTALL_CONFIG}" "install.geo_snapshot.region" || true)"
 GEO_SNAPSHOT_PREFIX="$(config_get_optional "${INSTALL_CONFIG}" "install.geo_snapshot.prefix" || true)"
+GEO_SNAPSHOT_CONSUMER="$(config_get_optional "${INSTALL_CONFIG}" "install.geo_snapshot.consumer" || true)"
+GEO_SNAPSHOT_SYNC_INTERVAL="$(config_get_optional "${INSTALL_CONFIG}" "install.geo_snapshot.sync_interval" || true)"
 GEO_SNAPSHOT_CREDENTIALS_FILE="$(config_get_optional "${INSTALL_CONFIG}" "install.geo_snapshot.credentials_file" || true)"
 if [[ -n "${GEO_SNAPSHOT_ENABLED}" && "${GEO_SNAPSHOT_ENABLED}" != "true" && "${GEO_SNAPSHOT_ENABLED}" != "false" && "${GEO_SNAPSHOT_ENABLED}" != "1" && "${GEO_SNAPSHOT_ENABLED}" != "0" ]]; then
   fail "install.geo_snapshot.enabled must be true or false"
 fi
-if [[ -n "${GEO_SNAPSHOT_ENDPOINT}" || -n "${GEO_SNAPSHOT_BUCKET}" || -n "${GEO_SNAPSHOT_REGION}" || -n "${GEO_SNAPSHOT_PREFIX}" || -n "${GEO_SNAPSHOT_CREDENTIALS_FILE}" || "${GEO_SNAPSHOT_ENABLED}" == "true" || "${GEO_SNAPSHOT_ENABLED}" == "1" ]]; then
+if [[ -n "${GEO_SNAPSHOT_CONSUMER}" && "${GEO_SNAPSHOT_CONSUMER}" != "true" && "${GEO_SNAPSHOT_CONSUMER}" != "false" && "${GEO_SNAPSHOT_CONSUMER}" != "1" && "${GEO_SNAPSHOT_CONSUMER}" != "0" ]]; then
+  fail "install.geo_snapshot.consumer must be true or false"
+fi
+if [[ -n "${GEO_SNAPSHOT_ENDPOINT}" || -n "${GEO_SNAPSHOT_BUCKET}" || -n "${GEO_SNAPSHOT_REGION}" || -n "${GEO_SNAPSHOT_PREFIX}" || -n "${GEO_SNAPSHOT_CONSUMER}" || -n "${GEO_SNAPSHOT_SYNC_INTERVAL}" || -n "${GEO_SNAPSHOT_CREDENTIALS_FILE}" || "${GEO_SNAPSHOT_ENABLED}" == "true" || "${GEO_SNAPSHOT_ENABLED}" == "1" ]]; then
   [[ "${GEO_SNAPSHOT_ENABLED}" == "true" || "${GEO_SNAPSHOT_ENABLED}" == "1" ]] || fail "install.geo_snapshot.enabled must be true when Geo snapshot settings are supplied"
   [[ "${GEO_SNAPSHOT_ENDPOINT}" =~ ^https?://[^[:space:]]+$ ]] || fail "install.geo_snapshot.endpoint must be an absolute http(s) URL"
   [[ -n "${GEO_SNAPSHOT_BUCKET}" ]] || fail "install.geo_snapshot.bucket is required when snapshots are enabled"
@@ -800,6 +805,8 @@ geo_snapshot_endpoint=$(shell_quote "${GEO_SNAPSHOT_ENDPOINT}")
 geo_snapshot_bucket=$(shell_quote "${GEO_SNAPSHOT_BUCKET}")
 geo_snapshot_region=$(shell_quote "${GEO_SNAPSHOT_REGION}")
 geo_snapshot_prefix=$(shell_quote "${GEO_SNAPSHOT_PREFIX}")
+geo_snapshot_consumer=$(shell_quote "${GEO_SNAPSHOT_CONSUMER}")
+geo_snapshot_sync_interval=$(shell_quote "${GEO_SNAPSHOT_SYNC_INTERVAL}")
 geo_snapshot_credentials_file=$(shell_quote "${GEO_SNAPSHOT_CREDENTIALS_PATCH}")
 embedded_etcd_operation=$(shell_quote "${EMBEDDED_ETCD_OPERATION}")
 application_only_refresh=$(shell_quote "${APPLICATION_ONLY_REFRESH}")
@@ -841,6 +848,8 @@ export PATCH_GEO_SNAPSHOT_ENDPOINT=\"\${geo_snapshot_endpoint}\"
 export PATCH_GEO_SNAPSHOT_BUCKET=\"\${geo_snapshot_bucket}\"
 export PATCH_GEO_SNAPSHOT_REGION=\"\${geo_snapshot_region}\"
 export PATCH_GEO_SNAPSHOT_PREFIX=\"\${geo_snapshot_prefix}\"
+export PATCH_GEO_SNAPSHOT_CONSUMER=\"\${geo_snapshot_consumer}\"
+export PATCH_GEO_SNAPSHOT_SYNC_INTERVAL=\"\${geo_snapshot_sync_interval}\"
 export PATCH_GEO_SNAPSHOT_CREDENTIALS_FILE=\"\${geo_snapshot_credentials_file}\"
 export PATCH_APPLICATION_ONLY_REFRESH=\"\${application_only_refresh}\"
 
@@ -892,6 +901,8 @@ geo_snapshot_endpoint = os.environ[\"PATCH_GEO_SNAPSHOT_ENDPOINT\"]
 geo_snapshot_bucket = os.environ[\"PATCH_GEO_SNAPSHOT_BUCKET\"]
 geo_snapshot_region = os.environ[\"PATCH_GEO_SNAPSHOT_REGION\"]
 geo_snapshot_prefix = os.environ[\"PATCH_GEO_SNAPSHOT_PREFIX\"]
+geo_snapshot_consumer = os.environ[\"PATCH_GEO_SNAPSHOT_CONSUMER\"]
+geo_snapshot_sync_interval = os.environ[\"PATCH_GEO_SNAPSHOT_SYNC_INTERVAL\"]
 geo_snapshot_credentials_file = os.environ[\"PATCH_GEO_SNAPSHOT_CREDENTIALS_FILE\"]
 application_only_refresh = os.environ[\"PATCH_APPLICATION_ONLY_REFRESH\"]
 text = Path(path).read_text(encoding=\"utf-8\")
@@ -944,6 +955,8 @@ text = set_assign(text, \"GEO_SNAPSHOT_ENDPOINT\", geo_snapshot_endpoint)
 text = set_assign(text, \"GEO_SNAPSHOT_BUCKET\", geo_snapshot_bucket)
 text = set_assign(text, \"GEO_SNAPSHOT_REGION\", geo_snapshot_region)
 text = set_assign(text, \"GEO_SNAPSHOT_PREFIX\", geo_snapshot_prefix)
+text = set_assign(text, \"GEO_SNAPSHOT_CONSUMER\", geo_snapshot_consumer)
+text = set_assign(text, \"GEO_SNAPSHOT_SYNC_INTERVAL\", geo_snapshot_sync_interval)
 text = set_assign(text, \"GEO_SNAPSHOT_CREDENTIALS_FILE\", geo_snapshot_credentials_file)
 text = set_assign(text, \"EMBEDDED_ETCD_OPERATION\", embedded_etcd_operation)
 text = set_assign(text, \"CLUSTER_INVENTORY_FILE\", cluster_inventory_file)

@@ -158,7 +158,7 @@ install:
   # application-core includes provider workflows and Geo zone editing. Publish
   # build_flow.appliance_packs: foundation,app-stack,provider-stack,geo-stack.
   # Providers open /provider/login on the provider host; employees open
-  # /geo/login on the app host; / stays /app/login.
+  # /operator/login and open Geo from the Operator workspace; / stays /app/login.
 
   # External application origin is independent from the internal appliance
   # identity above. For a local named Cloudflare Tunnel, Cloudflare terminates
@@ -213,6 +213,8 @@ install:
   #   bucket: zonity-snapshots-prod
   #   region: ap-south-1
   #   prefix: geo/zones
+  #   consumer: false  # true for a read-only published source
+  #   sync_interval: ""  # consumer mode defaults to 24h
   #   credentials_file: /Users/me/secrets/geo-snapshot-credentials.json
 
   # New embedded-etcd releases stage only empty inventory-matched hosts.
@@ -317,7 +319,7 @@ client_verification:
 # ==========================================================================
 #
 # Publish foundation,app-stack,provider-stack,geo-stack.
-# / stays /app/login. Employees open /geo/login on the same host.
+# / stays /app/login. Operators open /operator/login and choose Geo.
 #
 # install:
 #   appliance_profile: application-core
