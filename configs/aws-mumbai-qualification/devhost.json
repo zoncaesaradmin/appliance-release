@@ -1,0 +1,122 @@
+{
+  "build_host": {
+    "alias": "zonsys@192.168.1.151"
+  },
+  "target_host": {
+    "mode": "aws_private",
+    "cluster_id": "aws-qual-01"
+  },
+  "report": {
+    "final_ok": true
+  },
+  "aws": {
+    "state_bucket": "replace-zon-mumbai-state",
+    "state_prefix": "zon",
+    "work_dir": "~/.run/zon-aws-infra",
+    "regional": {
+      "name": "zon-mumbai-qual",
+      "account_id": "000000000000",
+      "region": "ap-south-1",
+      "vpc_cidr": "10.40.0.0/16",
+      "zones": {
+        "aps1-az1": {
+          "public_cidr": "10.40.0.0/24",
+          "private_cidr": "10.40.10.0/24",
+          "ipv6_index": 1
+        },
+        "aps1-az2": {
+          "public_cidr": "10.40.1.0/24",
+          "private_cidr": "10.40.11.0/24",
+          "ipv6_index": 2
+        },
+        "aps1-az3": {
+          "public_cidr": "10.40.2.0/24",
+          "private_cidr": "10.40.12.0/24",
+          "ipv6_index": 3
+        }
+      },
+      "management_az_id": "aps1-az1",
+      "release_bucket": "replace-zon-mumbai-releases",
+      "report_bucket": "replace-zon-mumbai-reports",
+      "backup_bucket": "replace-zon-mumbai-backups",
+      "certificate_arn": "arn:aws:acm:ap-south-1:000000000000:certificate/replace-me",
+      "additional_certificates": [],
+      "trust_store_arn": "arn:aws:elasticloadbalancing:ap-south-1:000000000000:truststore/replace-me/0000000000000000",
+      "cloudflare_ipv6_cidrs": [
+        "2400:cb00::/32",
+        "2606:4700::/32",
+        "2803:f800::/32",
+        "2405:b500::/32",
+        "2405:8100::/32",
+        "2a06:98c0::/29",
+        "2c0f:f248::/32"
+      ],
+      "cloudflare_ipv4_cidrs": [],
+      "ip_address_type": "dualstack-without-public-ipv4",
+      "egress": "none",
+      "idle_timeout": 300
+    },
+    "clusters": {
+      "aws-qual-01": {
+        "name": "aws-qual-01",
+        "architecture": "amd64",
+        "node_ami_id": "ami-00000000000000001",
+        "runner_ami_id": "ami-00000000000000002",
+        "node_ssh_key_name": "zon-aws-qual-node",
+        "runner_ssh_key_name": "zon-aws-qual-runner",
+        "nodes": {
+          "zon-1": {
+            "az_id": "aps1-az1",
+            "instance_type": "t3.medium",
+            "root_gib": 32,
+            "data_gib": 64,
+            "blob_gib": 32
+          },
+          "zon-2": {
+            "az_id": "aps1-az2",
+            "instance_type": "t3.medium",
+            "root_gib": 32,
+            "data_gib": 64,
+            "blob_gib": 32
+          },
+          "zon-3": {
+            "az_id": "aps1-az3",
+            "instance_type": "t3.medium",
+            "root_gib": 32,
+            "data_gib": 64,
+            "blob_gib": 32
+          }
+        },
+        "bootstrap_slot": "zon-1",
+        "app_hostname": "app-aws-qual.zonited.com",
+        "hostnames": [
+          "app-aws-qual.zonited.com",
+          "channels-aws-qual.zonited.com"
+        ],
+        "listener_priority": 100,
+        "runner_az_id": "aps1-az1",
+        "runner_instance_type": "m6i.large",
+        "runner_disk_gib": 60
+      }
+    },
+    "backup_schedule": {
+      "enabled": false,
+      "max_age_hours": 24
+    },
+    "deployment": {
+      "purpose": "qualification",
+      "operation": "fresh",
+      "change_id": "aws-qual-01-initial-001",
+      "receipt_file": "~/.run/zon-aws-infra/000000000000/ap-south-1/zon-mumbai-qual/clusters/aws-qual-01/cluster_receipt.json",
+      "release_run_dir": "~/.run/appliance-release-loop/20270101T084125Z/attempt-1/release-run",
+      "trusted_signing_key_sha256": "050c3b8108a43810451c22e0d9d9ecb0011c11851e7024305639957288674bcb",
+      "approved_release_id": "replace-after-inspect-export",
+      "approved_export_sha256": "replace-after-inspect-export",
+      "backup_staging_min_free_gib": 10,
+      "backup_source_change_id": "aws-qual-01-initial-001",
+      "recovery_key_dir": "~/.run/zon-aws-recovery-keys",
+      "runner_identity_file": "~/.ssh/zon-aws-qual-runner",
+      "node_identity_file": "~/.ssh/zon-aws-qual-node"
+    }
+  }
+}

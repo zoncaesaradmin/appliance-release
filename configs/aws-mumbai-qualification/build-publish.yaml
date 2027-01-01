@@ -1,0 +1,34 @@
+# Reuse the LAN build and signed export used for the physical HA qualification.
+# A future new candidate uses an explicitly reviewed new release.version.
+release_workspace:
+  remote_build_root: /home/zonsys/appliance-build
+  remote_repo_source: https://github.com/zoncaesaradmin/appliance-release.git
+  remote_repo_ref: main
+
+release:
+  version: 0.1.26-ha-safety.20270101072507
+  update_source_pins: false
+  publish_latest_alias: false
+
+build_flow:
+  mode: offline
+  target_arch: amd64
+  appliance_packs: foundation,app-stack,provider-stack,geo-stack
+  third_party_freeze:
+    mode: auto
+    root: /var/cache/zon-third-party
+  offline_image_pull:
+    registry_env: DEV_REGISTRY
+    image_repo_env: DEV_IMAGE_REPO
+    image_name_env: DEV_IMAGE_NAME
+    image_tag_env: DEV_IMAGE_TAG
+    username_env: DEV_REGISTRY_USER
+    token_env: DEV_REGISTRY_TOKEN
+    tls_verify_env: DEV_REGISTRY_TLS_VERIFY
+
+bundle_store:
+  mode: appliance_files
+  registry_env: DEV_REGISTRY
+  username_env: DEV_REGISTRY_USER
+  token_env: DEV_REGISTRY_TOKEN
+  tls_verify_env: DEV_REGISTRY_TLS_VERIFY
