@@ -10,9 +10,13 @@ export ZON_WS="$HOME/ws"
 
 ## Stage a developer kit release
 
-**Platform developer.** Keep `appliance-code`, `appliance-release` and
-`zonity-website` under `ZON_WS`. Commit the kit changes with the new version in
-`appliance-code/mini-apps/kit/VERSION` and leave that checkout clean.
+**Platform developer.** Keep `zon-api`, `zonapp-kit-src` (the `zonapp-kit`
+Git checkout), `appliance-code`, `appliance-release` and `zonity-website`
+under `ZON_WS`. Keep the extracted kit at `$ZON_WS/zonapp-kit`. Import your
+reviewed API commit into the kit source with
+`python3 scripts/import-api.py ../zon-api REF` from the kit checkout. Commit
+the kit changes with the new version in `zonapp-kit-src/VERSION` and leave
+that checkout clean.
 
 ```sh
 bash "$ZON_WS/appliance-release/scripts/release-zonapp-kit.sh"
@@ -112,7 +116,7 @@ exact commit. This also runs with `--publish-only` and requires Git credentials
 with branch push permission. A retry with the same source and kit reuses the
 published package and verifies the branch push again.
 
-SDK changes under `appliance-code/mini-apps/kit` trigger the kit release workflow.
+SDK changes in `zonapp-kit-src` trigger the kit release workflow.
 It commits SDK changes and a patch bump when needed, refreshes the local kit,
 and leaves the Developers page, archive and checksum as local changes in
 `zonity-website`. `--refresh-kit` explicitly runs this path, including an app

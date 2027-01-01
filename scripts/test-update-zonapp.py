@@ -146,9 +146,8 @@ class UpdateZonappTest(unittest.TestCase):
         self.assertEqual(self.revision(rebuild=True), (version, revision))
 
     def test_sdk_refresh_commits_kit_and_leaves_website_changes_in_worktree(self):
-        code = self.init_repo("appliance-code")
-        source = code / "mini-apps/kit"
-        source.mkdir(parents=True)
+        code = self.init_repo("zonapp-kit-src")
+        source = code
         (source / "VERSION").write_text("1.0.12\n")
         git(code, "add", "-A")
         git(code, "commit", "-m", "Old SDK")
@@ -176,7 +175,7 @@ class UpdateZonappTest(unittest.TestCase):
         def stage(command, **options):
             self.assertEqual(Path(command[1]).name, "release-zonapp-kit.sh")
             self.assertEqual(options["env"]["ZON_WS"], str(self.workspace))
-            self.assertEqual(git(code, "show", "HEAD:mini-apps/kit/VERSION"), "1.0.13")
+            self.assertEqual(git(code, "show", "HEAD:VERSION"), "1.0.13")
             (kit / "VERSION").write_text("1.0.13\n")
             (kit / "SOURCE_COMMIT").write_text(git(code, "rev-parse", "HEAD") + "\n")
             path = website / "downloads/zonapp-kit/1.0.13/zonapp-kit-v1.tar.gz"

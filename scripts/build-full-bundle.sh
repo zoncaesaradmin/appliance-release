@@ -1821,6 +1821,7 @@ if [[ -z "${ZON_MINI_APP_INPUT_DIR:-}" ]] && ! bool_true "${FREEZE_THIRD_PARTY_O
 fi
 
 stage_pinned_source "${CODE_REPO_SOURCE}" "${PLATFORM_GIT_REVISION}" "${CODE_REPO_DIR}"
+python3 "${CODE_REPO_DIR}/scripts/developer-sources.py" verify
 clone_repo "${CTL_REPO_SOURCE}" "${ctl_git_ref}" "${CTL_REPO_DIR}"
 
 UI_NPM_SOURCE_DIR=""

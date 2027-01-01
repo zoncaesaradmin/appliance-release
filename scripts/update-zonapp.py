@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 APP_ID = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 SSH_HOST = re.compile(r"[a-zA-Z0-9_][a-zA-Z0-9._@:-]*")
-KIT_SOURCE = "mini-apps/kit"
+KIT_SOURCE = "zonapp-kit-src"
 KIT_ARCHIVE = "zonapp-kit-v1.tar.gz"
 INSTALL_RUNNER = r'''set -eu
 directory="$HOME/.local/bin"
@@ -70,34 +70,31 @@ def installed_kit(workspace):
     return (kit / "VERSION").read_text().strip(), (kit / "SOURCE_COMMIT").read_text().strip()
 
 
-def kit_source_changed(code, installed):
+def kit_source_changed(kit_source, installed):
     version, source = installed
-    if (code / KIT_SOURCE / "VERSION").read_text().strip() != version:
+    if (kit_source / "VERSION").read_text().strip() != version:
         return True
-    result = subprocess.run(["git", "-C", code, "diff", "--quiet", source, "HEAD", "--", KIT_SOURCE],
+    result = subprocess.run(["git", "-C", kit_source, "diff", "--quiet", source, "HEAD"],
                             check=False)
     if result.returncode not in (0, 1):
-        raise ValueError(f"cannot compare installed kit source {source} with appliance-code HEAD")
+        return True  # An older extracted kit may have an appliance-code source commit.
     return result.returncode == 1
 
 
 def refresh_kit(workspace, force):
-    code = workspace / "appliance-code"
+    kit_source = workspace / KIT_SOURCE
     website = workspace / "zonity-website"
     installed = installed_kit(workspace)
-    changes = dirty(code, KIT_SOURCE)
-    if not (force or changes or installed is None or kit_source_changed(code, installed)):
+    changes = dirty(kit_source)
+    if not (force or changes or installed is None or kit_source_changed(kit_source, installed)):
         print(f"Using Zonapp Kit {installed[0]}", flush=True)
         return installed[0], False
 
-    if dirty(code, ".", f":(exclude){KIT_SOURCE}"):
-        raise ValueError("release-zonapp-kit.sh requires appliance-code to be clean outside mini-apps/kit")
-
-    version_file = code / KIT_SOURCE / "VERSION"
+    version_file = kit_source / "VERSION"
     version = version_file.read_text().strip()
     downloads = website / "downloads/zonapp-kit"
     archive = downloads / version / KIT_ARCHIVE
-    head = git(code, "rev-parse", "HEAD")
+    head = git(kit_source, "rev-parse", "HEAD")
     archive_source = None
     if archive.is_file():
         with tarfile.open(archive, "r:gz") as package:
@@ -112,7 +109,7 @@ def refresh_kit(workspace, force):
     if current < latest or (current == latest and (changes or existing_source not in (None, head))):
         version = next_patch(latest)
         version_file.write_text(version + "\n")
-    commit(code, f"Release Zonapp Kit {version}", KIT_SOURCE)
+    commit(kit_source, f"Release Zonapp Kit {version}")
     subprocess.run(["bash", ROOT / "scripts/release-zonapp-kit.sh"], check=True,
                    env=dict(os.environ, ZON_WS=str(workspace)))
     return version, installed != installed_kit(workspace)

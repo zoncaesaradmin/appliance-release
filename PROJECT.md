@@ -1,10 +1,12 @@
 # Zon Appliance / Zonited Project Context
 
-Four repositories implement this platform.
+The platform implementation consumes two public developer repositories alongside the four appliance repositories.
 
 | Repository | Responsibility |
 | --- | --- |
-| `appliance-code` | Product services, APIs, OpenAPI, catalogs and Helm charts |
+| `zon-api` | Public OpenAPI contracts and validation |
+| `zonapp-kit` | Public SDK, simulator, starter and packaging tools |
+| `appliance-code` | Product services, private API bindings, catalogs and Helm charts |
 | `appliance-ui` | Internal platform UI and its runnable image |
 | `appliance-ctl` | `zonctl`, signed-bundle validation, K3s/Helm lifecycle, storage and diagnostics |
 | `appliance-release` | Build/publish orchestration, signed offline bundle assembly and release verification |

@@ -21,8 +21,8 @@ CHECKSUM = ARCHIVE + ".sha256"
 RECEIPT = "RELEASE.json"
 
 
-def git(code, *args):
-    return subprocess.check_output(["git", "-C", str(code), *args], text=True).strip()
+def git(source, *args):
+    return subprocess.check_output(["git", "-C", str(source), *args], text=True).strip()
 
 
 def update_page(html, version):
@@ -45,24 +45,22 @@ def update_page(html, version):
 
 
 def stage_kit(args, workspace, website):
-    code = workspace / "appliance-code"
+    source = workspace / "zonapp-kit-src"
     local_kit = workspace / "zonapp-kit"
-    commit = git(code, "rev-parse", "HEAD")
-    if git(code, "status", "--porcelain"):
-        raise ValueError("commit the appliance-code changes before staging the kit")
-    version = args.version if args.version is not None else git(code, "show", "HEAD:mini-apps/kit/VERSION")
+    commit = git(source, "rev-parse", "HEAD")
+    if git(source, "status", "--porcelain"):
+        raise ValueError("commit the zonapp-kit source changes before staging the kit")
+    version = args.version if args.version is not None else git(source, "show", "HEAD:VERSION")
     if not re.fullmatch(VERSION, version):
         raise ValueError("kit version must be MAJOR.MINOR.PATCH")
 
-    if local_kit.is_symlink() or (local_kit.exists() and not (local_kit / RECEIPT).is_file()):
+    if local_kit.is_symlink() or (local_kit / ".git").exists() or (local_kit.exists() and not (local_kit / RECEIPT).is_file()):
         raise ValueError(f"{local_kit} already exists outside the kit workflow; move it before staging")
     page = website / "developers/index.html"
     original_page = page.read_text()
     updated_page = update_page(original_page, version)
     destination = website / "downloads/zonapp-kit" / version
     if not destination.exists():
-        subprocess.run(["npm", "ci", "--no-audit", "--no-fund"],
-                       cwd=code / "scripts/package/zonapp-kit", check=True)
         subprocess.run(["make", "-C", str(website), "stage-app-kit", f"KIT_VERSION={version}",
                         f"KIT_SOURCE_COMMIT={commit}"], check=True)
 
@@ -80,10 +78,14 @@ def stage_kit(args, workspace, website):
             raise ValueError(f"{destination} belongs to another kit build; select a new version")
         subprocess.run(["node", str(extracted / "kit.mjs"), "validate",
                         str(extracted / "starter/openapi.json")], check=True, stdout=subprocess.DEVNULL)
-        if git(code, "rev-parse", "HEAD") != commit or git(code, "status", "--porcelain"):
-            raise ValueError("appliance-code changed during the kit build")
+        api = json.loads((extracted / "api/lock.json").read_text())
+        if hashlib.sha256((extracted / "api/api-contract-v1.json").read_bytes()).hexdigest() != api["sha256"]:
+            raise ValueError("kit API contract differs from its pin")
+        if git(source, "rev-parse", "HEAD") != commit or git(source, "status", "--porcelain"):
+            raise ValueError("zonapp-kit source changed during the kit build")
         (extracted / RECEIPT).write_text(json.dumps({"version": version, "sourceCommit": commit,
-                                                   "archiveSha256": digest}, indent=2) + "\n")
+                                                   "archiveSha256": digest,
+                                                   "apiRevision": api["revision"], "apiContractSha256": api["sha256"]}, indent=2) + "\n")
 
         with TemporaryDirectory(prefix=".kit-page-", dir=page.parent) as page_directory:
             candidate = Path(page_directory) / page.name
@@ -113,11 +115,10 @@ def stage_kit(args, workspace, website):
 
 
 parser = argparse.ArgumentParser(prog="release-zonapp-kit.sh",
-                                description="Stage the kit download and refresh $ZON_WS/zonapp-kit locally. "
-                                            "Install locked npm dependencies when building a new archive.",
-                                epilog="Set ZON_WS to the absolute path containing appliance-code and zonity-website.")
+                                description="Stage the kit download and refresh $ZON_WS/zonapp-kit locally from the committed source.",
+                                epilog="Set ZON_WS to the absolute path containing zonapp-kit-src, appliance-code and zonity-website.")
 parser.add_argument("--version", metavar="MAJOR.MINOR.PATCH",
-                    help="override the version in appliance-code/mini-apps/kit/VERSION")
+                    help="select the committed version in zonapp-kit-src/VERSION")
 args = parser.parse_args()
 try:
     workspace = Path(os.environ.get("ZON_WS", ""))
@@ -126,7 +127,7 @@ try:
     workspace = workspace.resolve()
     if not workspace.is_dir():
         raise ValueError(f"ZON_WS directory does not exist: {workspace}")
-    for name in ("appliance-code", "zonity-website"):
+    for name in ("appliance-code", "zonapp-kit-src", "zonity-website"):
         if not (workspace / name).is_dir():
             raise ValueError(f"missing {name} checkout under ZON_WS: {workspace / name}")
     website = workspace / "zonity-website"
