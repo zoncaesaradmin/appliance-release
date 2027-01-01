@@ -82,7 +82,7 @@ Optional overrides:
   # DEV_* tooling image (dev-build) builds product images on the build host only.
   # It is NOT packaged into the appliance bundle; operators supply builder images.
   ARTIFACT_SERVER_VERSION=2.1.8
-  MESSAGE_BROKER_SOURCE_IMAGE=docker.io/library/nats:2.10.26-alpine
+  MESSAGE_BROKER_SOURCE_IMAGE=docker.io/library/nats:2.11.9-alpine
   # Default ARTIFACT_SERVER_SOURCE_IMAGE is derived after TARGET_ARCH resolve:
   # ghcr.io/project-zot/zot-linux-${TARGET_ARCH}:v${ARTIFACT_SERVER_VERSION}
   # Artifact server: always wrap upstream via appliance-code
@@ -335,7 +335,7 @@ fi
 ARTIFACT_SERVER_VERSION="${USER_ARTIFACT_SERVER_VERSION:-${ARTIFACT_SERVER_VERSION:-2.1.8}}"
 ARTIFACT_SERVER_VERSION="${ARTIFACT_SERVER_VERSION#v}"
 ARTIFACT_SERVER_SOURCE_IMAGE="${USER_ARTIFACT_SERVER_SOURCE_IMAGE:-${ARTIFACT_SERVER_SOURCE_IMAGE:-}}"
-MESSAGE_BROKER_SOURCE_IMAGE="${USER_MESSAGE_BROKER_SOURCE_IMAGE:-${MESSAGE_BROKER_SOURCE_IMAGE:-docker.io/library/nats:2.10.26-alpine}}"
+MESSAGE_BROKER_SOURCE_IMAGE="${USER_MESSAGE_BROKER_SOURCE_IMAGE:-${MESSAGE_BROKER_SOURCE_IMAGE:-docker.io/library/nats:2.11.9-alpine}}"
 # compatibility.dnsVersion and the official CoreDNS Docker Hub tag are both
 # unprefixed (1.14.4). Use the project's own public image instead of the
 # registry.k8s.io mirror so online bootstrap does not depend on that mirror's
@@ -1944,7 +1944,7 @@ if offline_build_enabled; then
   if [[ "${NEED_ARTIFACT_SERVER_IMAGE:-0}" == "1" ]]; then
     ARTIFACT_SERVER_SOURCE_IMAGE="$(lan_cache_ref "zot-linux-${TARGET_ARCH}" "v${ARTIFACT_SERVER_VERSION}")"
   fi
-  MESSAGE_BROKER_SOURCE_IMAGE="$(lan_cache_ref nats "2.10.26-alpine-${TARGET_ARCH}")"
+  MESSAGE_BROKER_SOURCE_IMAGE="$(lan_cache_ref nats "2.11.9-alpine-${TARGET_ARCH}")"
   if [[ "${NEED_DNS_IMAGE:-0}" == "1" ]]; then
     DNS_IMAGE_PULL_REF="$(lan_cache_ref coredns "v${DNS_VERSION}-${TARGET_ARCH}")"
   fi
@@ -2547,7 +2547,7 @@ else
   BLOB_STORAGE_PACKAGE_LINES="TARGET_ARCH=$(shell_quote "${TARGET_ARCH}") bash /workspace/.run/zon-minio-builder/scripts/build-archive.sh \"\${BLOB_STORAGE_IMAGE_OUT}\" \"\${BLOB_STORAGE_IMAGE_REF_FILE}\"
 "
 fi
-TPF_FP_INPUTS=("${MESSAGE_BROKER_SOURCE_IMAGE:-docker.io/library/nats:2.10.26-alpine}" "${TARGET_ARCH}")
+TPF_FP_INPUTS=("${MESSAGE_BROKER_SOURCE_IMAGE:-docker.io/library/nats:2.11.9-alpine}" "${TARGET_ARCH}")
 set +e
 tpf_try_restore_oci "message-broker" "${CODE_REPO_DIR}/.run/message-broker-image.tar"
 _tpf_mb_rc=$?
@@ -2566,7 +2566,7 @@ else
   MESSAGE_BROKER_PACKAGE_LINES="make package-message-broker-image-archive \\
   OUT_FILE=\"\${MESSAGE_BROKER_IMAGE_OUT}\" \\
   REFERENCE_OUT_FILE=\"\${MESSAGE_BROKER_IMAGE_REF_FILE}\" \\
-  MESSAGE_BROKER_SOURCE_IMAGE=$(shell_quote "${MESSAGE_BROKER_SOURCE_IMAGE:-docker.io/library/nats:2.10.26-alpine}")
+  MESSAGE_BROKER_SOURCE_IMAGE=$(shell_quote "${MESSAGE_BROKER_SOURCE_IMAGE:-docker.io/library/nats:2.11.9-alpine}")
 "
 fi
 
@@ -2949,7 +2949,7 @@ if tpf_active; then
     tpf_store_oci "blob-storage" "${CODE_REPO_DIR}/.run/blob-storage-image.tar" || true
   fi
   if [[ "${MESSAGE_BROKER_FREEZE_HIT:-0}" != "1" && -f "${CODE_REPO_DIR}/.run/message-broker-image.tar" ]]; then
-    TPF_FP_INPUTS=("${MESSAGE_BROKER_SOURCE_IMAGE:-docker.io/library/nats:2.10.26-alpine}" "${TARGET_ARCH}")
+    TPF_FP_INPUTS=("${MESSAGE_BROKER_SOURCE_IMAGE:-docker.io/library/nats:2.11.9-alpine}" "${TARGET_ARCH}")
     sync_bundled_oci_reference_sidecar \
       "${CODE_REPO_DIR}/.run/message-broker-image.tar" \
       "registry.local/nats" >/dev/null || true

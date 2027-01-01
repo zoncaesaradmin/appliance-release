@@ -43,7 +43,7 @@ REQUIRED_ARTIFACT_DEBIAN = "DEBIAN_CACHE_TAG_BASE"
 # Offline remaps in build-full-bundle.sh must include ${TARGET_ARCH} or
 # ${HOST_ARCH}, or already embed arch in the name/tag literal.
 REQUIRED_LAN_CACHE_SNIPPETS = [
-    'lan_cache_ref nats "2.10.26-alpine-${TARGET_ARCH}"',
+    'lan_cache_ref nats "2.11.9-alpine-${TARGET_ARCH}"',
     'lan_cache_ref coredns "v${DNS_VERSION}-${TARGET_ARCH}"',
     'lan_cache_ref ollama "${INFERENCE_VERSION}-${TARGET_ARCH}"',
     'lan_cache_ref golang "1.26-${HOST_ARCH}"',
@@ -151,7 +151,7 @@ def main() -> None:
     forbidden = [
         'lan_cache_ref alpine-git "${ALPINE_GIT_CACHE_TAG}"',
         'lan_cache_ref coredns "v${DNS_VERSION}"',
-        'lan_cache_ref nats "2.10.26-alpine"',
+        'lan_cache_ref nats "2.11.9-alpine"',
         'lan_cache_ref ollama "${INFERENCE_VERSION}"',
         'lan_cache_ref debian-bookworm-slim-runtime bookworm-slim',
         'lan_cache_ref golang 1.26)',
