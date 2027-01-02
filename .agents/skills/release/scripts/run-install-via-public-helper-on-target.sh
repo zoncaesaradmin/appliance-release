@@ -451,15 +451,32 @@ run_clean_reinstall_discard_data() {
   [[ -n "${TARGET_ZONCTL_PRESENT}" && "${TARGET_ZONCTL_PRESENT}" == "true" ]] || fail "--clean-reinstall-discard-data found an incomplete target without zonctl; inspect the target before retrying"
   stage_bundle_for_target
   snapshot_newline_list "${TARGET_PEER_SERVER_ALIASES:-}" reset_peers
+  local reset_executable=/usr/local/bin/zonctl
+  if [[ "${target_standalone_retained_discard:-false}" == "true" ]]; then
+    [[ -z "${TARGET_PEER_SERVER_ALIASES:-}" ]] || fail "standalone retained storage discard requires exactly one configured server"
+    source "${SCRIPT_DIR}/clean-reinstall.sh"
+    clean_reinstall_paths
+    verify_clean_reinstall_export || fail "cannot retire retained storage without a complete verified signed export"
+    local reset_digest
+    reset_digest="$(clean_reinstall_prepare_reset_tool)" || fail "cannot prepare the verified standalone reset tool"
+    clean_reinstall_stage_reset_tool "${TARGET_BOOTSTRAP_HOST}" "${BOOTSTRAP_NODE_NAME}" "${reset_digest}"
+    reset_executable="${RECOVERY_RESET_ZONCTL_REMOTE}"
+    # The incoming signed executable verifies the installed one-server
+    # receipt, provider modes and directory ownership before any mutation.
+    clean_reinstall_remote "${TARGET_BOOTSTRAP_HOST}" "discard-preflight" "$(clean_reinstall_sudo "$(shell_quote "${reset_executable}") factory-reset --output json --dry-run --confirm clean-reinstall-discard-data --acknowledge-data-loss --force-data-loss")"
+  fi
   for alias in "${reset_peers[@]:-}" "${TARGET_BOOTSTRAP_HOST}"; do
     [[ -n "${alias}" ]] || continue
     node_name="$(target_node_name_for_alias "${alias}")"
     log "discarding appliance data and resetting ${alias}"
-    reset_cmd="set -euo pipefail; printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' /usr/local/bin/zonctl factory-reset --output json --confirm clean-reinstall-discard-data --acknowledge-data-loss --force-data-loss"
+    reset_cmd="set -euo pipefail; printf '%s\\n' ${quoted_sudo_password} | sudo -S -p '' $(shell_quote "${reset_executable}") factory-reset --output json --confirm clean-reinstall-discard-data --acknowledge-data-loss --force-data-loss"
     if ! run_ssh_captured "${alias}" "${RUN_DIR}/logs/target-clean-reinstall-discard-reset-${node_name}.log" "${reset_cmd}"; then
       fail "clean reinstall data-discard reset failed on ${alias}"
     fi
   done
+  if [[ "${target_standalone_retained_discard:-false}" == "true" ]]; then
+    clean_reinstall_remote "${TARGET_BOOTSTRAP_HOST}" "discard-reset-tool-cleanup" "$(clean_reinstall_sudo "rm -f -- $(shell_quote "${reset_executable}")")"
+  fi
   log "appliance data discarded after explicit clean-reinstall-discard-data request"
 }
 
@@ -532,6 +549,7 @@ PYCONFIG
     fail "target has a pending infrastructure migration; resume the coordinated upgrade before clean reinstall"
   fi
   target_clustered_storage="$(python3 -c 'import json,sys; receipt=json.load(sys.stdin); d=receipt.get("installedDeployment") or {}; print("true" if d.get("messaging") or d.get("blob_storage") or receipt.get("preparedInfrastructurePolicy") else "false")' < "${target_upgrade_probe_log}")"
+  target_standalone_retained_discard="$(standalone_retained_discard_allowed "${target_upgrade_probe_log}")"
   TARGET_INSTALLED_VERSION="${target_installed_version}"
   TARGET_INSTALLED_RELEASE_ID="${target_installed_release_id}"
   TARGET_ZONCTL_PRESENT="${target_zonctl_present}"
@@ -539,7 +557,7 @@ PYCONFIG
     fail "staged release replacement cannot approve an installed appliance upgrade"
   fi
   if bool_true "${CLEAN_REINSTALL_DISCARD_DATA}"; then
-    [[ "${target_clustered_storage}" != "true" ]] || fail "clustered infrastructure requires coordinated recovery or volume retirement before clean reinstall"
+    [[ "${target_clustered_storage}" != "true" || "${target_standalone_retained_discard}" == "true" ]] || fail "clustered infrastructure requires coordinated recovery or volume retirement before clean reinstall"
   fi
   if bool_true "${CLEAN_REINSTALL_DISCARD_DATA}"; then
     run_clean_reinstall_discard_data

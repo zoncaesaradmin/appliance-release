@@ -680,6 +680,29 @@ def test_deployment_policy_inherited_from_receipt() -> None:
         assert result.returncode == 0 and not result.stdout
 
 
+def test_standalone_retained_discard_receipt() -> None:
+    with tempfile.TemporaryDirectory() as raw:
+        receipt = Path(raw) / "receipt.json"
+        for nodes, availability, messaging, blob, expected in (
+            (1, "standard", "standalone", "standalone", "true"),
+            (3, "standard", "standalone", "standalone", "false"),
+            (1, "ha", "standalone", "standalone", "false"),
+            (1, "standard", "clustered", "standalone", "false"),
+            (1, "standard", "standalone", "distributed", "false"),
+        ):
+            receipt.write_text(json.dumps({
+                "installedClusterTopology": "embedded-etcd-v1",
+                "installedClusterNodeCount": nodes,
+                "installedDeployment": {"availability": availability, "messaging": {"mode": messaging}, "blob_storage": {"mode": blob}},
+            }))
+            result = _bash(f'source "{COMMON_SH}"; standalone_retained_discard_allowed "$RECEIPT"', {"RECEIPT": str(receipt)})
+            assert result.returncode == 0, result.stderr
+            assert result.stdout.strip() == expected
+        receipt.write_text('{"preparedInfrastructurePolicy":"nats:2Gi"}')
+        result = _bash(f'source "{COMMON_SH}"; standalone_retained_discard_allowed "$RECEIPT"', {"RECEIPT": str(receipt)})
+        assert result.returncode == 0 and result.stdout.strip() == "false", result.stderr
+
+
 def test_coordinated_application_preload_peer_order() -> None:
     text = RUN_INSTALL.read_text()
     start = text.index("# Every enrolled server must have")
@@ -764,6 +787,7 @@ stage_cloudflare_token fixture "$TOKEN_FILE"
 
 
 def main() -> None:
+    test_standalone_retained_discard_receipt()
     test_deployment_config_json()
     test_ingress_replica_policy_and_protected_token()
     test_deployment_policy_inherited_from_receipt()

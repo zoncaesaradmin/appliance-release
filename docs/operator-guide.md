@@ -326,7 +326,12 @@ the application-refresh option. After the signed bundle is built and
 published, the runner invokes the supported `zonctl factory-reset` path with
 its data-loss confirmations internally, removes control-plane PostgreSQL,
 blob/application data, Geo-Zone data, K3s state, metadata, and models, then
-performs a fresh signed installation. It does not create a recovery set, so
+performs a fresh signed installation. On a completed single-server embedded-etcd
+deployment with standalone retained providers, the signed reset tool validates
+the receipt and ownership of the retained directories, empties their contents,
+and preserves their mount roots for the fresh install. Replicated and
+multi-server retained infrastructure continues to require coordinated recovery.
+The discard workflow does not create a recovery set, so
 the discarded data cannot be restored by this workflow. Legacy
 `/data/zon/workspaces` data remains subject to its separate lifecycle policy.
 

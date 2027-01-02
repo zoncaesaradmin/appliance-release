@@ -256,6 +256,26 @@ default_appliance_state_dir() {
   printf '%s\n' "/var/lib/zon/state"
 }
 
+# Select the standalone retained-volume discard preflight. The signed
+# reset executable independently validates installed and staged receipts.
+standalone_retained_discard_allowed() {
+  python3 - "$1" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+receipt = json.loads(Path(sys.argv[1]).read_text())
+deployment = receipt.get("installedDeployment") or {}
+providers = [deployment[key] for key in ("messaging", "blob_storage") if deployment.get(key)]
+allowed = (receipt.get("installedClusterTopology") == "embedded-etcd-v1"
+           and receipt.get("installedClusterNodeCount") == 1
+           and deployment.get("availability", "standard") == "standard"
+           and bool(providers)
+           and all(provider.get("mode") == "standalone" for provider in providers))
+print("true" if allowed else "false")
+PY
+}
+
 # The install coordinator and its build preflight read the same durable
 # receipt. zonctl still authorizes the actual lifecycle operation.
 probe_target_release_state() (
@@ -278,6 +298,8 @@ print(json.dumps({
     "installedReleaseId": installed.get("installedReleaseId", ""),
     "installedK3sVersion": installed.get("components", {}).get("k3sVersion", ""),
     "installedDeployment": installed.get("deployment"),
+    "installedClusterTopology": (installed.get("cluster") or {}).get("deploymentTopology", ""),
+    "installedClusterNodeCount": len((installed.get("cluster") or {}).get("nodes") or []),
     "installedApplianceName": installed.get("applianceName", ""),
     "installedApplianceProfile": installed.get("applianceProfile", ""),
     "installedDNSZone": installed.get("dnsZone", ""),
